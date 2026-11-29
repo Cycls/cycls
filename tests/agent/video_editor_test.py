@@ -336,6 +336,48 @@ def test_a_render_from_the_editor_lands_beside_the_video(monkeypatch, tmp_path):
     client.__exit__(None, None, None)
 
 
+def test_a_render_from_the_editor_after_the_words_were_corrected_is_a_new_render(monkeypatch, tmp_path):
+    """The job's key carries the words its captions are made from, as the tool's own render does: keyed by the
+    HTML and file names alone, a corrected transcript got the earlier render back (found 2026-11-29)."""
+    from cycls._agent import video
+
+    client, root = _client(tmp_path)
+    _video(root)
+    _on(monkeypatch)
+    keys = []
+
+    async def submit(ws, kind, html, images=None, files=None, **kw):
+        keys.append(kw.get("key"))
+        return {"token": f"tok{len(keys)}", "eta_s": 30}
+
+    async def poll(ws, token, wait=25):
+        return {"state": "done"}
+
+    async def fetch(ws, token, dest, scratch, what="video"):
+        dest.write_bytes(token.encode())
+        return 4
+
+    monkeypatch.setattr(video, "submit", submit)
+    monkeypatch.setattr(video, "poll", poll)
+    monkeypatch.setattr(video, "fetch", fetch)
+    client.__enter__()
+
+    def render():
+        client.post("/video/render?path=videos/launch.video.html&quality=standard")
+        for _ in range(50):
+            if client.get("/video/render?path=videos/launch.video.html").json()["state"] != "rendering":
+                break
+            asyncio.run(asyncio.sleep(0.02))
+
+    render()
+    fixed = json.loads(json.dumps(WORDS))
+    fixed["words"][0]["text"] = "Hullo."
+    (root / "videos" / "voice" / "intro.words.json").write_bytes(json.dumps(fixed).encode("utf-8"))
+    render()
+    client.__exit__(None, None, None)
+    assert len(keys) == 2 and keys[0] != keys[1]
+
+
 def test_a_render_from_the_editor_makes_every_size_the_root_lists(monkeypatch, tmp_path):
     from cycls._agent import video
 
