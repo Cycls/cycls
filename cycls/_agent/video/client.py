@@ -23,6 +23,7 @@ import json
 import os
 import time
 import uuid
+import weakref
 from pathlib import Path
 
 import httpx
@@ -39,6 +40,29 @@ _WAIT = 25                  # seconds the door holds a poll open; it never holds
 # (reads, and job submissions, which carry an idempotency key).
 _RETRY_WAITS = (1, 3)
 _GONE = (httpx.ConnectError, httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
+# One client per event loop, its connections kept between requests: a new TCP + TLS connection for every request
+# cost ~0.45 s each (2026-11-29, laptop to the door: ~0.7 s new against ~0.25 s reused), and a footage call makes
+# about ten. Kept only briefly, so the door's front end rarely closes one under us; when it has (the server
+# disconnected before any answer), the request goes again at once on a new connection.
+_POOL = weakref.WeakKeyDictionary()     # event loop -> its client
+_KEEPALIVE_S = 20.0
+_STALE = (httpx.RemoteProtocolError, httpx.ReadError, httpx.WriteError)
+
+
+def _client():
+    """The running loop's client, made on first use through httpx.AsyncClient (so a test's stand-in for it holds)."""
+    loop = asyncio.get_running_loop()
+    client = _POOL.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(follow_redirects=False, timeout=_TIMEOUT,
+                                   limits=httpx.Limits(max_keepalive_connections=8, keepalive_expiry=_KEEPALIVE_S))
+        _POOL[loop] = client
+    return client
+
+
+def reset_pool():
+    """Forget every loop's client (tests: a stand-in for httpx.AsyncClient set after one was made)."""
+    _POOL.clear()
 
 
 class Unavailable(RuntimeError):
@@ -109,14 +133,23 @@ async def _request(method, path, *, workspace=None, retry=False, timeout=_TIMEOU
     headers = {**_headers(workspace), **(headers or {})}
     gone = None
     waits = (0, *_RETRY_WAITS) if retry else (0,)
-    for wait in waits:
-        if wait:
-            await asyncio.sleep(wait)
+    fresh = False                     # a kept connection found closed has had its one immediate second go
+    attempt = 0
+    while attempt < len(waits):
+        if waits[attempt]:
+            await asyncio.sleep(waits[attempt])
         try:
-            async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
-                resp = await client.request(method, _url(path), headers=headers, **kw)
+            resp = await _client().request(method, _url(path), headers=headers, timeout=timeout, **kw)
+        except _STALE as e:
+            if not fresh:             # the server closed a kept connection before any answer: once more, at once
+                fresh = True
+                continue
+            gone = e
+            attempt += 1
+            continue
         except _GONE as e:
             gone = e
+            attempt += 1
             continue
         except httpx.HTTPError as e:
             raise Unavailable(f"the video service is unreachable: {type(e).__name__}") from e
@@ -127,6 +160,7 @@ async def _request(method, path, *, workspace=None, retry=False, timeout=_TIMEOU
         # sending it again is safe (the door answers 409 with where it is).
         if resp.status_code in (408, 500, 502, 503, 504) and not _ours(resp):
             gone = RuntimeError(f"video service {resp.status_code} (no answer from the service itself)")
+            attempt += 1
             continue
         break
     else:
@@ -406,15 +440,22 @@ async def fetch(workspace, token, dest, scratch, what="video"):
     tmp = scratch / f"video-{uuid.uuid4().hex}.part"
     try:
         size = 0
-        async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=15.0), follow_redirects=False) as client:
-            async with client.stream("GET", _url(f"/v1/jobs/{token}/{what}"), headers=_headers(workspace)) as resp:
-                if resp.status_code != 200:
-                    await resp.aread()
-                    raise _error(resp)
-                with open(tmp, "wb") as f:
-                    async for chunk in resp.aiter_bytes(1 << 20):
-                        f.write(chunk)
-                        size += len(chunk)
+        for again in (False, True):
+            try:
+                async with _client().stream("GET", _url(f"/v1/jobs/{token}/{what}"), headers=_headers(workspace),
+                                            timeout=httpx.Timeout(300.0, connect=15.0)) as resp:
+                    if resp.status_code != 200:
+                        await resp.aread()
+                        raise _error(resp)
+                    with open(tmp, "wb") as f:
+                        async for chunk in resp.aiter_bytes(1 << 20):
+                            f.write(chunk)
+                            size += len(chunk)
+                break
+            except _STALE:
+                if again or size:      # once, and only before any byte came: a kept connection the door had closed
+                    raise
+                continue
         Path(dest).parent.mkdir(parents=True, exist_ok=True)
         os.replace(tmp, dest)
         return size
