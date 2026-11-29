@@ -6,6 +6,7 @@ The SDK owns the schema, the argument checks, every write to the workspace and t
 service owns the contract, the checks, the frames, the preview and the render.
 """
 import asyncio
+import contextvars
 import difflib
 import hashlib
 import json
@@ -25,6 +26,9 @@ from .tool import ACTIONS, VIDEO_HEARD, VIDEO_LOADED, VIDEO_SKILLED
 # limit, so the client keeps its own: a save with its frames, a look, a render.
 BUDGET = {"check": 300, "look": 180, "render": 900, "voice": 300, "dub": 420, "send": 240, "footage": 420}
 MAX_HTML = 400_000
+# The chat a call runs for, so its checks' log lines say which chat they belong to (a check started beside a
+# render inherits it): without it a check could not be set against its render (2026-11-29).
+_CHAT = contextvars.ContextVar("video_chat", default=None)
 
 _LOADED_NOTE = ("\n\nVideo's full instructions were not loaded when you made this call; they are now in this tool's "
                 "description. Read them before your next change.")
@@ -243,7 +247,8 @@ def _timed(kind, label, r, t0, t_media, t_lint):
     from ..logs import log
 
     start = r.get("start") or {}
-    log("video_check", kind=kind, size=bool(label), state=r.get("state"), media_ms=round((t_media - t0) * 1000),
+    log("video_check", chat_id=_CHAT.get(), kind=kind, size=bool(label), state=r.get("state"),
+        media_ms=round((t_media - t0) * 1000),
         lint_ms=round((t_lint - t_media) * 1000), wait_ms=round((time.monotonic() - t_lint) * 1000),
         gpu=r.get("ms"), start_s=start.get("wait_s"), cold=start.get("cold"))
 
@@ -1810,6 +1815,7 @@ async def _exec_video(inp, workspace, ctx=None):
     inp = _lists(inp if isinstance(inp, dict) else {})
     root = Path(workspace.root)
     chat = getattr(ctx, "chat_id", None)
+    _CHAT.set(chat)
     action = str(inp.get("action") or "").lower().strip()
     loaded = VIDEO_LOADED.get()
     note = _LOADED_NOTE if loaded is False and action != "guide" else ""

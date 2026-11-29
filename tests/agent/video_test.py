@@ -409,6 +409,18 @@ def test_write_saves_checks_and_shows_one_sheet(monkeypatch, tmp_path):
                           {"type": "ui", "action": "refresh_canvas", "path": "videos/launch-reel.video.html"}]
 
 
+def test_a_checks_log_line_says_which_chat_it_belongs_to(monkeypatch, tmp_path, capsys):
+    """video_check carried no chat id, so a check could not be set against its render (2026-11-29)."""
+    _on(monkeypatch)
+    FakeService(monkeypatch)
+    VIDEO_LOADED.set(True)
+    capsys.readouterr()
+    _run({"action": "write", "name": "a", "html": COMP}, _ws(tmp_path), chat="chat-42")
+    lines = [json.loads(x) for x in capsys.readouterr().out.splitlines() if x.startswith("{")]
+    checks = [x for x in lines if x.get("level") == "video_check"]
+    assert checks and all(x["chat_id"] == "chat-42" for x in checks)
+
+
 def test_a_call_before_the_guide_is_run_and_says_so(monkeypatch, tmp_path):
     _on(monkeypatch)
     FakeService(monkeypatch)
