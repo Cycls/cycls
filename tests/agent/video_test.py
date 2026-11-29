@@ -2675,3 +2675,101 @@ def test_a_search_about_a_gulf_subject_is_offered_the_picked_clips_first(monkeyp
     assert rel == "videos/footage/saudi-coffee-dallah-901.mp4" and len(others) == 1       # Pexels refused: the picks alone
     with pytest.raises(httpx.HTTPStatusError):
         asyncio.run(stock.find(tmp_path, "waves on rocks"))                                # no picks: the refusal stands
+
+
+# ---- a clip too long to use whole: cut -----------------------------------------------------------
+
+def test_a_clip_too_long_to_use_whole_is_not_made_ready_and_the_model_is_told_to_cut_it(monkeypatch, tmp_path):
+    """An hour's YouTube video (2026-11-29, a car channel's shorts): the door says so before any GPU, and the model is
+    told how to have the moments it needs cut from it."""
+    _on(monkeypatch)
+    FakeService(monkeypatch)
+    FakeFootage(monkeypatch)
+
+    async def too_long(ws, sha, **kw):
+        raise video.TooLong("The clip runs 59:58", 3597.7, 600)
+    monkeypatch.setattr(video, "ingest", too_long)
+    _clip(tmp_path, "uploads/full.mp4")
+    text = _text(_run({"action": "footage", "path": "uploads/full.mp4"}, _ws(tmp_path)))
+    assert text.startswith("uploads/full.mp4 runs 59:58: too long to use whole") and "Error" not in text
+    assert '{"action": "cut", "path": "uploads/full.mp4", "parts": [{"from": "17:30", "to": "18:15"' in text
+
+
+def test_times_are_read_as_seconds_mm_ss_or_h_mm_ss():
+    assert vrun._seconds("17:30") == 1050 and vrun._seconds("1:02:03") == 3723 and vrun._seconds(95) == 95
+    assert vrun._seconds("62.5") == 62.5 and vrun._seconds("0:07.5") == 7.5
+    for bad in ("", "x", "1:2:3:4", "-5", -1, True, None, "5:-3"):
+        assert vrun._seconds(bad) is None, bad
+
+
+def test_cut_sends_the_long_clip_once_and_each_part_becomes_a_clip_made_ready_and_described(monkeypatch, tmp_path):
+    _on(monkeypatch)
+    svc = FakeService(monkeypatch)
+    ff = FakeFootage(monkeypatch)
+    sha = _clip(tmp_path, "uploads/full.mp4")
+    parts, cuts = set(), []
+
+    async def clip_state(ws, s, *, sheet=False):
+        return {"state": "uploaded", "at": 30} if s in parts else {"state": "none", "at": 0}
+
+    async def cut_clip(ws, s, start, end, dest, scratch):
+        data = b"\x00\x00\x00\x18ftypmp42" + f"part {start}".encode()
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        Path(dest).write_bytes(data)
+        parts.add(hashlib.sha256(data).hexdigest())
+        cuts.append((s, start, end, Path(dest).relative_to(tmp_path).as_posix()))
+        return {"sha": hashlib.sha256(data).hexdigest(), "from": start - 2, "duration": 3597.7, "bytes": len(data)}
+    monkeypatch.setattr(video, "clip_state", clip_state)
+    monkeypatch.setattr(video, "cut_clip", cut_clip)
+    svc.result = {"state": "done", "kind": "ingest", "info": INFO, "sheet": SHEET}
+    out = _run({"action": "cut", "path": "uploads/full.mp4", "parts": [
+        {"from": "17:30", "to": "18:15", "name": "advice"}, {"from": 2170, "to": "40:50", "name": "sandstorm"}]},
+        _ws(tmp_path))
+    assert ff.sent == [{"path": "full.mp4", "sha": sha, "at": 0}]          # the long clip once; the parts are there
+    assert sorted(cuts) == [(sha, 1050.0, 1095.0, "videos/footage/advice.mp4"),
+                            (sha, 2170.0, 2450.0, "videos/footage/sandstorm.mp4")]
+    assert sorted(i["sha"] for i in ff.ingests) == sorted(parts)            # each part made ready, the long clip never
+    text = _text(out)
+    assert text.startswith("Cut 2 parts from uploads/full.mp4 (59:58 long)")
+    assert "- videos/footage/advice.mp4: 17:28–18:15 of uploads/full.mp4 (it begins 2.0 s before the 17:30 asked" in text
+    assert "Made ready: videos/footage/sandstorm.mp4" in text
+    assert sum(1 for b in out["_model"] if b.get("type") == "image") == 2       # a sheet for each part
+
+
+def test_a_cut_says_what_is_wrong_with_its_parts_before_sending_anything(monkeypatch, tmp_path):
+    _on(monkeypatch)
+    FakeService(monkeypatch)
+    ff = FakeFootage(monkeypatch)
+    _clip(tmp_path, "uploads/full.mp4")
+    ws = _ws(tmp_path)
+    for parts, said in (([], "cut needs parts"), ([{"from": "5:00", "to": "4:00"}], "from before to"),
+                        ([{"from": 1, "to": 9, "name": "a"}, {"from": 20, "to": 30, "name": "a"}], "a name of its own"),
+                        ([{"from": i, "to": i + 5} for i in range(7)], "at most 6 parts")):
+        assert said in _text(_run({"action": "cut", "path": "uploads/full.mp4", "parts": parts}, ws)), said
+    assert "is not a file" in _text(_run({"action": "cut", "path": "uploads/none.mp4", "parts": [{"from": 1, "to": 9}]}, ws))
+    assert ff.sent == []
+
+
+def test_cut_clip_saves_the_part_the_door_sends_and_says_where_it_begins(monkeypatch, tmp_path):
+    import httpx
+    _on(monkeypatch)
+    seen = []
+
+    def handler(request):
+        seen.append((request.method, request.url.path, json.loads(request.content)))
+        if json.loads(request.content)["start"] > 100:
+            return httpx.Response(422, json={"error": "A part lies between 0 and 1:40.", "refused": "cut"})
+        return httpx.Response(200, content=b"PART", headers={"x-piece-sha": "p" * 64, "x-piece-from": "48.5",
+                                                               "x-clip-duration": "100.0"})
+    vclient = _door(monkeypatch, handler)
+
+    async def go():
+        got = await vclient.cut_clip(_ws(tmp_path), "s" * 64, 50, 80, tmp_path / "videos/footage/a.mp4", tmp_path / ".tmp")
+        with pytest.raises(vclient.Refused, match="lies between"):
+            await vclient.cut_clip(_ws(tmp_path), "s" * 64, 150, 160, tmp_path / "videos/footage/b.mp4", tmp_path / ".tmp")
+        return got
+    got = asyncio.run(go())
+    assert got == {"sha": "p" * 64, "from": 48.5, "duration": 100.0, "bytes": 4}
+    assert (tmp_path / "videos/footage/a.mp4").read_bytes() == b"PART" and not (tmp_path / "videos/footage/b.mp4").exists()
+    assert seen[0] == ("POST", f"/v1/assets/{'s' * 64}/cut", {"start": 50, "end": 80})
+    assert not list((tmp_path / ".tmp").iterdir())                            # no temp file left behind

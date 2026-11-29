@@ -250,3 +250,21 @@ sheet and keep graphics above or below it.
 - **Before render** (30 fps for footage): the face clear in every frame; captions readable over every shot;
   each callout on its word (check the "Spoken:" times); no caption line across a silent stretch; nothing in the
   bottom 480 px or the right 140 px; the lower third off the caption rail; the end card reached.
+
+## 10. Shorts from a long video
+
+An hour's YouTube video is never made ready whole: `footage` says it runs too long, and `cut` takes the moments out
+of it, each a clip of its own in videos/footage/ (up to 6 in one call, each at most 10 minutes, with 10–20 s of room
+either side). The times come from the person: chapters, analytics, "the part where…"; ask when they gave none.
+
+- **One moment, one short**: each its own video, named after the moment, 20–45 s, vertical. Make the first whole
+  (checked and rendered) before the next, and keep its shell for the rest: the same header, captions and end card.
+- **The hook is the first second**: open on the strongest line or the most striking instant (a number said, a
+  warning light, the car at speed), never on the setup. Take it from the part's transcript, and move a payoff that
+  comes late to the front.
+- **Footage with no face** (a dashboard camera, a road, a screen): never `data-reframe` it. Box it, and make the
+  box tall enough to fill the frame: a square box (`top: 260px; width: 1080px; height: 1080px`, object-fit cover)
+  when the action is in the middle, as the road ahead and the speedometer of a driving shot are; the 16:9 box
+  (608 px) only when both sides matter. A short with its lower third empty looks unfinished.
+- **The channel's mark**: its logo and name small in the header from the first frame, its colour on the spoken
+  word and the key numbers, the `end-card` piece with a follow line in the speaker's language.

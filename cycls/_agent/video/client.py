@@ -83,6 +83,14 @@ class Refused(RuntimeError):
         self.sound = sound
 
 
+class TooLong(Refused):
+    """A clip too long to use whole (an hour's video): the parts a video needs are cut from it (cut_clip)."""
+
+    def __init__(self, message, duration, longest):
+        super().__init__(message, [])
+        self.duration, self.longest = duration, longest
+
+
 def configured():
     return bool(os.environ.get("VIDEO_URL"))
 
@@ -382,12 +390,55 @@ async def ingest(workspace, sha, *, language=None, key=None, transcribe=True):
     resp = await _request("POST", "/v1/jobs", workspace=workspace, retry=bool(key), files=_parts(meta, {}),
                           headers=headers, timeout=httpx.Timeout(60.0, connect=15.0))
     if resp.status_code == 422:
-        raise Refused((_body(resp) or {}).get("error") or "the clip was refused", [])
+        body = _body(resp) or {}
+        if body.get("refused") == "footage_long":
+            raise TooLong(body.get("error") or "the clip is too long to use whole", float(body.get("duration") or 0),
+                          float(body.get("longest") or 600))
+        raise Refused(body.get("error") or "the clip was refused", [])
     if resp.status_code == 429 and _ours(resp):
         raise OverAllowance(_body(resp)["error"])
     if resp.status_code != 200:
         raise _error(resp)
     return resp.json()
+
+
+async def cut_clip(workspace, sha, start, end, dest, scratch):
+    """A part of a clip the door holds whole (one too long to use: an hour's video), cut there without
+    re-encoding and saved to `dest` by way of a temp file in `scratch`. → {"sha", "from" (where it begins in
+    the clip: the key frame at or before `start`), "duration" (the whole clip's), "bytes"}. Refused saying why
+    that part cannot be cut."""
+    scratch = Path(scratch)
+    scratch.mkdir(parents=True, exist_ok=True)
+    tmp = scratch / f"cut-{uuid.uuid4().hex}.part"
+    try:
+        size, got = 0, {}
+        for again in (False, True):
+            try:
+                async with _client().stream("POST", _url(f"/v1/assets/{sha}/cut"), headers=_headers(workspace),
+                                            json={"start": round(float(start), 3), "end": round(float(end), 3)},
+                                            timeout=httpx.Timeout(300.0, connect=15.0)) as resp:
+                    if resp.status_code != 200:
+                        await resp.aread()
+                        if resp.status_code in (409, 413, 422):
+                            raise Refused((_body(resp) or {}).get("error") or "that part could not be cut", [])
+                        raise _error(resp)
+                    got = {"sha": resp.headers.get("x-piece-sha", ""),
+                           "from": float(resp.headers.get("x-piece-from") or start),
+                           "duration": float(resp.headers.get("x-clip-duration") or 0)}
+                    with open(tmp, "wb") as f:
+                        async for chunk in resp.aiter_bytes(1 << 20):
+                            f.write(chunk)
+                            size += len(chunk)
+                break
+            except _STALE:
+                if again or size:      # once, and only before any byte came: a kept connection the door had closed
+                    raise
+                continue
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        os.replace(tmp, dest)
+        return {**got, "bytes": size}
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 async def reference(workspace, sha, brief=""):
