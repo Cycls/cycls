@@ -21,11 +21,14 @@ from cycls._agent.video.tool import VIDEO_LOADED, video_called, video_tool
 
 @pytest.fixture(autouse=True)
 def _env(monkeypatch):
+    from cycls._agent.video import client as vclient
     for k in ("VIDEO_URL", "VIDEO_SECRET", "VIDEO_ORGS"):
         monkeypatch.delenv(k, raising=False)
     contract.reset()
+    vclient.reset_pool()
     yield
     contract.reset()
+    vclient.reset_pool()
 
 
 def _ws(tmp_path, subject="org1:user1", ws=None):
@@ -258,6 +261,70 @@ def test_a_contract_the_service_says_is_unchanged_is_fresh_for_another_ten_minut
     asyncio.run(contract.get(5))
     assert asked == [None, '"e1"']                                          # and not asked again
     contract.reset()
+
+
+def _door(monkeypatch, handler, made=None):
+    """The door as a mock transport behind the client's own httpx.AsyncClient."""
+    import httpx
+
+    from cycls._agent.video import client as vclient
+    real = httpx.AsyncClient
+
+    def make(**kw):
+        if made is not None:
+            made.append(kw)
+        return real(transport=httpx.MockTransport(handler), **kw)
+    monkeypatch.setattr(vclient.httpx, "AsyncClient", make)
+    vclient.reset_pool()
+    return vclient
+
+
+def test_requests_in_one_loop_share_one_client_and_keep_its_connections(monkeypatch, tmp_path):
+    """A new TCP + TLS connection per request cost ~0.45 s each (2026-11-29); one client per loop keeps them."""
+    import httpx
+    _on(monkeypatch)
+    made = []
+    vclient = _door(monkeypatch, lambda request: httpx.Response(200, json={"state": "none", "at": 0}), made)
+
+    async def three():
+        for _ in range(3):
+            await vclient.clip_state(_ws(tmp_path), "a" * 64)
+    asyncio.run(three())
+    assert len(made) == 1 and made[0]["limits"].keepalive_expiry == vclient._KEEPALIVE_S
+    asyncio.run(three())
+    assert len(made) == 2                                   # another loop, its own client
+
+
+def test_a_kept_connection_the_door_closed_is_tried_once_more_at_once(monkeypatch, tmp_path):
+    """Even a call that is not retried (a submit with no key) goes again once on a new connection when the server
+    disconnected before any answer; twice in a row is the service unreachable, not a loop."""
+    import httpx
+    _on(monkeypatch)
+    calls, closed_for = [], [1]           # how many answers in a row the door drops
+
+    def door(request):
+        calls.append(1)
+        if len(calls) <= closed_for[0]:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+        return httpx.Response(200, json={"token": "t1", "eta_s": 5})
+    vclient = _door(monkeypatch, door)
+    assert asyncio.run(vclient.submit(_ws(tmp_path), "review", COMP))["token"] == "t1" and len(calls) == 2
+    calls.clear()
+    closed_for[0] = 99
+    with pytest.raises(vclient.Unavailable):
+        asyncio.run(vclient.submit(_ws(tmp_path), "review", COMP))
+    assert len(calls) == 2
+
+
+def test_a_door_answering_bare_502s_is_given_up_on_after_its_tries(monkeypatch, tmp_path):
+    import httpx
+    _on(monkeypatch)
+    calls = []
+    vclient = _door(monkeypatch, lambda request: calls.append(1) or httpx.Response(502, text="bad gateway"))
+    monkeypatch.setattr(vclient, "_RETRY_WAITS", (0, 0))
+    with pytest.raises(vclient.Unavailable):
+        asyncio.run(vclient.clip_state(_ws(tmp_path), "a" * 64))
+    assert len(calls) == 3
 
 
 # ---- the tool's two forms ----------------------------------------------------------------------
@@ -1602,6 +1669,38 @@ def test_a_render_makes_every_size_and_a_new_render_replaces_them_all(monkeypatc
     svc.refuse = [{"code": "text_off_frame", "severity": "error", "message": "The title runs off the frame."}]
     (tmp_path / "videos" / "hi.video.html").write_text(WIDE.replace("Hi", "Hi again"), encoding="utf-8")
     assert "Not rendered" in _text(_run({"action": "render", "name": "hi"}, _ws(tmp_path)))
+
+
+def test_every_sizes_mp4_is_brought_back_at_once(monkeypatch, tmp_path):
+    """Three sizes' MP4s took 29 s fetched one after another (super-dev, 2026-11-17): they come back side by side."""
+    _on(monkeypatch)
+    svc = FakeService(monkeypatch)
+    VIDEO_LOADED.set(True)
+    _run({"action": "write", "name": "hi", "html": WIDE}, _ws(tmp_path))
+    svc.result = {"state": "done", "kind": "render", "video": {"bytes": 8, "duration": 5.0, "stream": {"width": 1920, "height": 1080}}}
+    plain, at_once, most = svc.fetch, [0], [0]
+
+    async def slow_fetch(ws, token, dest, scratch, what="video"):
+        at_once[0] += 1
+        most[0] = max(most[0], at_once[0])
+        await asyncio.sleep(0.05)
+        at_once[0] -= 1
+        return await plain(ws, token, dest, scratch, what)
+
+    monkeypatch.setattr(video, "fetch", slow_fetch)
+    _run({"action": "render", "name": "hi"}, _ws(tmp_path))
+    assert most[0] == 3
+    for f in ("hi.mp4", "hi.vertical.mp4", "hi.square.mp4"):
+        assert (tmp_path / "videos" / f).read_bytes().startswith(b"MP4:")
+
+    async def one_fails(ws, token, dest, scratch, what="video"):
+        if token.endswith("2") or "vertical" in str(dest):
+            raise video.Unavailable("the door went away")
+        return await plain(ws, token, dest, scratch, what)
+
+    monkeypatch.setattr(video, "fetch", one_fails)
+    (tmp_path / "videos" / "hi.video.html").write_text(WIDE.replace("Hi", "Hey"), encoding="utf-8")
+    assert "door went away" in _text(_run({"action": "render", "name": "hi"}, _ws(tmp_path)))
 
 
 def test_the_footage_reply_says_when_a_face_can_be_followed():
