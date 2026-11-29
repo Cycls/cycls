@@ -227,26 +227,36 @@ def test_contract_get_verifies_caches_and_falls_back(monkeypatch):
 
 
 def test_a_contract_the_service_says_is_unchanged_is_fresh_for_another_ten_minutes(monkeypatch):
-    """A 304 renews the cache: before 2026-11-29 it did not, so past the first ten minutes every turn start and
-    preview asked the service again, and what reads the cache without waiting (a template's brand kit) got nothing."""
+    """Through the HTTP layer: the door's 304 for an unchanged contract is read as unchanged and renews the cache.
+    Before 2026-11-29 _request took the 304 for a redirect and raised, and a 304 would not have renewed the cache
+    anyway: past the first ten minutes every turn start and preview asked the service again, the contract came
+    from the built-in copy, and what reads the cache without waiting (a template's brand kit) got nothing."""
+    import httpx
+
+    from cycls._agent.video import client as vclient
+    _on(monkeypatch)
     envelope = _keys(monkeypatch)
-    calls = []
+    body = {"envelope": envelope("Signed text."), "formats": {"reel": [1080, 1920]}, "fonts": [], "limits": {},
+            "templates": [{"id": "sale-promo"}]}
+    asked = []
 
-    async def served(etag=None):
-        calls.append(etag)
-        if etag == '"e1"':
-            return None          # 304: what the SDK holds is current
-        return {"envelope": envelope("Signed text."), "formats": {"reel": [1080, 1920]}, "fonts": [], "limits": {},
-                "templates": [{"id": "sale-promo"}], "etag": '"e1"'}
+    def door(request):
+        asked.append(request.headers.get("if-none-match"))
+        if request.headers.get("if-none-match") == '"e1"':
+            return httpx.Response(304, headers={"ETag": '"e1"'})
+        return httpx.Response(200, json=body, headers={"ETag": '"e1"'})
 
-    monkeypatch.setattr(video, "get_contract", served)
-    asyncio.run(contract.get(5))
+    real = httpx.AsyncClient
+    monkeypatch.setattr(vclient.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(door), **kw))
+    contract.reset()
+    assert asyncio.run(contract.get(5))["text"] == "Signed text."
     contract._cache["at"] -= contract.TTL + 1                 # ten minutes on
     assert contract.cached() is None
-    assert asyncio.run(contract.get(5))["text"] == "Signed text." and calls == [None, '"e1"']
+    again = asyncio.run(contract.get(5))
+    assert again["text"] == "Signed text." and "fallback" not in again and asked == [None, '"e1"']
     assert contract.cached()["templates"] == [{"id": "sale-promo"}]          # fresh again, without waiting
     asyncio.run(contract.get(5))
-    assert calls == [None, '"e1"']                                          # and not asked again
+    assert asked == [None, '"e1"']                                          # and not asked again
     contract.reset()
 
 
