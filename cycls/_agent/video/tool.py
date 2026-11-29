@@ -169,10 +169,6 @@ def video_tool(loaded=False, contract_text=None):
     return _full_cache[contract_text]
 
 
-def is_video(tool):
-    return isinstance(tool, dict) and tool.get("name") == "video"
-
-
 def video_skills_loaded(messages):
     """Has this chat loaded any of the Video tool's skills?"""
     for m in messages or []:
