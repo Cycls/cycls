@@ -707,12 +707,18 @@ async def _render_once(workspace, root, chat, name, quality, fps=30):
             while (root / files.mp4(f"{name}-{n}")).exists():
                 n += 1
             target = f"{name}-{n}"
-    made = []      # (workspace path, the service's facts, bytes)
-    for j, r in zip(jobs, results):
+    async def collect(j, r):
         out = files.mp4(target) if j["shape"] is None else sizes.mp4(target, j["shape"])
         size = await video.fetch(workspace, j["token"], root / out, root / ".tmp" / (chat or "video"))
         files.render_done(root, chat, j["slot"], j["sha"])
-        made.append((out, r.get("video") or {}, size))
+        return out, r.get("video") or {}, size
+
+    # (workspace path, the service's facts, bytes) of each size, every MP4 brought back at once: three sizes took
+    # 29 s one after another (super-dev, 2026-11-17). All are waited for before a failure is raised.
+    made = await asyncio.gather(*(collect(j, r) for j, r in zip(jobs, results)), return_exceptions=True)
+    for m in made:
+        if isinstance(m, BaseException):
+            raise m
     if target != name:
         files.render_done(root, chat, target, jobs[0]["sha"])
     rel_mp4, v, size = made[0]

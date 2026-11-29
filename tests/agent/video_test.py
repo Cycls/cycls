@@ -1671,6 +1671,38 @@ def test_a_render_makes_every_size_and_a_new_render_replaces_them_all(monkeypatc
     assert "Not rendered" in _text(_run({"action": "render", "name": "hi"}, _ws(tmp_path)))
 
 
+def test_every_sizes_mp4_is_brought_back_at_once(monkeypatch, tmp_path):
+    """Three sizes' MP4s took 29 s fetched one after another (super-dev, 2026-11-17): they come back side by side."""
+    _on(monkeypatch)
+    svc = FakeService(monkeypatch)
+    VIDEO_LOADED.set(True)
+    _run({"action": "write", "name": "hi", "html": WIDE}, _ws(tmp_path))
+    svc.result = {"state": "done", "kind": "render", "video": {"bytes": 8, "duration": 5.0, "stream": {"width": 1920, "height": 1080}}}
+    plain, at_once, most = svc.fetch, [0], [0]
+
+    async def slow_fetch(ws, token, dest, scratch, what="video"):
+        at_once[0] += 1
+        most[0] = max(most[0], at_once[0])
+        await asyncio.sleep(0.05)
+        at_once[0] -= 1
+        return await plain(ws, token, dest, scratch, what)
+
+    monkeypatch.setattr(video, "fetch", slow_fetch)
+    _run({"action": "render", "name": "hi"}, _ws(tmp_path))
+    assert most[0] == 3
+    for f in ("hi.mp4", "hi.vertical.mp4", "hi.square.mp4"):
+        assert (tmp_path / "videos" / f).read_bytes().startswith(b"MP4:")
+
+    async def one_fails(ws, token, dest, scratch, what="video"):
+        if token.endswith("2") or "vertical" in str(dest):
+            raise video.Unavailable("the door went away")
+        return await plain(ws, token, dest, scratch, what)
+
+    monkeypatch.setattr(video, "fetch", one_fails)
+    (tmp_path / "videos" / "hi.video.html").write_text(WIDE.replace("Hi", "Hey"), encoding="utf-8")
+    assert "door went away" in _text(_run({"action": "render", "name": "hi"}, _ws(tmp_path)))
+
+
 def test_the_footage_reply_says_when_a_face_can_be_followed():
     from cycls._agent.video import report
     info = {"duration": 41.5, "width": 1920, "height": 1080, "has_audio": False, "shots": [[0, 41.5]],
