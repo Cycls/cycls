@@ -55,7 +55,6 @@ def _key(html, images, files_info, bundle):
 async def _video_response(root, file_path, subject, ws_id=None):
     from cycls._agent import video
     from cycls._agent.design.store import version_of
-    from cycls._agent.video import media
 
     # The files route hands over a resolved path; the root may come relative or unresolved
     # (`\workspace\local` on Windows): resolve both before one is cut from the other.
@@ -76,12 +75,11 @@ async def _video_response(root, file_path, subject, ws_id=None):
     if not out["editor"]:
         out["reason"] = "Video is not switched on for this organisation."
         return out
-    images, image_files, problems = await asyncio.to_thread(media.collect, html, root)
-    audio, audio_files, words, more = await asyncio.to_thread(media.collect_audio, html, root)
-    footage, clips = await asyncio.to_thread(media.collect_footage, html, root)
-    from cycls._agent.video import fonts as kit_fonts
-    fonts, font_files = await asyncio.to_thread(kit_fonts.for_html, root, html)
-    problems += more + clips
+    # What the tool sends with a check or a render, gathered the same way (run._media): a copy of its own once
+    # left the video's Lottie files out, and the canvas showed an error for a video that rendered (2026-11-29).
+    from cycls._agent.video.run import _media
+    images, audio, files, words, footage, problems, extra = await asyncio.to_thread(_media, html, root)
+    fonts, lotties = extra.get("fonts") or {}, extra.get("lotties") or {}
     if problems:
         out["reason"] = problems[0]
         return out
@@ -100,6 +98,8 @@ async def _video_response(root, file_path, subject, ws_id=None):
         stat[f"words:{hashed}"] = hashlib.sha256(json.dumps(w, sort_keys=True).encode("utf-8")).hexdigest()[:16]
     for hashed in fonts:      # a brand font's file named by its bytes: a new file is a fresh page
         stat[f"font:{hashed}"] = hashed
+    for path, hashed in lotties.items():   # a Lottie file too, by its bytes
+        stat[f"lottie:{path}"] = hashed
     from cycls._agent.video import contract
     # The service's bundle names the page: a deploy that changed how a page is prepared is a fresh page. Asked for (a
     # few seconds at most, once in ten minutes), never left out: a page kept under no bundle outlived the service
@@ -119,8 +119,8 @@ async def _video_response(root, file_path, subject, ws_id=None):
             pass
     ws = types.SimpleNamespace(subject=subject)
     try:
-        r = await video.compile(ws, html, images, {**image_files, **audio_files, **font_files}, preview=True, audio=audio,
-                                words=words, footage=footage, **({"fonts": fonts} if fonts else {}))
+        r = await video.compile(ws, html, images, files, preview=True, audio=audio, words=words, footage=footage,
+                                **({"fonts": fonts} if fonts else {}), **({"lotties": lotties} if lotties else {}))
     except video.Unavailable as e:
         out["reason"] = f"The video service is unavailable: {e}"
         return out
