@@ -322,7 +322,6 @@ def render(workspace, root, rel, quality="standard"):
 
 async def _render(workspace, root, rel, quality, key):
     from cycls._agent import video
-    from . import fonts as kit_fonts
     from . import run
 
     state = _renders[key]
@@ -330,28 +329,23 @@ async def _render(workspace, root, rel, quality, key):
     quality = "draft" if quality == "draft" else "final"
     try:
         html = (await asyncio.to_thread((root / rel).read_bytes)).decode("utf-8")
-        images, image_files, problems = await asyncio.to_thread(media.collect, html, root)
-        audio, audio_files, words, more = await asyncio.to_thread(media.collect_audio, html, root)
-        footage, clips = await asyncio.to_thread(media.collect_footage, html, root)
-        fonts, font_files = await asyncio.to_thread(kit_fonts.for_html, root, html)
-        lotties, lottie_files, animations = await asyncio.to_thread(media.collect_lotties, html, root)
-        problems += more + clips + animations
+        # Gathered and keyed as the tool's own render is (run._media, run._sha): a key of the HTML and file
+        # names alone gave a corrected transcript the earlier render back (2026-11-29).
+        images, audio, sent, words, footage, problems, extra = await asyncio.to_thread(run._media, html, root)
         if problems:
             raise ValueError(problems[0])
-        sent = {**image_files, **audio_files, **font_files, **lottie_files}
         # The main size and each other size the root lists (sizes.py), one job each, at once.
         shapes, problems = sizes.declared(html)
         if problems:
             raise ValueError(problems[0])
         jobs = []
         for shape, h in [(None, html)] + [(s, sizes.variant(html, s)) for s in shapes]:
-            sha = hashlib.sha256(h.encode("utf-8") + json.dumps(sorted(sent), sort_keys=True).encode()).hexdigest()
+            sha = run._sha(h, sent, words, footage)
             job_key = hashlib.sha256(f"{getattr(workspace, 'subject', '')}|editor|{rel}|{sha}|{quality}"
                                      f"{'|' + shape if shape else ''}".encode()).hexdigest()
             try:
                 job = await video.submit(workspace, "render", h, images, sent, params={"quality": quality},
-                                         key=job_key, audio=audio, words=words, footage=footage,
-                                         **({"fonts": fonts} if fonts else {}), **({"lotties": lotties} if lotties else {}))
+                                         key=job_key, audio=audio, words=words, footage=footage, **run._fonts_kw(extra))
             except video.Refused as e:
                 if shape:
                     e.findings = [{**f, "message": f"At {shape}: {f.get('message')}"} for f in e.findings]

@@ -226,6 +226,40 @@ def test_contract_get_verifies_caches_and_falls_back(monkeypatch):
     assert "in time" in asyncio.run(contract.get(0.05))["fallback"]
 
 
+def test_a_contract_the_service_says_is_unchanged_is_fresh_for_another_ten_minutes(monkeypatch):
+    """Through the HTTP layer: the door's 304 for an unchanged contract is read as unchanged and renews the cache.
+    Before 2026-11-29 _request took the 304 for a redirect and raised, and a 304 would not have renewed the cache
+    anyway: past the first ten minutes every turn start and preview asked the service again, the contract came
+    from the built-in copy, and what reads the cache without waiting (a template's brand kit) got nothing."""
+    import httpx
+
+    from cycls._agent.video import client as vclient
+    _on(monkeypatch)
+    envelope = _keys(monkeypatch)
+    body = {"envelope": envelope("Signed text."), "formats": {"reel": [1080, 1920]}, "fonts": [], "limits": {},
+            "templates": [{"id": "sale-promo"}]}
+    asked = []
+
+    def door(request):
+        asked.append(request.headers.get("if-none-match"))
+        if request.headers.get("if-none-match") == '"e1"':
+            return httpx.Response(304, headers={"ETag": '"e1"'})
+        return httpx.Response(200, json=body, headers={"ETag": '"e1"'})
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(vclient.httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(door), **kw))
+    contract.reset()
+    assert asyncio.run(contract.get(5))["text"] == "Signed text."
+    contract._cache["at"] -= contract.TTL + 1                 # ten minutes on
+    assert contract.cached() is None
+    again = asyncio.run(contract.get(5))
+    assert again["text"] == "Signed text." and "fallback" not in again and asked == [None, '"e1"']
+    assert contract.cached()["templates"] == [{"id": "sale-promo"}]          # fresh again, without waiting
+    asyncio.run(contract.get(5))
+    assert asked == [None, '"e1"']                                          # and not asked again
+    contract.reset()
+
+
 # ---- the tool's two forms ----------------------------------------------------------------------
 
 def test_short_and_whole_forms():
@@ -383,6 +417,18 @@ def test_write_saves_checks_and_shows_one_sheet(monkeypatch, tmp_path):
     assert out["_ui"] == [{"type": "ui", "action": "open_canvas", "path": "videos/launch-reel.video.html",
                            "name": "launch-reel.video.html"},
                           {"type": "ui", "action": "refresh_canvas", "path": "videos/launch-reel.video.html"}]
+
+
+def test_a_checks_log_line_says_which_chat_it_belongs_to(monkeypatch, tmp_path, capsys):
+    """video_check carried no chat id, so a check could not be set against its render (2026-11-29)."""
+    _on(monkeypatch)
+    FakeService(monkeypatch)
+    VIDEO_LOADED.set(True)
+    capsys.readouterr()
+    _run({"action": "write", "name": "a", "html": COMP}, _ws(tmp_path), chat="chat-42")
+    lines = [json.loads(x) for x in capsys.readouterr().out.splitlines() if x.startswith("{")]
+    checks = [x for x in lines if x.get("level") == "video_check"]
+    assert checks and all(x["chat_id"] == "chat-42" for x in checks)
 
 
 def test_a_call_before_the_guide_is_run_and_says_so(monkeypatch, tmp_path):

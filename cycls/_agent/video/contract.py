@@ -69,7 +69,9 @@ async def _fetch():
         body = await video.get_contract(_cache["etag"])
     except Exception as e:  # noqa: BLE001 - reported as the fallback's reason
         return None, f"the service could not be reached ({type(e).__name__})"
-    if body is None:   # 304: what we have is current
+    if body is None:   # 304: what we have is current, and fresh for another TTL
+        if _cache["value"] is not None:
+            _cache["at"] = time.monotonic()
         return _cache["value"], None
     env = body.get("envelope") or {}
     if not verify(env):

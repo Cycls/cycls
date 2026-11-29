@@ -257,10 +257,6 @@ def footage_done(root, chat_id, sha):
     save(root, chat_id, data)
 
 
-# A stock clip the tool fetched: videos/footage/<name>.mp4.
-FOOTAGE_DIR = f"{DIR}/footage"
-
-
 def rendered_by_me(root, chat_id, name):
     return name in (load(root, chat_id).get("rendered") or {})
 

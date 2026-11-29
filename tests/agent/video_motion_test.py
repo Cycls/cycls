@@ -29,6 +29,32 @@ def test_a_videos_lottie_files_are_sent_and_the_library_is_not(tmp_path):
     assert len(errors) == 2 and "1.5 MB" in errors[0] and ".json file" in errors[1]
 
 
+def test_the_canvas_preview_sends_the_videos_own_lottie_files(monkeypatch, tmp_path):
+    """The preview gathers what the tool gathers: without the workspace's Lottie file the service answers
+    lottie_missing, and the canvas showed "1 error to fix first" for a video that renders (found 2026-11-29)."""
+    from cycls._agent.web.video_routes import _video_response
+    from tests.agent.video_test import _bundle
+
+    _on(monkeypatch)
+    _bundle(monkeypatch, "b1")
+    (tmp_path / "uploads").mkdir()
+    (tmp_path / "uploads" / "wave.json").write_text(LOTTIE)
+    (tmp_path / "videos").mkdir()
+    f = tmp_path / "videos" / "r.video.html"
+    f.write_text(COMP.replace("</body>", '<div data-lottie="uploads/wave.json"></div></body>'), encoding="utf-8")
+    sent = {}
+
+    async def compile_(ws, html, images=None, files=None, *, preview=False, audio=None, words=None, footage=None,
+                       fonts=None, lotties=None):
+        sent.update(lotties=lotties, files=files)
+        return {"preview": "<!doctype html><html><body>PLAYER</body></html>", "findings": []}
+    monkeypatch.setattr(video, "compile", compile_)
+    out = asyncio.run(_video_response(tmp_path, f, "org1:u"))
+    assert "PLAYER" in out["html"]
+    hashed = (sent["lotties"] or {}).get("uploads/wave.json")
+    assert hashed and sent["files"][hashed] == LOTTIE.encode()
+
+
 def test_the_library_is_searched_from_the_signed_contract():
     assert {"lottie", "motion"} <= set(ACTIONS)
     assert FALLBACK["version"] == "v5" and len(FALLBACK["data"]["lottie"]) > 100

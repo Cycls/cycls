@@ -5,7 +5,6 @@ are burned into the sheet; compaction counts base64 at four characters a token, 
 small sheet per reply; and the text stays well under the 20,000 characters past which a result is
 filed away and only previewed.
 """
-import base64
 
 MAX_FINDINGS = 25
 MAX_TEXT = 12_000
@@ -388,10 +387,6 @@ def audio_facts(a):
 
 def clip(text):
     return text if len(text) <= MAX_TEXT else text[:MAX_TEXT] + "\n…"
-
-
-def b64(data):
-    return base64.b64encode(data).decode() if data else ""
 
 
 def reference_text(rel, reading, info=None):

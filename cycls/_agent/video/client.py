@@ -131,7 +131,9 @@ async def _request(method, path, *, workspace=None, retry=False, timeout=_TIMEOU
         break
     else:
         raise Unavailable(f"the video service is unreachable after {len(waits)} tries: {gone}") from gone
-    if 300 <= resp.status_code < 400:
+    # 304 is "unchanged" for a request that sent If-None-Match (the contract), not a redirect: read as one, every
+    # contract fetch past the first was "the service could not be reached" (found on a live door, 2026-11-29).
+    if 300 <= resp.status_code < 400 and resp.status_code != 304:
         raise Unavailable(f"the video service answered a redirect ({resp.status_code}); it is not followed")
     if resp.status_code == 401:
         raise Unavailable("the video service refused the key (VIDEO_SECRET)")
