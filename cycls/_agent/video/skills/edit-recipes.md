@@ -22,9 +22,9 @@ When: clips, highlights or shorts from one long podcast, interview, course or li
   fewer strong moments, say so. The person picks.
 - Build one first: 20–75 s (90 at most), opening on its hook sentence. Ask for a go on its style, then make the
   others the same way, one video each.
-- Vertical: one speaker full-bleed with `data-reframe`; two speakers, box + title band; a screen recording boxed with
-  `data-grade="none"` on track 1, over a `muted` copy of the same piece on track 0 (same times) filling the frame with
-  `filter: blur(40px)`.
+- Vertical: one speaker full-bleed with `data-reframe`; two speakers, box + title band; footage with no face (a
+  screen recording, a road, a dashboard) boxed with `data-fill="blur"` on every piece, so its blurred copy fills the
+  frame behind it (a screen recording also `data-grade="none"`).
 - Captions: `word` over the hook's stretch, `phrase` after it (two boxes, split at a pause).
 Check: each short makes sense without the source; its first line is the hook; the crop never loses the speaker.
 
