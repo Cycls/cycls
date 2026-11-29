@@ -240,9 +240,9 @@ sheet and keep graphics above or below it.
 
 ## 9. The end card, sizes, the last look
 
-- **End card**: a `card` scene after the last piece, 2.5–4 s: the logo (carried in with at()) or a `brand`, one
-  `cta`, a `meta` with the handle, set and brought in by the look. The root's `data-duration` = the last piece's
-  end + the card. Nothing to read below y 1440.
+- **End card**: the `motion` piece `end-card` after the last piece (`vars {line}`: the one ask; the logo, name and
+  website come from the brand kit), not a card scene built by hand: it needs no start, and the video grows by its
+  length (`extend: false` when the person set the length).
 - **Several sizes**: `data-sizes="vertical square"` on the root; a `data-reframe` piece follows at every size, a
   boxed piece and the graphics around it need a rule for each other size
   (`#root[data-shape="square"] #b { top: 60px; height: 608px; }`). `look {name, size}` each one: a PiP clear of

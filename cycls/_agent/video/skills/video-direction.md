@@ -1,6 +1,6 @@
 ---
 name: video-direction
-description: The story and the look of a video, decided before the first write: the one thing, a 2 s hook, a beat plan in seconds, which of the eight looks (Gulf occasions too) and what to add on top, the brand kit, the frame, the sheet review.
+description: The story and the look of a video, decided before the first write: the one thing, a 2 s hook, a beat plan in seconds, which of the twelve looks (Gulf occasions too) and what to add on top, the brand kit, the frame, the sheet review.
 ---
 
 # video-direction: the story and the look, before the first write
@@ -141,17 +141,12 @@ video draws 2.39:1 bars over the frame (z-index 5): captions and anything you pl
 
 ## 4. The brand kit wins
 
-When the guide names a kit, still pick the look whose medium fits the feeling, then set the kit over it in your
-own `<style>`, one rule, only what the kit has (its fonts by the exact family the guide gives, a catalogue family
-after them):
-```css
-#root[data-look] { --look-accent: #0f6e4f; --look-bg: #f4efe6; --look-ink: #17130f;
-  --look-display: "Brand Sans", "Cairo", sans-serif; --look-text: "Brand Sans", "Cairo", sans-serif; }
-```
-- `#root` makes the rule outrank the look's own, in Arabic videos too. In an Arabic video name the kit's Arabic
-  family first (or an Arabic catalogue family after a Latin-only brand font).
-- A dark or pale brand accent: also set `--look-on-accent` (the text on an accent-bg scene) and
-  `--look-footage-accent` (the stressed word over footage) so both still read.
+When the guide names a kit, still pick the look whose medium fits the feeling: the kit goes over it by itself.
+Each save adds a `<style data-cycls-brand>` that sets the look's variables from the kit (its background and text
+together, its accent where it reads on that ground, its fonts with the look's Arabic face after them). Leave that
+block as it is and write no `--look-*` rule of your own for the kit. When the brand's colour does not read on the
+look's ground the save says so: take a look whose ground suits it. `data-brand="none"` on the root leaves the kit
+out, for when the person asks for another look.
 - The brand's video kit (the guide names it) goes in every video: its own voice (`voice: "brand"`), its music
   (`music` with no query), its own clips before stock, the logo where its intro and outro say (the end card: `motion` piece `end-card`). When the person
   wants their voice, music or logo in every video, keep it with `kit` (their consent first, for a voice).
