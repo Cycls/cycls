@@ -226,6 +226,30 @@ def test_contract_get_verifies_caches_and_falls_back(monkeypatch):
     assert "in time" in asyncio.run(contract.get(0.05))["fallback"]
 
 
+def test_a_contract_the_service_says_is_unchanged_is_fresh_for_another_ten_minutes(monkeypatch):
+    """A 304 renews the cache: before 2026-11-29 it did not, so past the first ten minutes every turn start and
+    preview asked the service again, and what reads the cache without waiting (a template's brand kit) got nothing."""
+    envelope = _keys(monkeypatch)
+    calls = []
+
+    async def served(etag=None):
+        calls.append(etag)
+        if etag == '"e1"':
+            return None          # 304: what the SDK holds is current
+        return {"envelope": envelope("Signed text."), "formats": {"reel": [1080, 1920]}, "fonts": [], "limits": {},
+                "templates": [{"id": "sale-promo"}], "etag": '"e1"'}
+
+    monkeypatch.setattr(video, "get_contract", served)
+    asyncio.run(contract.get(5))
+    contract._cache["at"] -= contract.TTL + 1                 # ten minutes on
+    assert contract.cached() is None
+    assert asyncio.run(contract.get(5))["text"] == "Signed text." and calls == [None, '"e1"']
+    assert contract.cached()["templates"] == [{"id": "sale-promo"}]          # fresh again, without waiting
+    asyncio.run(contract.get(5))
+    assert calls == [None, '"e1"']                                          # and not asked again
+    contract.reset()
+
+
 # ---- the tool's two forms ----------------------------------------------------------------------
 
 def test_short_and_whole_forms():
