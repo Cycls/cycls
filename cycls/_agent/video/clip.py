@@ -41,6 +41,14 @@ class NotReady(Exception):
     """The clip was refused, or could not be made ready, or cannot be a video: the message says why."""
 
 
+class TooLong(NotReady):
+    """The clip is too long to use whole (an hour's video): the parts a video needs are cut from it (`cut`)."""
+
+    def __init__(self, duration, longest):
+        super().__init__(f"the clip runs {duration:.0f} s, longer than a clip in a video ({longest:.0f} s)")
+        self.duration, self.longest = duration, longest
+
+
 async def _tell(progress, event):
     if progress is not None:
         await progress(event)
@@ -131,6 +139,8 @@ async def make_ready(workspace, root, full, rel, *, chat=None, language=None, se
                                  f"{'' if transcribe else '|quiet'}".encode()).hexdigest()
             try:
                 job = await video.ingest(workspace, sha, language=language or None, key=key, transcribe=transcribe)
+            except video.TooLong as e:
+                raise TooLong(e.duration, e.longest) from e
             except video.Refused as e:
                 raise NotReady(f"the clip was not made ready: {e}") from e
             if job.get("ready"):

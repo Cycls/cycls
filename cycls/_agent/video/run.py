@@ -1295,6 +1295,8 @@ async def _made_ready(workspace, root, chat, full, rel, language, again_with="fo
         r = await clip.make_ready(workspace, root, full, rel, chat=chat, language=language,
                                   send_budget=BUDGET["send"], read_budget=BUDGET["footage"], by="agent",
                                   transcribe=not stock.fetched(rel))
+    except clip.TooLong as e:
+        return report.too_long_text(rel, e.duration, e.longest)
     except clip.NotReady as e:
         return _err(str(e))
     if timed and r["state"] != "ready":
@@ -1440,6 +1442,114 @@ async def _footage(workspace, root, chat, inp):
 
 
 STOCK_AT_ONCE = 4
+CUT_AT_ONCE = 6
+
+
+def _seconds(v):
+    """17.5, "17:30", "1:02:03" or "62.5" → seconds, or None."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v) if v >= 0 else None
+    if not isinstance(v, str) or not v.strip():
+        return None
+    try:
+        parts = [float(p) for p in v.strip().split(":")]
+    except ValueError:
+        return None
+    if len(parts) > 3 or any(p < 0 for p in parts):
+        return None
+    total = 0.0
+    for p in parts:
+        total = total * 60 + p
+    return total
+
+
+async def _cut(workspace, root, chat, inp):
+    """Parts of a clip too long to use whole (an hour's video): the clip sent to the service whole once, each part
+    cut there without re-encoding and kept in videos/footage/ as a clip of its own, then all made ready side by
+    side and each described, as footage describes a clip."""
+    from cycls._agent import video
+
+    path, parts = inp.get("path"), inp.get("parts")
+    if not isinstance(path, str) or not path.strip():
+        return _err("cut needs path: the long clip in the workspace.")
+    if not isinstance(parts, list) or not parts:
+        return _err('cut needs parts: [{"from": "17:30", "to": "18:15", "name": "advice"}, …].')
+    if len(parts) > CUT_AT_ONCE:
+        return _err(f"at most {CUT_AT_ONCE} parts in one cut; call it again for the rest.")
+    got = _clip_file(root, path)
+    if isinstance(got, str):
+        return got
+    full, rel = got
+    wanted = []
+    for p in parts:
+        p = p if isinstance(p, dict) else {}
+        start, end = _seconds(p.get("from")), _seconds(p.get("to"))
+        if start is None or end is None or end <= start:
+            return _err("each part needs from and to (seconds, mm:ss or h:mm:ss), from before to: "
+                        + json.dumps(p, ensure_ascii=False)[:120])
+        stamp = f"{int(start) // 60:02d}m{int(start) % 60:02d}s"
+        name = files.clean_name(p.get("name")) or f"{files.clean_name(Path(rel).stem) or 'clip'}-{stamp}"
+        wanted.append((start, end, name))
+    if len({n for _, _, n in wanted}) < len(wanted):
+        return _err("each part needs a name of its own.")
+    sha = await asyncio.to_thread(files.clip_sha, root, rel, full)
+    state = await video.clip_state(workspace, sha)
+    if state.get("state") == "ready":
+        return (f"{rel} is short enough to use whole: make it ready with footage, and trim it in the composition "
+                "(data-media-start).")
+    if state.get("state") != "uploaded":
+        at = int(state.get("at") or 0) if state.get("state") == "partial" else 0
+        try:
+            at, whole = await video.send_clip(workspace, full, sha, budget=BUDGET["send"], at=at)
+        except video.Refused as e:
+            return _err(f"{rel} was not taken: {e}")
+        if not whole:
+            return (f"Still sending {rel} ({at / 1048576:.0f} of {full.stat().st_size / 1048576:.0f} MB so far). "
+                    "Call cut again with the same parts: it goes on from there.")
+    scratch = root / ".tmp" / (chat or "video")
+
+    async def one(start, end, name):
+        rel_part = f"{files.DIR}/footage/{name}.mp4"
+        try:
+            r = await video.cut_clip(workspace, sha, start, end, root / rel_part, scratch)
+        except video.Refused as e:
+            return {"rel": rel_part, "start": start, "end": end, "error": str(e)}
+        part = _clip_file(root, rel_part)
+        if isinstance(part, str):
+            return {"rel": rel_part, "start": start, "end": end, "error": part}
+        ready = await _made_ready(workspace, root, chat, part[0], rel_part, inp.get("language"), batch=len(wanted))
+        return {"rel": rel_part, "start": start, "end": end, "from": r["from"], "duration": r["duration"], "r": ready}
+
+    done = await asyncio.gather(*(one(*w) for w in wanted))
+    whole = next((d["duration"] for d in done if d.get("duration")), None)
+    lines = [f"Cut {len(done)} part{'s' if len(done) > 1 else ''} from {rel}"
+             + (f" ({report.clock(whole)} long)" if whole else "")
+             + ", each a clip of its own: name it in a composition like any clip. Times in a part run from its "
+               "own start (0); its sheet and transcript below are the part's."]
+    blocks = []
+    for d in done:
+        head = f"- {d['rel']}: {report.clock(d.get('from', d['start']))}–{report.clock(d['end'])} of {rel}"
+        if "error" in d:
+            lines.append(f"{head}: not cut — {d['error']}")
+            continue
+        early = d["start"] - d["from"]
+        if early > 0.3:
+            head += f" (it begins {early:.1f} s before the {report.clock(d['start'])} asked: cut on a key frame)"
+        r = d["r"]
+        if isinstance(r, str):
+            lines.append(f"{head}. {r}")
+            continue
+        said = head + "\n" + report.footage_text(d["rel"], r["info"], words_rel=r["words_rel"], reused=r["reused"])
+        if sum(map(len, lines)) + len(said) > report.MAX_TEXT - 1500:
+            # the reply has room for so much: a part past it is described by footage, at no cost (it is ready)
+            lines.append(f'{head}: ready. footage {{"path": "{d["rel"]}"}} gives its sheet and what is said in it '
+                         "(nothing to wait for: it is ready).")
+            continue
+        lines.append(said)
+        blocks += report.sheet_blocks(r.get("sheet"), r["info"].get("sheet_times"), d["rel"])
+    return _result("\n".join(lines), blocks)
 
 
 async def _footage_many(workspace, root, chat, inp, queries):
@@ -1851,8 +1961,8 @@ async def _exec_video(inp, workspace, ctx=None):
         if action == "editor":
             out = await _editor(workspace, root, chat, inp, note)
             return out + note if isinstance(out, str) else out
-        if action == "footage":
-            out = await _footage(workspace, root, chat, inp)
+        if action in ("footage", "cut"):
+            out = await (_footage if action == "footage" else _cut)(workspace, root, chat, inp)
             if isinstance(out, str):
                 return out + note
             if note:

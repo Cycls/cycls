@@ -272,6 +272,23 @@ def matched_text(matched):
     return text
 
 
+def clock(s):
+    """Seconds as a clip's time: 17:30, or 1:02:03 past an hour."""
+    s = int(round(float(s)))
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60}:{s % 60:02d}"
+
+
+def too_long_text(rel, duration, longest):
+    """What the model is told of a clip too long to use whole: cut the moments the video needs from it."""
+    return (f"{rel} runs {clock(duration)}: too long to use whole (a clip in a video runs at most {clock(longest)}), "
+            "so it is not made ready itself. Cut the moments the video needs from it, each a clip of its own: "
+            '{"action": "cut", "path": "' + rel + '", "parts": [{"from": "17:30", "to": "18:15", "name": "advice"}]} — '
+            f"up to 6 parts in one call, each at most {clock(longest)}, times as the clip runs (seconds, mm:ss or "
+            "h:mm:ss). Take the times the person gave (YouTube chapters, analytics, \"the part where…\"); when they "
+            "gave none, ask which moments they want. Give each part some room (10–20 s either side): you trim it "
+            "in the composition.")
+
+
 def footage_text(rel, info, *, words_rel=None, reused=False, credit=None):
     """A clip made ready, as the model reads it in place of watching: what the clip is, where its
     shots change, what is said in it and when, and the lines that put a piece of it in a video."""

@@ -99,9 +99,11 @@ object-fit: cover; }`.
 | layout | the `<video>` | the rest | for |
 |---|---|---|---|
 | **Full-bleed** | `data-reframe`, the global rule | captions and callouts over it | one speaker whose face can be followed |
-| **Box + title band** | `left: 0; top: 300px; width: 1080px; height: 608px` | kicker + headline from y 960 | the whole wide frame matters: two people, a product |
+| **Box + title band** | `left: 0; top: 300px; width: 1080px; height: 608px` and `data-fill="blur"` | kicker + headline from y 960 | the whole wide frame matters: two people, a product, a road, a dashboard |
 | **Split** | `left: 0; top: 960px; width: 1080px; height: 960px` + `data-reframe` | a solid panel over the top half with a number or claim | a fact beside the speaker |
 | **Picture in picture** | `left: 568px; top: 240px; width: 440px; height: 248px; border-radius: 28px; z-index: 20` | a full-frame graphic scene (z-index 10) | the content leads, the speaker supports |
+
+`data-fill="blur"` on a boxed piece: the service puts a muted copy of the same piece behind it, over the whole frame, blurred and darkened. No black band above or below the box, and nothing empty under the platform's buttons. Put it on every boxed wide piece unless a solid panel of the brand's is the design.
 
 ```css
 #b { inset: auto; left: 0; top: 300px; width: 1080px; height: 608px; }
@@ -250,3 +252,24 @@ sheet and keep graphics above or below it.
 - **Before render** (30 fps for footage): the face clear in every frame; captions readable over every shot;
   each callout on its word (check the "Spoken:" times); no caption line across a silent stretch; nothing in the
   bottom 480 px or the right 140 px; the lower third off the caption rail; the end card reached.
+
+## 10. Shorts from a long video
+
+An hour's YouTube video is never made ready whole: `footage` says it runs too long, and `cut` takes the moments out
+of it, each a clip of its own in videos/footage/ (up to 6 in one call, each at most 10 minutes, with 10–20 s of room
+either side). The times come from the person: chapters, analytics, "the part where…"; ask when they gave none.
+
+- **One moment, one short**: each its own video, named after the moment, 20–45 s, vertical. Make the first whole
+  (checked and rendered) before the next, and keep its shell for the rest: the same header, captions and end card.
+- **The hook is the first second**: open on the strongest line or the most striking instant (a number said, a
+  warning light, the car at speed), never on the setup. Take it from the part's transcript, and move a payoff that
+  comes late to the front. When the moment holds several numbers, lead with the one measured, what happened ("562 km
+  on the first tank"), not an estimate or a promise (the range the car's computer shows), unless the person named
+  the other; say which number you led with in your reply.
+- **Footage with no face** (a dashboard camera, a road, a screen): never `data-reframe` it. Box it with
+  `data-fill="blur"` on every piece: its blurred copy fills the frame behind the box. The 16:9 box (608 px) keeps
+  the whole frame; a square one (`top: 260px; width: 1080px; height: 1080px`) is bigger when the action is in the
+  middle, as the road ahead and the speedometer of a driving shot are. A short with black bands, or an empty lower
+  third, looks unfinished.
+- **The channel's mark**: its logo and name small in the header from the first frame, its colour on the spoken
+  word and the key numbers, the `end-card` piece with a follow line in the speaker's language.
