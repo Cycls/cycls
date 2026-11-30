@@ -17,16 +17,16 @@ from .skill import SKILLS, catalog as _skill_catalog
 # answers with the instructions themselves.
 VIDEO_LOADED = contextvars.ContextVar("video_loaded", default=None)
 ACTIONS = ("guide", "write", "edit", "template", "look", "render", "restore", "voice", "music", "footage", "cut",
-           "subtitles", "dub", "editor", "lottie", "motion", "skill", "kit")
+           "subtitles", "dub", "editor", "lottie", "motion", "skill", "kit", "film")
 # Has this chat loaded the tool's skills? Set by the loop before its tools run; a first save without
 # them says which to load. Unset (a test, a caller with no chat) counts as loaded: nothing is said.
 VIDEO_SKILLED = contextvars.ContextVar("video_skilled", default=True)
 
 _PURPOSE = (
     "Video: make short videos that move — explainers, reels and stories, announcements, animated stats and "
-    "charts, a deck or a design turned into a video, on-screen text and captions — with a voice-over in Arabic "
+    "charts, a deck or design made a video, on-screen text and captions — with a voice-over in Arabic "
     "or English and music when the person wants sound. It also cuts the person's own clips (an interview, a "
-    "phone video) and stock footage into a video, captioned from what is said. "
+    "phone video) and stock footage, captioned from what is said. "
     "Stills, posters, slides and documents are Design. "
     "Each video is one file, videos/<name>.video.html; `render` makes videos/<name>.mp4 and opens it for the user."
 )
@@ -53,6 +53,7 @@ _ACTIONS_TEXT = """ACTIONS
 - restore {name}: put back the version before the last save.
 - voice {name, text, voice?: "default" | "saudi" | "brand", language?: "ar" | "en", speed?: 0.75-1.25}: read the script aloud (speed below 1 reads slower: 0.85 is calm; use it when the person asks for a slower voice) as videos/voice/<name>.m4a, with when each sentence and word is spoken; the reply gives the <audio> line to use. Call it before writing the scenes. The same name and text again is the same take; a changed text replaces it (the old take kept as a version). If the reply says it is still reading, call it again to collect it.
 - kit {sample?, speaks?, music?, intro?, outro?, folder?}: set the brand's video kit, kept in brand/brand.yaml and used by every video for the brand: its own voice (sample: the workspace path of 10-30 s of one person speaking clearly, no music; speaks: standard or saudi). A voice needs its owner's consent IN THEIR OWN WORDS: the first call with a sample keeps nothing and gives the question to ask; ask it, END YOUR TURN, and call kit again after the person replies: it keeps the voice only if their own reply agrees. Never answer for them, never use a voice taken from a video or someone else's recording. Its music (mood words or track ids), intro (logo: every video opens on the logo; none by default), outro (logo, the default: every video ends on it) and folder (the brand's own clips, used before stock). Use it when the person asks for their voice, music or logo in every video. voice {voice: "brand"} then reads in that voice.
+- film {name, style, shots, end, type?, sound?, music?, seconds?, size?, product?, agreed?, redo?}: a short film from DESIGNED PICTURES, when the guide says they are on: you write a storyboard (what is seen, what is said) and the pictures, their movement, the placing of the words, the cuts on the beat and the sound are made for you, as a composition you can then `edit`. For a promo, a launch, a greeting or a brand film with NO footage of its own: offer it to the person in one line first (the pictures are AI-made), and load the skill film-direction before writing the storyboard. Call it with the whole storyboard; it asks for the person's yes when it has none (agreed: their own words, when they already said they want AI or designed pictures). The same name again goes on from where it stopped, remakes only a shot whose see changed or that redo names, and re-edits changed words without a new picture. Pictures cost money: never call it again just to look.
 - music {query?, length?}: the library's tracks for a mood or a few words, the best fit first, each with the id to use as src="music:<id>", its beat and good places to start, on the beat; the reply names a pick and its start. Its moods: calm, upbeat, tech, corporate, inspiring, playful, warm-acoustic, minimal-piano, middle-eastern (the look names the ones that suit it). With length (the video's seconds) the pick starts where the track covers the video, and the reply gives its beat grid: scene lengths on the beat and where to end on a bar. ONE call: take the pick (you cannot hear the tracks, so searching again tells you nothing new).
 - lottie {query}: the animation library's accents and animated emoji for a few words ("check", "underline", "confetti", "fire emoji"), each with the id to use as data-lottie="lottie:<id>", its length, its shape and whether it loops (ANIMATIONS in the instructions).
 - motion {name, piece, start, vars}: put a motion piece into the saved video at `start` seconds (MOTION PIECES in the instructions): piece "lower-third" (vars {name, role?, place?: "high"}: it sits just above two lines of captions; place "high" puts it in the upper part of the frame when a scene's own text sits low), "logo-reveal" ({logo?, title?}), "chart" ({kind: "bars" | "donut", title?, items: [{label, value}], suffix?}), "kinetic-title" ({text}) or "end-card" ({line?: the call to action, logo?, name?, link?, extend?}: how the video signs off, in the look's own card, after the last scene — no start needed; the video gets that much longer and the logo, name and website come from the brand kit; a video whose length is set (the person asked for 6 seconds) keeps it with extend: false, the card then covering its last seconds — use the piece either way, rather than building a card by hand) or "note" ({text: the line as said, its key words starred, style: "highlighter" | "marker" | "red-pen" | "impact" | "spec", mark_at?: when the starred words are said, label?: for spec}: a line over someone speaking, its key words marked as they are said); vars may also set accent, background, font and duration. The brand kit fills the accent, the font and the logo you leave out; with no kit, the piece takes the video's own accent and dark colour. The same checks as write; the reply names the piece's id.
@@ -68,7 +69,7 @@ The person can open a video in the editor (Edit on the canvas) and change it by 
 def _schema():
     return {"type": "object", "properties": {
         "action": {"type": "string", "enum": list(ACTIONS),
-                   "description": "guide (first), skill (the craft: load before writing a new video), write, edit, "
+                   "description": "guide (first), skill (the craft: load before writing a new video), film (a short film from designed pictures), write, edit, "
                                   "template, look, render, subtitles, dub, restore, voice, music, footage, cut (moments "
                                   "of a clip too long to use whole), lottie, motion, "
                                   "editor (the person edits a clip or a video by hand), kit (the brand's video kit)."},
@@ -104,7 +105,7 @@ def _schema():
                "description": "look: times in seconds, up to 9."},
         "zoom": {"type": "string", "description": "look: a CSS selector or x,y,w,h to look at closely."},
         "size": {"type": "string", "enum": ["vertical", "portrait", "square", "wide"],
-                 "description": "look: one of the video's sizes (its main size, or one in the root's data-sizes) alone."},
+                 "description": "film: its shape (vertical when left out). look: one of the video's sizes (its main size, or one in the root's data-sizes) alone."},
         "quality": {"type": "string", "enum": ["final", "draft"],
                     "description": "render: final (default) or draft (faster, larger file, softer)."},
         "fps": {"type": "integer", "enum": [30, 60],
@@ -119,8 +120,8 @@ def _schema():
                    "description": "kit: how the brand's voice speaks: standard (Standard Arabic, English) or saudi."},
         "consent": {"type": "string", "description": "kit, outside a chat only: the owner's agreement. In a chat the "
                                                      "person's own reply to the consent question is what is kept."},
-        "music": {"type": "string", "description": "kit: the brand's music, mood words or track ids (music with no query "
-                                                   "starts from it)."},
+        "music": {"type": "string", "description": "film: its music, a mood in a word or two, a track id, or none. kit: the brand's "
+                                                   "music, mood words or track ids (music with no query starts from it)."},
         "intro": {"type": "string", "enum": ["none", "logo"], "description": "kit: logo opens every video on the logo."},
         "outro": {"type": "string", "enum": ["logo", "none"], "description": "kit: logo ends every video on the logo."},
         "folder": {"type": "string", "description": "kit: a workspace folder of the brand's own clips, used before stock."},
@@ -145,6 +146,21 @@ def _schema():
                                        "cropped into a vertical video is enlarged almost twice and looks soft. Left out, "
                                        "the shape of the video this chat is making."},
         "tidy": {"type": "boolean", "description": "footage: also give the clip with its long pauses cut, as pieces."},
+        "style": {"type": "string", "description": "film: one paragraph for every shot: the place, the one light, the colours, the lens, the mood (English)."},
+        "shots": {"type": "array", "description": "film: 4 to 6 shots in order; the last is the end.", "items": {"type": "object", "properties": {
+            "id": {"type": "string"}, "see": {"type": "string", "description": "What the picture shows, as a photographer is told it (English, 2-4 sentences)."},
+            "word": {"type": "string", "description": "The one or two huge words; *so* for the part in the accent colour. Most shots have none."},
+            "line": {"type": "string", "description": "One short line under the word."},
+            "move": {"type": "string", "enum": ["still", "reveal", "offer", "push", "pull", "drift", "rise"]},
+            "steam": {"type": "boolean"}, "pour": {"type": "boolean"}, "beats": {"type": "integer"}}, "required": ["see"]}},
+        "end": {"type": "object", "description": "film: what the last shot closes on.", "properties": {
+            "name": {"type": "string"}, "line": {"type": "string"}, "link": {"type": "string"}}},
+        "type": {"type": "string", "enum": ["heritage", "classic", "modern", "bold", "friendly", "loud"], "description": "film: how its words are set."},
+        "sound": {"type": "string", "enum": ["gulf", "soft", "big", "none"], "description": "film: the sounds on its words and cuts."},
+        "seconds": {"type": "number", "description": "film: how long, when the person says."},
+        "product": {"type": "string", "description": "film: the workspace path of the person's own product photo, to show the real one."},
+        "agreed": {"type": "string", "description": "film: the person's own words agreeing to AI or designed pictures, quoted exactly."},
+        "redo": {"type": "array", "items": {"type": "string"}, "description": "film: ids of shots to make another picture of."},
         "to": {"type": "string", "description": "subtitles: the language code of the translation, e.g. ar or en. "
                                                 "dub: ar (Standard Arabic voice), ar-SA (the Saudi voice) or en."},
         "lines": {"type": "array", "items": {"type": "string"},
@@ -226,5 +242,7 @@ VIDEO_PROMPT = (
     "add a voice-over (Arabic or English) and music; add sound only when the person asks for it or agrees. "
     "A video file the person attaches (an interview, a product clip) is cut, captioned and titled with Video too: "
     "its `footage` action reads the clip first. When the person wants to edit the clip by hand themselves, "
-    "`editor {path}` opens it in the video editor instead."
+    "`editor {path}` opens it in the video editor instead. For a promo, a launch, a greeting or a brand film with no footage "
+    "of its own, offer in one line to make it as a short film from designed pictures (they are AI-made) and wait for the "
+    "person's yes: Video's `film` action makes it, when its guide says designed pictures are on."
 )

@@ -454,6 +454,64 @@ async def reference(workspace, sha, brief=""):
     return resp.json()["reference"]
 
 
+class Gone(RuntimeError):
+    """The door no longer holds what a request named (it was restarted): send it again from the workspace."""
+
+
+async def make_picture(workspace, see, style, size, *, words=True, like=None, product=None, key=None):
+    """A film's picture, made by the service's picture model (protocol 5). `like`: the token of this film's first
+    picture, which the others are matched to. `product`: (name, bytes), the person's own photo, sent only with their
+    agreement. → {token, eta_s}. Refused says why; OverAllowance when the day's allowance is used."""
+    meta = {"see": see, "style": style, "size": list(size), "words": bool(words), **({"like": like} if like else {}),
+            **({"product": product[0]} if product else {})}
+    headers = {"Idempotency-Key": key} if key else {}
+    resp = await _request("POST", "/v1/pictures", workspace=workspace, retry=bool(key),
+                          files=_parts(meta, {product[0]: product[1]} if product else {}), headers=headers,
+                          timeout=httpx.Timeout(60.0, connect=15.0))
+    if resp.status_code == 410 and like:       # its first picture went with a restart: made without it
+        return await make_picture(workspace, see, style, size, words=words, product=product, key=(key + "-alone") if key else None)
+    if resp.status_code in (422, 503) and _ours(resp):
+        raise Refused((_body(resp) or {}).get("error") or "the picture was refused", [])
+    if resp.status_code == 429 and _ours(resp):
+        raise OverAllowance(_body(resp)["error"])
+    if resp.status_code != 200:
+        raise _error(resp)
+    return resp.json()
+
+
+async def move_picture(workspace, size, params, *, picture=None, file=None, key=None):
+    """A picture made to move on the organisation's GPU: a made picture (its token) or a file (extension, bytes).
+    → {token, eta_s}; its result has `sha`, `info` and `shot`; fetch what="plate" and what="front"."""
+    name = None
+    if file:
+        name = hashlib.sha256(file[1]).hexdigest()[:32] + file[0]
+    meta = {"kind": "move", "size": list(size), "params": params, **({"picture": picture} if picture and not file else {"file": name})}
+    headers = {"Idempotency-Key": key} if key else {}
+    resp = await _request("POST", "/v1/jobs", workspace=workspace, retry=bool(key), files=_parts(meta, {name: file[1]} if file else {}),
+                          headers=headers, timeout=httpx.Timeout(60.0, connect=15.0))
+    if resp.status_code == 410:
+        raise Gone((_body(resp) or {}).get("error") or "that picture is no longer there")
+    if resp.status_code == 422:
+        raise Refused((_body(resp) or {}).get("error") or "the picture was refused", [])
+    if resp.status_code == 429 and _ours(resp):
+        raise OverAllowance(_body(resp)["error"])
+    if resp.status_code != 200:
+        raise _error(resp)
+    return resp.json()
+
+
+async def build_film(workspace, story, shots, *, plan=False):
+    """A storyboard and its shots put together by the service → {html, seconds, beats, placed}; with `plan`, only how
+    long each shot is held ({beats, lengths}), before any picture is made."""
+    resp = await _request("POST", "/v1/film", workspace=workspace, retry=True,
+                          json={"story": story, "shots": shots, **({"plan": True} if plan else {})}, timeout=httpx.Timeout(60.0, connect=15.0))
+    if resp.status_code == 422:
+        raise Refused((_body(resp) or {}).get("error") or "the storyboard was refused", [])
+    if resp.status_code != 200:
+        raise _error(resp)
+    return resp.json()
+
+
 async def forget_clip(workspace, sha):
     """Have the door drop its copy of a clip. Never raises: the door drops it by itself in time."""
     try:

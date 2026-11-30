@@ -78,7 +78,8 @@ async def _fetch():
         return None, "the service's contract did not verify"
     value = {"text": env["text"], "version": env["version"], "formats": body.get("formats") or FALLBACK["formats"],
              "fonts": body.get("fonts") or FALLBACK["fonts"], "limits": body.get("limits") or FALLBACK["limits"],
-             "bundle": body.get("bundle"), "data": env.get("data") or {}, "templates": body.get("templates") or []}
+             "bundle": body.get("bundle"), "data": env.get("data") or {}, "templates": body.get("templates") or [],
+             "pictures": bool(body.get("pictures"))}
     _cache.update(at=time.monotonic(), value=value, etag=body.get("etag"))
     return value, None
 

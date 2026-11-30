@@ -18,7 +18,7 @@ def _read(path):
 
 
 # The craft first (the story and look, then motion), then each kind of video.
-_FIRST = ("video-direction", "motion-design", "promo-reel", "explainer-video", "footage-video")
+_FIRST = ("video-direction", "motion-design", "film-direction", "promo-reel", "explainer-video", "footage-video")
 _KINDS = ("promo-reel", "explainer-video", "footage-video")
 SKILLS = {name: (description, body) for name, description, body in
           sorted(map(_read, (p for p in _DIR.glob("*.md") if p.name != "NOTICE.md")),

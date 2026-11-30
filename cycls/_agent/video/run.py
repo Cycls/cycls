@@ -24,7 +24,7 @@ from .tool import ACTIONS, VIDEO_HEARD, VIDEO_LOADED, VIDEO_SKILLED
 
 # How long a call waits for the service before it answers anyway. The harness has no per-tool
 # limit, so the client keeps its own: a save with its frames, a look, a render.
-BUDGET = {"check": 300, "look": 180, "render": 900, "voice": 300, "dub": 420, "send": 240, "footage": 420}
+BUDGET = {"check": 300, "look": 180, "render": 900, "voice": 300, "dub": 420, "send": 240, "footage": 420, "film": 420}
 MAX_HTML = 400_000
 # The chat a call runs for, so its checks' log lines say which chat they belong to (a check started beside a
 # render inherits it): without it a check could not be set against its render (2026-11-29).
@@ -586,6 +586,10 @@ async def _guide(workspace, root, loaded):
     video_kit = brand.video_note(root)
     if video_kit:
         lines.append(video_kit)
+    if c.get("pictures"):
+        lines.append("Designed pictures are ON: for a promo, a launch, a greeting or a brand film with no footage of its own, offer "
+                     "the person a short film from designed pictures (AI-made, about 3 minutes to make) in one line and wait for "
+                     "their yes; then load the skill film-direction and call `film` with the whole storyboard.")
     if not VIDEO_SKILLED.get():
         lines.append("Before you write a new video, load its skills in one call — the craft that makes it look made, "
                      "not templated: {\"action\": \"skill\", \"skill\": [\"video-direction\", \"motion-design\", "
@@ -750,6 +754,9 @@ async def _render_once(workspace, root, chat, name, quality, fps=30):
         text += " " + report.audio_facts(v["audio"])
     if v.get("faults"):
         text += f" (The renderer noted: {', '.join(v['faults'])}.)"
+    if results[0].get("ai_pictures"):
+        text += (" Its pictures are AI-generated" + (", and the MP4 says so in its metadata" if v.get("labelled") else "")
+                 + ": say so once when you hand it over; platforms ask for realistic AI pictures to be labelled.")
     if results[0].get("ai_voice"):
         text += (" Its voice is AI-generated" + (", and the MP4 says so in its metadata" if v.get("labelled") else "")
                  + ": when the person posts it, YouTube, TikTok and Instagram ask for a realistic AI voice to be "
@@ -1809,6 +1816,55 @@ def _lottie(query):
 PIECES = ("lower-third", "logo-reveal", "chart", "kinetic-title", "end-card", "note")
 
 
+async def _film(workspace, root, chat, name, inp, note):
+    """A film from designed pictures (film.py): the storyboard checked, the person's agreement read, then the pictures,
+    the shots and the composition, as far as this call's time goes."""
+    from cycls._agent import video
+    from . import film
+
+    c = await contract_mod.get(8)
+    if not c.get("pictures"):
+        return _err("designed pictures are not on in this service: make the video from footage and graphics (write), and do not "
+                    "offer a film.")
+    try:
+        film.storyboard(inp)
+    except film.Wrong as e:
+        return _err(f"the storyboard needs changes, and nothing was made:\n{e}\nThe skill film-direction shows how one is written.")
+    product = None
+    if inp.get("product"):
+        product = film.photo_of(root, inp["product"])
+        if isinstance(product, str):
+            return _err(product)
+    wait = await asyncio.to_thread(film._agreed, root, chat, inp.get("agreed"), product[0] if product else None, product[1] if product else "")
+    if wait:
+        return wait
+    name = files.claim(root, chat, name)
+    t0 = time.monotonic()
+    try:
+        got = await film.make(workspace, root, chat, name, inp, product, budget=BUDGET["film"])
+    except (video.Refused, video.OverAllowance) as e:
+        return _err(f"the film was not made: {e}")
+    from ..logs import log
+    log("video_film", chat_id=chat, shots=len(got["story"]["shots"]), pending=len(got["pending"]), failed=len(got["failed"]),
+        cost=got["cost"], ms=round((time.monotonic() - t0) * 1000), product=bool(product))
+    said = film.said(name, got)
+    if got["failed"]:
+        why = "\n".join(f"- {k}: {v}" for k, v in got["failed"].items())
+        return _result(f"The film {name} is not whole yet:\n{why}\nMade so far:\n{said}\nChange what is said there (a shot's see) and "
+                       "call film again with the same name: what is made is kept. When it says the allowance or the account is used "
+                       "up, tell the person and make the video another way.", [], note)
+    if got["pending"]:
+        return _result(f"Still making the film {name} ({', '.join(got['pending'])}). Call film again with the same storyboard to go on: "
+                       f"nothing is made twice.\n{said}", [], note)
+    html = got["built"]["html"]
+    name, rel, named = await _save(root, chat, name, html, "video-film")
+    text, blocks, clean = await _checks(workspace, root, rel, html)
+    return _result(f"Made the film {rel} from {len(got['story']['shots'])} designed pictures.{named}\n{said}\n{text}\nIt is an ordinary "
+                   "composition now. Change a word, the order or a shot with film (same name); nudge small things with edit. When it "
+                   "is right, render it, and say once, as you hand it over, that its pictures are AI-made.", blocks, note,
+                   _shown(rel, name, clean))
+
+
 async def _motion(workspace, root, chat, name, rel, inp, note):
     """A motion piece put into the saved video by the service (motion pieces, protocol 5), then the checks."""
     from cycls._agent import video
@@ -2004,6 +2060,9 @@ async def _exec_video(inp, workspace, ctx=None):
             kb = len(html.encode("utf-8")) / 1024
             return _result(f"Saved {rel} ({kb:.1f} KB).{named}{said}\n{text}{_brand_hint(root, html)}{_skill_hint(html)}", blocks, note,
                            _shown(rel, name, clean))
+
+        if action == "film":
+            return await _film(workspace, root, chat, name, inp, note)
 
         if action == "voice":
             language = inp.get("language")
