@@ -980,3 +980,15 @@ End card in the Motion menu. Words burned into a clip (the service's burned.py) 
 duration, sizes). Measured on super-dev over 14 days (349 Video calls, 8,775 s): edit 34% (median 25 s, p90 91 s),
 footage 23% (26 s), render 21% (75 s), write 10%; a review's GPU part is ~9 s (frames 8.6 s beside a 4 s check) of a
 20 s median wait.
+
+## Films from designed pictures (`film`, branch feat/film)
+
+`film` takes a storyboard (what is seen, what is said) and makes a short film of it: `video/film.py`. The service makes the
+pictures, moves them and puts the composition together (cycls-video docs/quirks.md, "Films from designed pictures"); the SDK
+checks the storyboard, asks for the person's agreement, keeps everything made in the workspace (`videos/film/<name>-<shot>.*`,
+`videos/footage/<name>-<shot>.mp4`) and remembers it per chat under a key of what it was made from, so nothing is paid for
+twice: a changed word is a new edit, a changed shot one new picture. On only where the service says so (`pictures` in the
+contract's reply): the guide then tells the agent to offer it. The craft is the skill film-direction.
+
+The person agrees in their own words, after being asked, as a brand's voice is kept (`film._agreed`); someone who asked for AI
+pictures themselves is not asked again, but a product photo of theirs always is, because it is sent to the picture company.
