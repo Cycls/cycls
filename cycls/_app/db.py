@@ -62,6 +62,8 @@ _METADATA_URL = "http://metadata.google.internal/computeMetadata/v1/instance/ser
 _gcs_client = None
 _gcs_token = None
 _gcs_token_expires = 0.0
+_gcs_meta = None       # the token's own client: storage calls filling their pool can never hold up the token they need
+_gcs_renewing = None   # the refresh in flight, which every caller waits for: one call to the metadata server, not one each
 
 
 def _gcs_client_get():
@@ -73,15 +75,24 @@ def _gcs_client_get():
 
 
 async def _gcs_auth():
-    global _gcs_token, _gcs_token_expires
-    import time
+    global _gcs_renewing
+    import asyncio, time
     if not _gcs_token or time.time() >= _gcs_token_expires - 60:
-        r = await _gcs_client_get().get(_METADATA_URL, headers={"Metadata-Flavor": "Google"})
-        r.raise_for_status()
-        data = r.json()
-        _gcs_token = data["access_token"]
-        _gcs_token_expires = time.time() + data.get("expires_in", 3600)
+        if _gcs_renewing is None or _gcs_renewing.done() or _gcs_renewing.get_loop() is not asyncio.get_running_loop():
+            _gcs_renewing = asyncio.ensure_future(_gcs_renew())
+        await asyncio.shield(_gcs_renewing)
     return {"Authorization": f"Bearer {_gcs_token}"}
+
+
+async def _gcs_renew():
+    global _gcs_meta, _gcs_token, _gcs_token_expires
+    import httpx, time
+    if _gcs_meta is None:
+        _gcs_meta = httpx.AsyncClient(timeout=10.0)
+    r = await _gcs_meta.get(_METADATA_URL, headers={"Metadata-Flavor": "Google"})
+    r.raise_for_status()
+    data = r.json()
+    _gcs_token, _gcs_token_expires = data["access_token"], time.time() + data.get("expires_in", 3600)
 
 
 FETCH_WIDTH = 32   # concurrent reads behind one items() call

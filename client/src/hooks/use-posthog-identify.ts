@@ -11,10 +11,13 @@ export function usePostHogIdentify(
   plan?: string | null,
 ) {
   const prevUserIdRef = useRef<string | null>(null);
+  const pushedRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
-    // Push targeting is by user id whether or not analytics is on.
-    if (user) identifyPush(user.id); else resetPush();
+    // Push targeting is by user id whether or not analytics is on: told when the person changes, not each time
+    // the session refreshes the user object.
+    const id = user?.id ?? null;
+    if (id !== pushedRef.current) { pushedRef.current = id; if (id) identifyPush(id); else resetPush(); }
     if (!enabled) return;
 
     if (user) {

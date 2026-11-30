@@ -313,3 +313,24 @@ def test_gcs_versions_with_metadata_come_from_the_same_listing(monkeypatch):
     assert _run(store.list_versions(prefix="app/", meta=True)) == {"app/a": ("7", {"by": "u1"}), "app/b": ("8", {})}
     assert _run(store.list_versions(prefix="app/")) == {"app/a": "7", "app/b": "8"}
     assert "metadata" in asked[0] and "metadata" not in asked[1]   # no metadata asked for when none is wanted
+
+
+def test_the_storage_token_is_fetched_once_on_its_own_client_however_many_wait(monkeypatch):
+    import asyncio, httpx
+    from cycls._app import db as dbmod
+    calls = []
+
+    async def meta(self, url, headers=None):
+        calls.append(self)
+        await asyncio.sleep(0.01)
+        return httpx.Response(200, json={"access_token": "t-1", "expires_in": 3600}, request=httpx.Request("GET", url))
+    monkeypatch.setattr(httpx.AsyncClient, "get", meta)
+    monkeypatch.setattr(dbmod, "_gcs_token", None)
+    monkeypatch.setattr(dbmod, "_gcs_renewing", None)
+    monkeypatch.setattr(dbmod, "_gcs_meta", None)
+
+    async def many():
+        return await asyncio.gather(*(dbmod._gcs_auth() for _ in range(50)))
+    heads = asyncio.run(many())
+    assert {h["Authorization"] for h in heads} == {"Bearer t-1"} and len(calls) == 1
+    assert calls[0] is dbmod._gcs_meta and calls[0] is not dbmod._gcs_client   # never queued behind storage calls

@@ -96,8 +96,15 @@ async def add_device(user, volume, base, sub, origin):
            "lang": "ar" if sub.get("lang") == "ar" else "en", "origin": origin, "at": datetime.now(timezone.utc).isoformat()}
     if not row["endpoint"].startswith("https://") or len(row["endpoint"]) > 1000 or not origin:
         raise ValueError("not a push address")
-    await state._change(_devices(user.id, volume, base), "devices",
-                        lambda ds: [row, *[d for d in ds or [] if d["endpoint"] != row["endpoint"]]][:10], [])
+    db = _devices(user.id, volume, base)
+    if any(d.get("endpoint") == row["endpoint"] and all(d.get(k) == row[k] for k in ("keys", "lang", "origin"))
+           for d in await db.get("devices", []) or []):
+        return   # known as it is: a browser says so each time it opens the app, and nothing need be written
+    try:
+        await state._change(db, "devices",
+                            lambda ds: [row, *[d for d in ds or [] if d["endpoint"] != row["endpoint"]]][:10], [])
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code != 429: raise   # 429: the list written this second, by this person's other tab
 
 
 async def drop_device(user, volume, base, endpoint):

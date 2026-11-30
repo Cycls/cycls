@@ -33,7 +33,12 @@ const PLUGINS: Record<string, (spec: PushSpec) => PushProvider | null> = {
   webpush: (spec) => {
     const key = typeof spec.key === "string" ? spec.key : "";
     if (!key || typeof navigator === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window)) return null;
-    const subscribe = async () => {
+    let userId = "";
+    let running: Promise<void> | null = null;
+    // What this browser last told the server, and when: said again only when it changed, or after a day. A session
+    // refresh re-runs identify and ready, so without this every open tab re-sent it each minute.
+    const SENT = "cycls.push.sent";
+    const subscribe = () => (running ??= (async () => {
       if (pushStatus() !== "granted" || !api) return;
       const reg = await navigator.serviceWorker.register("/push/sw.js", { scope: "/push/" });
       const ours = keyBytes(key);
@@ -41,8 +46,15 @@ const PLUGINS: Record<string, (spec: PushSpec) => PushProvider | null> = {
       const theirs = sub?.options.applicationServerKey;
       if (sub && !(theirs && new Uint8Array(theirs).every((b, i) => b === ours[i]))) { await sub.unsubscribe(); sub = null; }   // a new key
       sub ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: ours });
-      await api("/devices", { method: "POST", json: { ...sub.toJSON(), lang: getLang() }, silent: true });
-    };
+      const json = { ...sub.toJSON(), lang: getLang() };
+      const said = `${userId}|${json.endpoint}|${json.lang}`;
+      try {
+        const was = JSON.parse(localStorage.getItem(SENT) || "null");
+        if (was?.said === said && Date.now() - was.at < 86_400_000) return;
+      } catch { /* no storage: say it */ }
+      const r = await api("/devices", { method: "POST", json, silent: true });
+      if (r.ok) try { localStorage.setItem(SENT, JSON.stringify({ said, at: Date.now() })); } catch { /* said again next time */ }
+    })().finally(() => { running = null; }));
     return {
       name: "webpush",
       async request() {
@@ -50,8 +62,10 @@ const PLUGINS: Record<string, (spec: PushSpec) => PushProvider | null> = {
         await subscribe().catch(() => {});
         return pushStatus();
       },
-      identify() { void subscribe().catch(() => {}); },
+      identify(id) { userId = id; void subscribe().catch(() => {}); },
       reset() {
+        userId = "";
+        try { localStorage.removeItem(SENT); } catch { /* nothing kept */ }
         void navigator.serviceWorker.getRegistration("/push/").then((r) => r?.pushManager.getSubscription())
           .then((s) => s?.unsubscribe()).catch(() => {});
       },

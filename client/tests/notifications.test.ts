@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { initNotifications, pushProvider, pushStatus, promptSnoozed, snoozePrompt, answerResult, _resetPush, requestPush, setPushApi, askPush } from "../src/lib/notifications";
+import { initNotifications, pushProvider, pushStatus, promptSnoozed, snoozePrompt, answerResult, _resetPush, requestPush, setPushApi, askPush, identifyPush } from "../src/lib/notifications";
 
 describe("push providers are plugins", () => {
   beforeEach(() => { _resetPush(); localStorage.clear(); });
@@ -50,6 +50,21 @@ describe("our own Web Push", () => {
     expect(pushManager.subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: expect.any(Uint8Array) });
     expect(api).toHaveBeenCalledWith("/devices", { method: "POST", silent: true,
       json: { endpoint: "https://push.example/1", keys: { p256dh: "p", auth: "a" }, lang: "en" } });
+  });
+
+  it("tells the server once, not on every session refresh, and again for another person", async () => {
+    browser("granted");
+    const api = vi.fn(async () => new Response("{}"));
+    const settle = () => new Promise((r) => setTimeout(r, 0));
+    initNotifications([{ provider: "webpush", key: KEY }]);
+    identifyPush("u1");   // before the app can talk to its server: nothing yet
+    await settle();
+    setPushApi(api);
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(1));
+    for (let i = 0; i < 3; i++) { identifyPush("u1"); setPushApi(api); await settle(); await settle(); }
+    expect(api).toHaveBeenCalledTimes(1);   // a session refresh re-runs both: the same browser, said once
+    identifyPush("u2");
+    await vi.waitFor(() => expect(api).toHaveBeenCalledTimes(2));
   });
 
   it("without the server's key a vendor takes over, and a moment asks once on this device", () => {

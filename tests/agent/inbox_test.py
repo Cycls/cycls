@@ -215,6 +215,34 @@ def test_a_browser_turned_on_gets_its_push_in_its_language_and_one_gone_is_dropp
     assert sent == []
 
 
+def test_a_browser_saying_it_again_is_not_written_again_and_its_other_tabs_429_is_no_error(tmp_path, monkeypatch):
+    import httpx
+    from cycls._app.db import DB
+    _team(tmp_path)
+    bell = _routers(tmp_path)
+    keys, _ = _browser()
+    omar = {"X-Test-User": "omar", "Origin": "https://super.test"}
+    device = {"endpoint": "https://push.example/omar-1", "keys": keys, "lang": "ar"}
+    writes, put = [], DB.put
+
+    async def counted(self, key, value, **kw):
+        writes.append(key)
+        return await put(self, key, value, **kw)
+    monkeypatch.setattr(DB, "put", counted)
+    for _ in range(3):
+        assert bell.post("/devices", json=device, headers=omar).json() == {"ok": True}
+    assert len(writes) == 1   # the same browser, said again on each page load: read, not written
+    assert bell.post("/devices", json={**device, "lang": "en"}, headers=omar).json() == {"ok": True}
+    assert len(writes) == 2   # its language changed: written
+
+    async def busy(self, key, value, **kw):   # storage refuses a second write of one list within a second
+        raise httpx.HTTPStatusError("429", request=httpx.Request("POST", "https://storage.test"),
+                                    response=httpx.Response(429))
+    monkeypatch.setattr(DB, "put", busy)
+    assert bell.post("/devices", json={**device, "endpoint": "https://push.example/omar-2"},
+                     headers=omar).json() == {"ok": True}
+
+
 def test_with_our_own_web_push_onesignal_reaches_phones_only(tmp_path, monkeypatch):
     import httpx
     ws_id = _team(tmp_path)
