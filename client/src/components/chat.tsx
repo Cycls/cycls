@@ -709,10 +709,17 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
     return () => setUIHandler(null);
   }, [setUIHandler, activeOrg, openPricing, openFileInCanvas, openApp]);
 
-  const onSpeechEnd = useCallback((text: string) => {
-    if (text.trim()) {
-      handleSubmitRef.current(text, "voice");
+  // The words go after what is typed (the box stays editable while recording): kept there to add to, or, when the
+  // person pressed send, sent with it at once. As the phone app does.
+  const onSpeechEnd = useCallback((text: string, send: boolean) => {
+    const now = inputRef.current;
+    const said = text ? (now && !/\s$/.test(now) ? `${now} ` : now) + text : now;
+    if (send && said.trim()) {
+      handleSubmitRef.current(said, text ? "voice" : undefined);
       textareaRef.current?.blur();
+    } else if (text) {
+      setInput(said);
+      textareaRef.current?.focus();
     }
   }, []);
   const { listening, transcribing, analyser: micAnalyser, start: startMic, stop: stopMic, cancel: cancelMic } = useSpeechRecognition({ onEnd: onSpeechEnd, authHeaders, warm: !!config?.voice_warm });

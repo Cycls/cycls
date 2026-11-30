@@ -107,7 +107,7 @@ export function InputBox({
   transcribing: boolean;
   micAnalyser?: AnalyserNode | null;   // the mic's live level while recording
   startMic: () => void;
-  stopMic: () => void;
+  stopMic: (send?: boolean) => void;
   cancelMic: () => void;
   voice?: boolean;
   onFilesAdded?: (files: File[]) => void;
@@ -426,16 +426,31 @@ export function InputBox({
             {getLang() === "en" ? "عربي" : "En"}
           </button>
         </div>
-        {voice && listening ? (
+        {voice && (listening || transcribing) ? (
+          // As the phone app: ✕ drops the recording, ■ puts its words after what is typed, ↑ sends the two together.
+          // What is typed stays in view and editable, and the row stays while the words come back.
           <div className="flex min-w-0 flex-1 items-center justify-end gap-2 ps-3">
-            {micAnalyser && <LiveWaveform analyser={micAnalyser} className="h-8 min-w-0 max-w-56 flex-1 text-foreground" />}
             <button type="button" onClick={(e) => { e.stopPropagation(); cancelMic(); }} aria-label="Discard recording"
-                    className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border text-foreground transition hover:bg-secondary">
+                    className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-secondary text-foreground transition hover:opacity-80">
               <Icon name="x" />
             </button>
-            <button type="button" onClick={(e) => { e.stopPropagation(); stopMic(); }} aria-label="Done recording"
-                    className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border bg-secondary text-foreground transition hover:opacity-80">
-              <Icon name="check" />
+            {transcribing ? (
+              <div className="flex h-8 min-w-0 max-w-56 flex-1 items-center justify-center text-muted-foreground">
+                <svg className="size-4 animate-spin" viewBox="0 0 24 24" fill="none">
+                  <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+                  <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+                </svg>
+              </div>
+            ) : micAnalyser ? <LiveWaveform analyser={micAnalyser} className="h-8 min-w-0 max-w-56 flex-1 text-foreground" /> : null}
+            <button type="button" onClick={(e) => { e.stopPropagation(); stopMic(); }} disabled={transcribing} aria-label="Stop recording"
+                    className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-secondary text-foreground transition hover:opacity-80 disabled:cursor-default disabled:opacity-40">
+              <svg className="size-3.5" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2.5" /></svg>
+            </button>
+            <button type="button" onClick={(e) => { e.stopPropagation(); stopMic(true); }} disabled={transcribing} aria-label="Send"
+                    className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-foreground text-background transition hover:opacity-80 disabled:cursor-default disabled:opacity-40">
+              <svg className="size-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M5 12l7-7 7 7M12 5v14" />
+              </svg>
             </button>
           </div>
         ) : (

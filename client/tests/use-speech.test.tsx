@@ -37,11 +37,11 @@ function browser(supported: string[], { refuse }: { refuse?: string } = {}) {
   return { made, stopTrack, uploaded };
 }
 
-async function speak() {
+async function speak(send = false) {
   const onEnd = vi.fn();
   const { result } = renderHook(() => useSpeechRecognition({ onEnd }));
   await act(async () => { await result.current.start(); });
-  await act(async () => { result.current.stop(); });
+  await act(async () => { result.current.stop(send); });
   await waitFor(() => expect(onEnd).toHaveBeenCalled());
   return { result, onEnd };
 }
@@ -55,7 +55,13 @@ describe("voice input", () => {
     expect(b.made[0]?.mimeType).toBe("audio/webm;codecs=opus");
     expect(b.uploaded().name).toBe("voice.webm");
     expect(b.uploaded().type).toBe("audio/webm;codecs=opus");
-    expect(onEnd).toHaveBeenCalledWith("hi");
+    expect(onEnd).toHaveBeenCalledWith("hi", false);   // ■: the words go after what is typed, nothing sent
+  });
+
+  test("↑ while recording sends: the words come back to go with what is typed", async () => {
+    browser(["audio/webm;codecs=opus"]);
+    const { onEnd } = await speak(true);
+    expect(onEnd).toHaveBeenCalledWith("hi", true);
   });
 
   test("Safari and Chrome keep recording mp4, uploaded as m4a", async () => {
@@ -103,7 +109,7 @@ describe("voice input", () => {
     const { result } = renderHook(() => useSpeechRecognition({ onEnd }));
     await act(async () => { await result.current.start(); });
     await act(async () => { result.current.cancel(); });
-    expect(onEnd).toHaveBeenCalledWith("");
+    expect(onEnd).toHaveBeenCalledWith("", false);
     expect(b.stopTrack).toHaveBeenCalled();
     expect(result.current.listening).toBe(false);
     expect(fetch).not.toHaveBeenCalled();
@@ -120,7 +126,7 @@ describe("voice input", () => {
     await act(async () => { await result.current.start(); });
     await waitFor(() => expect(fetch).toHaveBeenCalledWith("/transcribe/warm", { method: "POST", headers: { Authorization: "Bearer t" } }));
     await act(async () => { result.current.stop(); });
-    await waitFor(() => expect(onEnd).toHaveBeenCalledWith("مرحبا"));
+    await waitFor(() => expect(onEnd).toHaveBeenCalledWith("مرحبا", false));
     expect(fetch.mock.calls.map((c) => c[0])).toEqual(["/transcribe/warm", "/transcribe"]);
     expect(track).toHaveBeenCalledWith("mic_transcribed", expect.objectContaining({ engine: "cycls" }));
   });

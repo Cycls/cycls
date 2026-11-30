@@ -519,7 +519,8 @@ function ShareFooter() {
   return (
     <div className="w-full max-w-3xl mx-auto px-6 pt-8 pb-10">
       <div className="flex justify-center">
-        <a href="https://cycls.ai" className="flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors">
+        {/* dir="auto": the page around it is set left to right, and «صُنع في» reads right to left, the logo after it */}
+        <a href="https://cycls.ai" dir="auto" className="flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors">
           <span className="text-[10px]">{t("madeIn")}</span>
           <CyclsLogo className="h-[13px] fill-current" />
         </a>

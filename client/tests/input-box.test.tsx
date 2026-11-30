@@ -70,10 +70,11 @@ describe("the composer while recording", () => {
     }
     render(<Recording />);
     expect(screen.getByTestId("live-waveform")).toBeTruthy();
-    expect(screen.queryByLabelText("Stop recording")).toBeNull();
-    expect(screen.queryByLabelText("Send")).toBeNull();
-    fireEvent.click(screen.getByLabelText("Done recording"));
-    expect(stopMic).toHaveBeenCalledOnce();
+    expect(screen.queryByLabelText("Start recording")).toBeNull();   // the mic gives way to the recording's own row
+    fireEvent.click(screen.getByLabelText("Stop recording"));
+    expect(stopMic).toHaveBeenLastCalledWith();       // ■ puts the words after what is typed
+    fireEvent.click(screen.getByLabelText("Send"));
+    expect(stopMic).toHaveBeenLastCalledWith(true);   // ↑ sends them with it
     fireEvent.click(screen.getByLabelText("Discard recording"));
     expect(cancelMic).toHaveBeenCalledOnce();
   });

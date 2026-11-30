@@ -13,7 +13,7 @@ export function useSpeechRecognition({
   authHeaders,
   warm = false,
 }: {
-  onEnd: (text: string) => void;
+  onEnd: (text: string, send: boolean) => void;   // send: the person pressed send, so it goes with what they typed
   authHeaders?: () => Promise<Record<string, string>>;
   // The server transcribes on its own GPUs (config.voice_warm): start one as recording starts, so a
   // cold listener is ready by the time the person stops speaking.
@@ -30,6 +30,7 @@ export function useSpeechRecognition({
   const abortRef = useRef<AbortController | null>(null);
   const startedAtRef = useRef<number>(0);
   const cancelledRef = useRef(false);
+  const sendRef = useRef(false);
   const authHeadersRef = useRef(authHeaders);
   authHeadersRef.current = authHeaders;
 
@@ -41,7 +42,9 @@ export function useSpeechRecognition({
     setAnalyser(null);
   }, []);
 
-  const stop = useCallback(() => {
+  // Stop puts the words after what is typed; stop(true) sends the two together, as the phone app does.
+  const stop = useCallback((send = false) => {
+    sendRef.current = send;
     recorderRef.current?.stop();
   }, []);
 
@@ -61,6 +64,7 @@ export function useSpeechRecognition({
       chunksRef.current = [];
       startedAtRef.current = Date.now();
       cancelledRef.current = false;
+      sendRef.current = false;
 
       const mimeType = TYPES.find((type) => MediaRecorder.isTypeSupported(type));
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
@@ -88,14 +92,14 @@ export function useSpeechRecognition({
         const blob = new Blob(chunksRef.current, { type });
         chunksRef.current = [];
         if (cancelledRef.current) {
-          onEnd("");
+          onEnd("", false);
           return;
         }
         const duration_ms = Date.now() - startedAtRef.current;
 
         if (blob.size < 1000) {
           track("mic_stopped", { duration_ms, audio_bytes: blob.size, reason: "too_short" });
-          onEnd("");
+          onEnd("", sendRef.current);   // a tap, not speech: what is typed still goes if send was pressed
           return;
         }
 
@@ -120,19 +124,19 @@ export function useSpeechRecognition({
               empty: !text,
               engine: typeof data.engine === "string" ? data.engine : "openai",   // elevenlabs | cycls | openai
             });
-            onEnd(text);
+            onEnd(text, sendRef.current);
           } else {
             track("mic_transcription_failed", { status: res.status });
             // In the reader's language; the server names nothing behind it. A day's allowance used up
             // (429) is the server's own sentence: it says when the mic is back.
             toastError(res.status === 429 ? await reasonOf(res) : t("micFailed"));
-            onEnd("");
+            onEnd("", false);
           }
         } catch {
           if (!cancelledRef.current) {
             track("mic_transcription_failed", { status: 0 });
           }
-          onEnd("");
+          onEnd("", false);
         } finally {
           abortRef.current = null;
           setTranscribing(false);
