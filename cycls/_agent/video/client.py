@@ -458,18 +458,21 @@ class Gone(RuntimeError):
     """The door no longer holds what a request named (it was restarted): send it again from the workspace."""
 
 
-async def make_picture(workspace, see, style, size, *, words=True, like=None, product=None, key=None):
+async def make_picture(workspace, see, style, size, *, words=True, like=None, like_file=None, product=None, key=None):
     """A film's picture, made by the service's picture model (protocol 5). `like`: the token of this film's first
-    picture, which the others are matched to. `product`: (name, bytes), the person's own photo, sent only with their
+    picture, which the others are matched to; `like_file` ((name, bytes)) that picture itself, sent when the door no longer
+    has it (Gone). `product`: (name, bytes), the person's own photo, sent only with their
     agreement. → {token, eta_s}. Refused says why; OverAllowance when the day's allowance is used."""
-    meta = {"see": see, "style": style, "size": list(size), "words": bool(words), **({"like": like} if like else {}),
+    meta = {"see": see, "style": style, "size": list(size), "words": bool(words),
+            **({"like_file": like_file[0]} if like_file else {"like": like} if like else {}),
             **({"product": product[0]} if product else {})}
+    sent = {p[0]: p[1] for p in (like_file, product) if p}
     headers = {"Idempotency-Key": key} if key else {}
     resp = await _request("POST", "/v1/pictures", workspace=workspace, retry=bool(key),
-                          files=_parts(meta, {product[0]: product[1]} if product else {}), headers=headers,
-                          timeout=httpx.Timeout(60.0, connect=15.0))
-    if resp.status_code == 410 and like:       # its first picture went with a restart: made without it
-        return await make_picture(workspace, see, style, size, words=words, product=product, key=(key + "-alone") if key else None)
+                          files=_parts(meta, sent), headers=headers,
+                          timeout=httpx.Timeout(90.0, connect=15.0))
+    if resp.status_code == 410:
+        raise Gone((_body(resp) or {}).get("error") or "the film's first picture is no longer there")
     if resp.status_code in (422, 503) and _ours(resp):
         raise Refused((_body(resp) or {}).get("error") or "the picture was refused", [])
     if resp.status_code == 429 and _ours(resp):

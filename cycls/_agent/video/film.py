@@ -36,9 +36,10 @@ MOST_SHOTS, LEAST_SHOTS = 8, 2
 BUDGET = {"picture": 300, "move": 240}
 AT_ONCE = 2
 PHOTO = (".png", ".jpg", ".jpeg", ".webp")
-PHOTO_BYTES = 2 * 1024 * 1024
+PHOTO_BYTES = 8 * 1024 * 1024
 
-_SAID = re.compile(r"\b(ai|a\.i\.|generated?|designed pictures?|film)\b|ذكاء|مولّ?د|مصمم|صور|فيلم", re.I)
+# Someone who asked for AI pictures themselves: only words that can mean nothing else.
+_SAID = re.compile(r"\b(ai|a\.i\.|artificial intelligence|ai[- ]generated)\b|ذكاء\s*[اإ]?ا?صطناعي|الذكاء", re.I)
 
 
 class Wrong(ValueError):
@@ -165,8 +166,10 @@ def _agreed(root, chat, quote, photo, photo_sha):
     from .run import _AGREE, _REFUSE
 
     heard = VIDEO_HEARD.get()
-    if heard is None:                # no chat to read (a script, a test)
-        return None
+    if heard is None:                # no chat to read (a script, a test): the agreement is given outright, or there is none
+        if len(str(quote or "").strip()) >= (12 if photo else 3):
+            return None
+        return "Error: outside a chat, agreed: the person's own agreement to AI-made pictures" + (" and to their photo being sent" if photo else "") + "."
     book = _book(root, chat)
     mine = book.setdefault("agreed", {})
     key = f"photo:{photo_sha[:16]}" if photo else "pictures"
@@ -252,14 +255,21 @@ async def _picture(workspace, root, chat, name, story, s, rec, like, product, de
     if rec.get("picture_key") == key and rec.get("picture") and (Path(root) / rec["picture"]).is_file():
         return "done"
     if rec.get("picture_job") != key or not rec.get("picture_token"):
-        job = await video.make_picture(workspace, s["see"], story["style"], SIZES[story["size"]], words=bool(s["word"] or s["end"]), like=like,
-                                  product=product[2] if product else None, key=_hash(key, name, chat or ""))
+        ask = dict(words=bool(s["word"] or s["end"]), product=product[2] if product else None,
+                   key=_hash(key, name, chat or "", str(rec.get("failures", 0))))
+        try:
+            job = await video.make_picture(workspace, s["see"], story["style"], SIZES[story["size"]], like=like and like.get("picture_kept"), **ask)
+        except video.Gone:                 # the door was restarted: the look goes with the picture itself, never without it
+            data = (Path(root) / like["picture"]).read_bytes()
+            job = await video.make_picture(workspace, s["see"], story["style"], SIZES[story["size"]],
+                                           like_file=(hashlib.sha256(data).hexdigest()[:32] + _ext(data), data), **ask)
         rec.update(picture_job=key, picture_token=job["token"])
     r = await video.wait(workspace, rec["picture_token"], max(5, min(BUDGET["picture"], deadline - time.monotonic())))
     if r.get("state") == "pending":
         return "pending"
     if r.get("state") != "done":
         rec.pop("picture_token", None)
+        rec["failures"] = int(rec.get("failures") or 0) + 1        # asked for again, it is a new picture
         if r.get("state") in ("gone", "expired"):
             return "pending"
         return r.get("error") or "the picture was not made"
@@ -283,18 +293,19 @@ async def _moved(workspace, root, chat, name, story, s, rec, seconds, deadline):
     long = round(min(8.0, seconds + 0.35), 2)
     jobkey = _hash(key, long)
     if rec.get("move_job") != jobkey or not rec.get("move_token"):
-        params = {"seconds": long, "move": s["move"], "steam": s["steam"], "pour": s["pour"]}
+        params = {"seconds": long, "move": s["move"], "steam": s["steam"], "pour": s["pour"], "ai": True}
         try:
-            job = await video.move_picture(workspace, SIZES[story["size"]], params, picture=rec.get("picture_kept"), key=_hash(jobkey, name, chat or ""))
+            job = await video.move_picture(workspace, SIZES[story["size"]], params, picture=rec.get("picture_kept"), key=_hash(jobkey, name, chat or "", str(rec.get("failures", 0))))
         except video.Gone:                   # the door was restarted: the picture is sent from the workspace instead
             data = (Path(root) / rec["picture"]).read_bytes()
-            job = await video.move_picture(workspace, SIZES[story["size"]], params, file=(_ext(data), data), key=_hash(jobkey, name, chat or "", "file"))
+            job = await video.move_picture(workspace, SIZES[story["size"]], params, file=(_ext(data), data), key=_hash(jobkey, name, chat or "", str(rec.get("failures", 0)), "file"))
         rec.update(move_job=jobkey, move_token=job["token"])
     r = await video.wait(workspace, rec["move_token"], max(5, min(BUDGET["move"], deadline - time.monotonic())))
     if r.get("state") == "pending":
         return "pending"
     if r.get("state") != "done":
         rec.pop("move_token", None)
+        rec["failures"] = int(rec.get("failures") or 0) + 1
         if r.get("state") in ("gone", "expired"):
             return "pending"
         return r.get("error") or "the shot was not made"
@@ -354,7 +365,7 @@ async def make(workspace, root, chat, name, inp, product=None, budget=420):
     await one(first, None)
     if first["id"] not in failed and first["id"] not in pending:
         film["lead"] = first["id"]
-        like = recs[first["id"]].get("picture_kept")
+        like = recs[first["id"]]
         await asyncio.gather(*(one(s, like) for s in shots if s["id"] != first["id"]))
 
     async def two(s, seconds):
@@ -394,7 +405,7 @@ def photo_of(root, path):
         return f"product: {path} is not a PNG, JPEG or WebP photo in the workspace."
     data = full.read_bytes()
     if len(data) > PHOTO_BYTES:
-        return f"product: {path} is over 2 MB; save a smaller copy and name that."
+        return f"product: {path} is over 8 MB; save a smaller copy and name that."
     sha = hashlib.sha256(data).hexdigest()
     rel = full.resolve().relative_to(Path(root).resolve()).as_posix()
     return rel, sha, (sha[:32] + full.suffix.lower(), data)

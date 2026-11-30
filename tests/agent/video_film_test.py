@@ -14,7 +14,7 @@ from cycls._agent.video.tool import VIDEO_HEARD, VIDEO_PROMPT, video_tool
 
 SEE = "The long beak of an aged brass dallah pours light gold coffee into a small white cup on a stone ledge, dark wall far behind."
 STYLE = "A Najdi house, late afternoon; one hard low sun through a small opening, deep warm shadow; gold, ochre, near black; 85mm macro."
-BOARD = {"action": "film", "name": "dalla", "style": STYLE, "type": "heritage", "sound": "gulf", "music": "calm middle-eastern",
+BOARD = {"action": "film", "name": "dalla", "agreed": "yes, AI pictures are fine with me", "style": STYLE, "type": "heritage", "sound": "gulf", "music": "calm middle-eastern",
          "shots": [{"id": "pour", "see": SEE, "word": "*ه*يف", "line": "نذوقها قبلك", "steam": True, "pour": True},
                    {"id": "spice", "see": SEE + " Cardamom falls.", "move": "drift"},
                    {"id": "guest", "see": SEE + " A hand offers it.", "word": "*ض*يف", "line": "وأوّلها لك", "move": "offer"},
@@ -27,7 +27,7 @@ class Service:
 
     def __init__(self, monkeypatch):
         self.pictures, self.moves, self.built, self.fail, self.slow, self.n, self.gone = [], [], [], {}, set(), 0, False
-        self.done = {}
+        self.done, self.keys, self.lost = {}, {}, set()
         for name, mine in (("make_picture", "picture"), ("move_picture", "move"), ("build_film", "film"), ("wait", "wait"), ("fetch", "fetch"), ("submit", "submit")):
             monkeypatch.setattr(video, name, getattr(self, mine))
         monkeypatch.setattr(video, "offered", lambda ws: True)
@@ -37,10 +37,14 @@ class Service:
             {"id": "loud-track", "mood": ["upbeat"], "bpm": 128, "beat": {"every": 0.47}, "starts": [0.2], "duration": 180, "title": "Loud"}]}})
         monkeypatch.setattr(contract.time, "monotonic", lambda: 10 ** 12)
 
-    async def picture(self, ws, see, style, size, *, words=True, like=None, product=None, key=None):
+    async def picture(self, ws, see, style, size, *, words=True, like=None, like_file=None, product=None, key=None):
+        if like and like in self.lost:
+            raise video.Gone("restarted")
+        if key in self.keys:                      # as the door does: one key, one picture
+            return {"token": self.keys[key]}
         self.n += 1
-        t = f"pic{self.n}"
-        self.pictures.append({"see": see, "size": size, "words": words, "like": like, "product": product, "token": t, "key": key})
+        t = self.keys[key] = f"pic{self.n}"
+        self.pictures.append({"see": see, "size": size, "words": words, "like": like, "like_file": like_file, "product": product, "token": t, "key": key})
         self.done[t] = {"state": "done", "kind": "picture", "picture": {"cost": 0.062, "tries": 1, "note": ""}}
         for part, why in self.fail.items():
             if part in see:
@@ -142,6 +146,16 @@ def test_a_shot_that_would_not_be_made_stops_the_film_and_keeps_the_rest(svc, tm
     assert out.startswith("Made the film") and len(svc.pictures) == 5 and len(svc.moves) == 4
 
 
+def test_the_look_is_never_lost_to_a_restart(svc, tmp_path):
+    run(BOARD, tmp_path)
+    svc.lost = {"pic1"}
+    again = json.loads(json.dumps(BOARD))
+    again["shots"][2]["see"] += " A ring of light."
+    assert run(again, tmp_path).startswith("Made the film")
+    sent = svc.pictures[-1]["like_file"]
+    assert sent[0].endswith(".jpg") and sent[1] == (tmp_path / "videos/film/dalla-pour.jpg").read_bytes()
+
+
 def test_a_call_cut_short_goes_on_where_it_was(svc, tmp_path):
     svc.slow = {"pic3"}
     out = run(BOARD, tmp_path)
@@ -170,7 +184,7 @@ def test_a_storyboard_that_needs_changes_says_all_of_them_and_makes_nothing(svc,
 
 
 def test_the_person_is_asked_first_and_only_their_own_words_agree(svc, tmp_path):
-    heard = ["سوّ لي ريل لمقهى دلّة"]
+    heard = ["سوّ لي ريل لمقهى دلّة، فيلم قصير بصور حلوة"]          # a film, with pictures: not a word about AI
     out = run(BOARD, tmp_path, heard)
     assert "END YOUR TURN" in out and film.QUESTION in out and not svc.pictures
     assert "Waiting for the person" in run({**BOARD, "agreed": "yes, AI pictures please"}, tmp_path, heard) and not svc.pictures
@@ -195,10 +209,17 @@ def test_someone_who_asked_for_ai_pictures_is_not_asked_again_but_their_photo_al
     assert run({**BOARD, "name": "two", "agreed": "بصور ذكاء اصطناعي"}, tmp_path, heard, chat="c3").startswith("Made the film")
 
 
+def test_outside_a_chat_nothing_is_taken_as_agreement(svc, tmp_path):
+    (tmp_path / "p.jpg").write_bytes(b"\xff\xd8\xff00")
+    assert run({**BOARD, "agreed": ""}, tmp_path).startswith("Error: outside a chat")
+    assert run({**BOARD, "agreed": "yes", "product": "p.jpg"}, tmp_path).startswith("Error: outside a chat")
+    assert not svc.pictures
+
+
 def test_a_photo_must_be_one_and_small_enough(svc, tmp_path):
     assert "is not a PNG" in run({**BOARD, "product": "uploads/none.jpg"}, tmp_path)
-    (tmp_path / "big.png").write_bytes(b"\x89PNG" + b"0" * (2 * 1024 * 1024))
-    assert "over 2 MB" in run({**BOARD, "product": "big.png"}, tmp_path)
+    (tmp_path / "big.png").write_bytes(b"\x89PNG" + b"0" * (8 * 1024 * 1024))
+    assert "over 8 MB" in run({**BOARD, "product": "big.png"}, tmp_path)
     assert run({**BOARD, "product": "../../etc/passwd.png"}, tmp_path).startswith("Error")
     assert not svc.pictures
 
@@ -211,13 +232,21 @@ def test_the_days_allowance_is_said_and_the_film_is_kept_for_later(svc, tmp_path
     assert "used today's allowance" in out and "another way" in out and not svc.built
 
 
-def test_where_designed_pictures_are_off_nothing_is_offered(svc, tmp_path):
+def test_where_designed_pictures_are_off_nothing_is_offered(svc, tmp_path, monkeypatch):
     contract._cache["value"]["pictures"] = False
     assert "not on in this service" in run(BOARD, tmp_path)
     contract._cache["value"]["pictures"] = True
     whole = video_tool(True, "C")
     assert "film {name, style, shots" in whole["description"] and "film" in whole["input_schema"]["properties"]["action"]["enum"]
-    assert "designed pictures" in VIDEO_PROMPT
+    assert "AI-made" not in VIDEO_PROMPT            # every agent carries that line: only the guide, which knows, offers a film
+    ws = types.SimpleNamespace(root=tmp_path, subject="org1:user1", ws=None)
+
+    async def warm(*a):
+        return {}
+    monkeypatch.setattr(video, "warm", warm)
+    assert "Designed pictures are ON" in asyncio.run(vrun._guide(ws, tmp_path, True))
+    contract._cache["value"]["pictures"] = False
+    assert "Designed pictures" not in asyncio.run(vrun._guide(ws, tmp_path, True))
 
 
 def test_music_is_matched_by_mood_and_can_be_none(svc):

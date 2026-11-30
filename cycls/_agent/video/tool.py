@@ -242,7 +242,5 @@ VIDEO_PROMPT = (
     "add a voice-over (Arabic or English) and music; add sound only when the person asks for it or agrees. "
     "A video file the person attaches (an interview, a product clip) is cut, captioned and titled with Video too: "
     "its `footage` action reads the clip first. When the person wants to edit the clip by hand themselves, "
-    "`editor {path}` opens it in the video editor instead. For a promo, a launch, a greeting or a brand film with no footage "
-    "of its own, offer in one line to make it as a short film from designed pictures (they are AI-made) and wait for the "
-    "person's yes: Video's `film` action makes it, when its guide says designed pictures are on."
+    "`editor {path}` opens it in the video editor instead."
 )
