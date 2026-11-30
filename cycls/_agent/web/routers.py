@@ -3,7 +3,7 @@
 Chat metadata + message log and shares live in the workspace DB — see
 `cycls._agent.state`. Files stay on the workspace filesystem (POSIX-shaped).
 """
-import asyncio, base64, csv, hashlib, io, itertools, json, os, re, secrets, shutil, tempfile, time, unicodedata, uuid, zipfile
+import asyncio, base64, csv, hashlib, io, itertools, json, os, re, secrets, shutil, string, tempfile, time, unicodedata, uuid, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -1759,15 +1759,17 @@ def share_router(cycls_app, ws_dep, user_dep, volume, base):
             raise HTTPException(400, "path must be 'chat/<id>' or 'file/<path>'")
         if path.startswith("chat/") and (await state.get_meta(ws, path[5:])) is None:
             raise HTTPException(404, "Chat not found")
-        token = secrets.token_urlsafe(16)
+        token = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(10))   # no _: chat apps can read it as italics
+        url = _share_url(ws, token)
+        await short_links(volume, base).put(token, {"url": url}, create=True)   # create: a code never points at two links
         row = {"path": path, "audience": data.get("audience", "public"),
-               "shared_at": datetime.now(timezone.utc).isoformat()}
+               "shared_at": datetime.now(timezone.utc).isoformat(), "short": f"/shared/{token}"}
         # Author fields are flat str:str so the row stays meta-eligible (O(1) scan).
         for k in ("author_name", "author_image_url", "author_org_name", "author_org_image_url"):
             if (v := data.get(k)): row[k] = v
         await DB(ws).put(f"share/{token}", row, meta=row)
         await _kept(activity.audit(ws, {**activity.change(ws, "shared"), "audience": row["audience"]}, path))
-        return {"token": token, "url": _share_url(ws, token), **row}
+        return {"token": token, "url": url, **row}
 
     @r.get("/share")
     async def list_shares(ws: Workspace = ws_dep):
@@ -1811,6 +1813,7 @@ def share_router(cycls_app, ws_dep, user_dep, volume, base):
         row = await DB(ws).get(f"share/{token}")
         await DB(ws).delete(f"share/{token}")
         if row:
+            await short_links(volume, base).delete(token)
             await _kept(activity.audit(ws, activity.change(ws, "unshared"), row.get("path")))
         return {"ok": True}
 
@@ -1977,6 +1980,9 @@ def share_router(cycls_app, ws_dep, user_dep, volume, base):
         url = entry.get("share", "")
         parts = urlsplit(url)
         seg = parts.path.strip("/").split("/")
+        if len(seg) == 2 and seg[0] == "shared" and (to := await short_links(volume, base).get(seg[1])):
+            parts = urlsplit(to["url"])
+            seg = parts.path.strip("/").split("/")
         if len(seg) != 3 or seg[0] != "shared":
             log("warn", chat_id=None, message=f"examples: not a share URL: {url}")
             return None
@@ -2178,6 +2184,11 @@ def _share_url(ws, token):
     """Viewer URL for a share — carries the minting workspace so the viewer
     endpoints can find the row without guessing."""
     return f"/shared/{ws.subject}/{token}" + (f"?ws={ws.ws}" if ws.ws else "")
+
+
+def short_links(volume, base):
+    """Where each short link (/shared/<code>) points, for the whole deployment: the long link made with it."""
+    return DB(workspace("cycls", volume, base=base, slot=".links"))
 
 
 def _serve_file(root, file_path):

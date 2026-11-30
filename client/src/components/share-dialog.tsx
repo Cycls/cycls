@@ -9,7 +9,7 @@ import { useEscape } from "../hooks/use-escape";
 import { Icon, Spinner, type IconName } from "./icon";
 
 // Existing links to "chat/<id>" or "file/<path>": found, taken back, and who can open one changed.
-export interface ShareLink { token: string; url: string; audience?: string }
+export interface ShareLink { token: string; url: string; short?: string; audience?: string }
 export interface ShareLinks {
   find: (path: string) => Promise<ShareLink[]>;
   revoke: (token: string) => Promise<void>;
@@ -45,7 +45,7 @@ export function ShareDialog({ onClose, mode = "chat", subtitle = "", org, onShar
 
   const link = found?.[0] ?? made;
   const now = link ? link.audience ?? "public" : "none";
-  const url = link ? absolute(link.url) : "";
+  const url = link ? absolute(link.short ?? link.url) : "";
   const waiting = found === null || busy;
   const choose = async (audience: string) => {
     if (audience === now || waiting) return;
@@ -91,7 +91,7 @@ export function ShareDialog({ onClose, mode = "chat", subtitle = "", org, onShar
            className="fixed inset-x-0 bottom-0 z-[80] rounded-t-2xl border border-border bg-background p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-xl sm:inset-x-auto sm:bottom-auto sm:right-2 sm:top-13.5 sm:mt-2 sm:w-[21rem] sm:rounded-2xl sm:pb-3">
         <div className="flex aspect-[40/21] items-center justify-center overflow-hidden rounded-xl bg-secondary text-muted-foreground">
           {link && !busy
-            ? <img src={url.replace("/shared/", "/share/").replace(/(\?|$)/, "/card.png$1")} alt="" className="size-full object-cover" />
+            ? <img src={absolute(link.url).replace("/shared/", "/share/").replace(/(\?|$)/, "/card.png$1")} alt="" className="size-full object-cover" />
             : waiting ? <Spinner className="size-5" /> : <Icon name="lock" className="size-6" strokeWidth={1.5} />}
         </div>
         <p className="truncate px-1 pt-3 text-sm font-medium text-foreground"><bdi>{name}</bdi></p>

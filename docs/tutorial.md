@@ -1091,6 +1091,7 @@ POST   /share                 # Create a share link for a chat
 GET    /share                 # List share links
 DELETE /share/<token>         # Revoke
 GET    /shared/<user>/<token> # Public share page (+ /data, /file/<path>, /fork; /card.png: its social card)
+GET    /shared/<code>         # Its short link (POST /share's `short`): goes on to the page above
 ```
 
 Sessions and files are per-user under `/workspace/<user_id>/`. Path traversal is blocked. State routers (chats, files, share) are only installed when auth is configured.

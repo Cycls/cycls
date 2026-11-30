@@ -1037,6 +1037,16 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
             return _page(request)
         return _page(request, found[2], f"{request.base_url}share/{user}/{token}/card.png" + (f"?ws={ws}" if ws else ""))
 
+    @app.get("/shared/{code}")
+    async def short_share(code: str, request: Request):
+        """A short link goes on to its long one, with what it carries (?vote=1); a dead one is the agent's page."""
+        from .routers import short_links
+        to = await short_links(volume, config.storage).get(code)
+        if not to:
+            return _page(request)
+        url, q = to["url"], request.url.query
+        return RedirectResponse(f"{url}{'&' if '?' in url else '?'}{q}" if q else url, status_code=302)
+
     if onesignal:
         # A push service worker must come from the site's own origin; scoped
         # under /push/onesignal/ so it never intercepts the page itself.

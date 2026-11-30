@@ -719,7 +719,7 @@ function GeneralTab({ onOpenConnectors, onOpenSkills }: { onOpenConnectors?: () 
 // managed where it lives, from its mark in Chats or Files; here many go at once.
 function SharedLinksTab({ org }: { org?: string }) {
   const { api } = useApi();
-  const [links, setLinks] = useState<{ token: string; url: string; path: string; title?: string; audience?: string; shared_at?: string }[] | null>(null);
+  const [links, setLinks] = useState<{ token: string; url: string; short?: string; path: string; title?: string; audience?: string; shared_at?: string }[] | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   useEffect(() => { api("/share", { silent: true }).then((r) => r.json()).then(setLinks).catch(() => setLinks([])); }, [api]);
   const stop = (token: string) => {
@@ -746,7 +746,7 @@ function SharedLinksTab({ org }: { org?: string }) {
                 {inOrg ? `${t("anyoneInOrg")} ${org || ""}` : t("anyoneWithLink")}{s.shared_at ? ` · ${fmtDate(s.shared_at)}` : ""}
               </p>
             </div>
-            <button onClick={() => copy(s.token, s.url)} aria-label={t("copyLink")} title={t("copyLink")}
+            <button onClick={() => copy(s.token, s.short ?? s.url)} aria-label={t("copyLink")} title={t("copyLink")}
                     className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-secondary hover:text-foreground">
               <Icon name={copied === s.token ? "check" : "copy"} className="size-4" />
             </button>

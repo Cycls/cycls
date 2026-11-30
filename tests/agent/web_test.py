@@ -557,6 +557,35 @@ def test_share_router_list_and_delete(tmp_path):
     assert client.get(f"/share/user_test/{token}/data").status_code == 404
 
 
+def test_a_short_link_goes_on_to_the_long_one_until_it_is_taken_back(tmp_path):
+    """/shared/<code>: ten letters and digits, going on to the long link with what it carries (a poll's ?vote=1);
+    taken back, it is the agent's page."""
+    import re
+    from fastapi.testclient import TestClient
+    from cycls._agent import state as chat
+    from cycls._app.db import workspace
+
+    svc, user, client = _share_test_app(tmp_path)
+    asyncio.run(chat.put_meta(workspace(user, tmp_path, base=f"file://{tmp_path}"), "c1", {"id": "c1", "title": "T"}))
+    body = client.post("/share", json={"path": "chat/c1"}).json()
+    code = body["token"]
+    assert re.fullmatch(r"[A-Za-z0-9]{10}", code) and body["short"] == f"/shared/{code}"
+    assert client.get("/share").json()[0]["short"] == body["short"]
+
+    async def dummy_agent(context):
+        yield "test"
+    theme = tmp_path / "theme"
+    theme.mkdir()
+    page = TestClient(web(dummy_agent, Config(public_path=_seo_theme(theme), name="super", volume=str(tmp_path))))
+    assert page.get(f"/shared/{code}", follow_redirects=False).headers["location"] == f"/shared/user_test/{code}"
+    r = page.get(f"/shared/{code}?vote=1", follow_redirects=False)
+    assert (r.status_code, r.headers["location"]) == (302, f"/shared/user_test/{code}?vote=1")
+
+    client.delete(f"/share/{code}")
+    r = page.get(f"/shared/{code}", follow_redirects=False)
+    assert r.status_code == 200 and "location" not in r.headers
+
+
 def test_share_router_file_share(tmp_path):
     """File shares: /data returns metadata pointing at /file/<path>; /file/<path> serves bytes."""
     from cycls._app.db import workspace
@@ -874,7 +903,7 @@ def test_chat_share_serves_canvas_files(tmp_path):
 def test_examples_resolves_cards(tmp_path):
     """/examples turns configured share URLs into gallery cards — title,
     first prompt, final artifact — with author fields stripped and dead
-    tokens skipped."""
+    tokens skipped. A short link makes the same card."""
     from types import SimpleNamespace
     from cycls._app.db import workspace
 
@@ -882,15 +911,18 @@ def test_examples_resolves_cards(tmp_path):
     ws = workspace(user, tmp_path, base=f"file://{tmp_path}")
     _seed_canvas_chat(ws)
 
-    url = client.post("/share", json={"path": "chat/c1", "author_name": "Alice"}).json()["url"]
+    made = client.post("/share", json={"path": "chat/c1", "author_name": "Alice"}).json()
+    url = made["url"]
     svc.config = SimpleNamespace(examples=[
-        {"label": "Sites", "label_ar": "مواقع", "urls": [{"share": url, "thumbnail": "/public/site.png"}, "/shared/user_test/dead_token"]}])
+        {"label": "Sites", "label_ar": "مواقع", "urls": [{"share": url, "thumbnail": "/public/site.png"}, "/shared/user_test/dead_token",
+                                                        made["short"], "/shared/dead"]}])
 
     data = client.get("/examples").json()
     assert [c["label"] for c in data["categories"]] == ["Sites"]
     assert data["categories"][0]["label_ar"] == "مواقع"
     assert "video" not in data["categories"][0]["items"][0]
-    (item,) = data["categories"][0]["items"]
+    item, again = data["categories"][0]["items"]
+    assert again["share"] == item["share"]
     assert item["title"] == "Site build"
     assert item["prompt"] == "make a site"
     assert item["file"]["path"] == "site.html"

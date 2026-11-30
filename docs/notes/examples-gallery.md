@@ -86,7 +86,7 @@ web = cycls.Web().examples({
 ```
 
 URLs must be shares minted by this agent (same deployment); absolute or
-relative. Dict order = pill order. The builder normalizes to
+relative, long or short (`/shared/<code>`). Dict order = pill order. The builder normalizes to
 `[{label, label_ar, urls}]` (Config.examples).
 
 ### `GET /examples` (public, cached 300s like `/explore`)

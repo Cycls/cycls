@@ -484,9 +484,9 @@ export function useFiles(baseUrl: string = "") {
   }, [api]);
 
   const shareFile = useCallback(async (filePath: string, audience: string = "public", author: Record<string, string | undefined> = {}) => {
-    const { url } = await (await api("/share", { method: "POST", json: { path: `file/${filePath}`, audience, ...author } })).json();
+    const { url, short } = await (await api("/share", { method: "POST", json: { path: `file/${filePath}`, audience, ...author } })).json();
     track("file_shared", { path: filePath, audience });
-    return `${window.location.origin}${url}`;
+    return `${window.location.origin}${short ?? url}`;
   }, [api]);
 
   // The audience votes through the deck's public share, existing or made by the presenter.
@@ -497,9 +497,9 @@ export function useFiles(baseUrl: string = "") {
     results: async (session) =>
       (await api(`/polls/results?deck=${encodeURIComponent(deck)}&session=${encodeURIComponent(session)}`, { silent: true })).json(),
     joinUrl: async () => {
-      const shares = (await (await api("/share", { silent: true })).json()) as { path?: string; audience?: string; url?: string }[];
+      const shares = (await (await api("/share", { silent: true })).json()) as { path?: string; audience?: string; url?: string; short?: string }[];
       const hit = shares.find((s) => s.path === `file/${deck}` && (s.audience ?? "public") === "public" && s.url);
-      return hit ? voteUrl(`${window.location.origin}${hit.url}`) : null;
+      return hit ? voteUrl(`${window.location.origin}${hit.short ?? hit.url}`) : null;
     },
     makeLink: async () => voteUrl(await shareFile(deck, "public")),
   }), [api, shareFile]);
