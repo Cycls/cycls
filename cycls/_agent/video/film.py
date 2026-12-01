@@ -160,6 +160,15 @@ def _norm(t):
     return re.sub(r"[\W_]+", " ", str(t or "").lower()).strip()
 
 
+# A yes as people write it (Gulf ones too); anything negative beside it, and it is not one.
+_YES = re.compile(r"\b(yes|yeah|yep|ok(ay)?|sure|go ahead|do it|please do|sounds good)\b|\b([اإأ]يه|[اإأ]ي|[اإأ]يو[هةا]|[اأ]كيد|[اأ]وكي?ه?|"
+                  r"تمام|يلا|[اأ]بد[اأ]|سوّ?(ه|ها|يه|يها)?|طيب|زين|توكل|كمّ?ل|م[ا]?شي)\b", re.I)
+_NO = re.compile(r"\b(no|not|nope|don'?t|do not|never|without|instead|another way|other way|rather)\b|\b(لا|مو|مب|مهب|موب|مش|بدون|بلا|بدال|"
+                 r"غير|[اأ]فضّ?ل)\b|من\s+(غير|دون)|\bما\s*[اأ]?(بي|بغى|بغا|ريد|حب)|طريقة\s+(ثانية|ثانيه|اخرى|أخرى)", re.I)
+_NO_AI = re.compile(r"(\b(no|not|without|don'?t (use|want)|do not (use|want)|never)\b|\b(بدون|بلا|لا|مو|مب|مش|ما\s*[اأ]?(بي|بغى|بغا|ريد))\b|من\s+(غير|دون))"
+                    r"[^.!?؟،,\n]{0,40}(\bai\b|a\.i\.|artificial intelligence|ذكاء|الذكاء)", re.I)
+
+
 def _agreed(root, chat, quote, photo, photo_sha):
     """None once the person has agreed, else what the model is told: ask, wait, or that they said no. Their own words
     only, from this chat: a quote they did not write is no agreement, and nobody answers for them in the same turn."""
@@ -173,12 +182,18 @@ def _agreed(root, chat, quote, photo, photo_sha):
     book = _book(root, chat)
     mine = book.setdefault("agreed", {})
     key = f"photo:{photo_sha[:16]}" if photo else "pictures"
+    if heard and _NO_AI.search(heard[-1]):        # they changed their mind: what they agreed to before no longer counts
+        mine.clear()
+        book.get("asked", {}).clear()
+        _keep(root, chat, book)
+        return (f"The person does not want AI pictures (they wrote: «{heard[-1][:160]}»): make the video from footage and graphics, "
+                "and do not offer a film again.")
     if mine.get(key) or (not photo and any(k.startswith("photo:") for k in mine)):
         return None
     # they already said so themselves: "make it with AI pictures", or yes to the offer (never enough for their photo)
     if not photo and len(_norm(quote)) >= 2:
         for said in heard:
-            if _norm(quote) in _norm(said) and not _REFUSE.search(said) and _SAID.search(said):
+            if _norm(quote) in _norm(said) and not _REFUSE.search(said) and not _NO_AI.search(said) and _SAID.search(said):
                 mine[key] = said[:200]
                 _keep(root, chat, book)
                 return None
@@ -194,9 +209,13 @@ def _agreed(root, chat, quote, photo, photo_sha):
     if len(heard) <= at:
         return "Waiting for the person's own reply about the designed pictures: end your turn and let them answer, then call film again."
     reply = heard[-1]
-    if _REFUSE.search(reply) or not (_AGREE.search(reply) or re.search(r"\b(ok(ay)?|sure|go ahead|do it|please do)\b|تمام|اوكي|أوكي|يلا|ابدأ|ابدا|سوّ?ه|طيب", reply, re.I)):
+    yes, no = _AGREE.search(reply) or _YES.search(reply), _REFUSE.search(reply) or _NO.search(reply)
+    if not yes or no:
         asked.pop(key, None)
         _keep(root, chat, book)
+        if yes:                      # "fine, but without ...": nobody's yes to the whole of it
+            return (f"Their reply is not a plain yes («{reply[:160]}»), and nothing was made: say in one line what you understood, ask "
+                    "what they would like, and END YOUR TURN.")
         return (f"The person did not agree (their reply: «{reply[:160]}»): make the video the other way, from footage and graphics, or "
                 "ask them what they would like instead.")
     mine[key] = reply[:200]

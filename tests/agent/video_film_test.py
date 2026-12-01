@@ -209,6 +209,41 @@ def test_someone_who_asked_for_ai_pictures_is_not_asked_again_but_their_photo_al
     assert run({**BOARD, "name": "two", "agreed": "بصور ذكاء اصطناعي"}, tmp_path, heard, chat="c3").startswith("Made the film")
 
 
+def test_the_offer_is_one_question_before_a_storyboard_is_written(svc, tmp_path):
+    heard = ["سوّ لي ريل لمقهى دلّة"]
+    offer = {"action": "film", "name": "dalla"}
+    assert film.QUESTION in run(offer, tmp_path, heard) and "Waiting" in run(offer, tmp_path, heard)
+    assert run(offer, tmp_path, heard + ["إيه"]).startswith("They agreed. Load the skill film-direction")
+    assert not svc.pictures
+    assert run(BOARD, tmp_path, heard + ["إيه"]).startswith("Made the film")             # and is not asked a second time
+
+
+@pytest.mark.parametrize("reply", ["تمام بس بدون ذكاء اصطناعي", "ok but no AI please", "سوّه بطريقة ثانية", "yes, but don't send my photo",
+                                   "أفضّل لقطات حقيقية", "لا", "ما أبي", "what does that cost?", "اوكي بس من غير صور"])
+def test_a_yes_with_a_no_in_it_is_not_a_yes(svc, tmp_path, reply):
+    heard = ["a reel for my cafe"]
+    run({"action": "film", "name": "dalla"}, tmp_path, heard)
+    out = run(BOARD, tmp_path, heard + [reply])
+    assert not svc.pictures and not out.startswith(("Made", "They agreed")), out
+
+
+@pytest.mark.parametrize("reply", ["yes", "Yes, go ahead", "ok", "sure!", "إيه", "ايه تمام", "أيوه", "اكيد", "موافق", "تمام سوّه", "يلا ابدأ", "نعم"])
+def test_a_yes_as_people_write_it(svc, tmp_path, reply):
+    heard = ["a reel for my cafe"]
+    run({"action": "film", "name": "dalla"}, tmp_path, heard)
+    assert run(BOARD, tmp_path, heard + [reply]).startswith("Made the film")
+
+
+def test_no_ai_is_no_agreement_and_takes_an_earlier_one_back(svc, tmp_path):
+    heard = ["a reel for my cafe, without AI pictures"]
+    assert "does not want AI" in run({**BOARD, "agreed": "AI pictures"}, tmp_path, heard)
+    first = ["اعمل لي فيديو بصور ذكاء اصطناعي"]
+    assert run({**BOARD, "agreed": "بصور ذكاء اصطناعي"}, tmp_path, first, chat="c2").startswith("Made the film")
+    n = len(svc.pictures)
+    assert "does not want AI" in run({**BOARD, "redo": ["pour"]}, tmp_path, first + ["لا تستخدم الذكاء الاصطناعي"], chat="c2")
+    assert len(svc.pictures) == n
+
+
 def test_outside_a_chat_nothing_is_taken_as_agreement(svc, tmp_path):
     (tmp_path / "p.jpg").write_bytes(b"\xff\xd8\xff00")
     assert run({**BOARD, "agreed": ""}, tmp_path).startswith("Error: outside a chat")

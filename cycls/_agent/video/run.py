@@ -587,9 +587,11 @@ async def _guide(workspace, root, loaded):
     if video_kit:
         lines.append(video_kit)
     if c.get("pictures"):
-        lines.append("Designed pictures are ON: for a promo, a launch, a greeting or a brand film with no footage of its own, offer "
-                     "the person a short film from designed pictures (AI-made, about 3 minutes to make) in one line and wait for "
-                     "their yes; then load the skill film-direction and call `film` with the whole storyboard.")
+        lines.append("Designed pictures are ON. For a promo, a launch, a greeting or a brand film with NO footage of its own, the first "
+                     "thing you do is OFFER a film: call `film` with only a name (and product: the photo's path, when they sent one). "
+                     "It gives you the one question to ask; ask it and end your turn. When they say yes: load the skill "
+                     "film-direction and call `film` with the whole storyboard (it takes a few minutes). When they say no, or the "
+                     "video is of another kind, `write` it.")
     if not VIDEO_SKILLED.get():
         lines.append("Before you write a new video, load its skills in one call — the craft that makes it look made, "
                      "not templated: {\"action\": \"skill\", \"skill\": [\"video-direction\", \"motion-design\", "
@@ -1826,8 +1828,10 @@ async def _film(workspace, root, chat, name, inp, note):
     if not c.get("pictures"):
         return _err("designed pictures are not on in this service: make the video from footage and graphics (write), and do not "
                     "offer a film.")
+    offer = not inp.get("shots")         # the name alone (and the photo): only the question, asked before a storyboard is written
     try:
-        film.storyboard(inp)
+        if not offer:
+            film.storyboard(inp)
     except film.Wrong as e:
         return _err(f"the storyboard needs changes, and nothing was made:\n{e}\nThe skill film-direction shows how one is written.")
     product = None
@@ -1838,6 +1842,9 @@ async def _film(workspace, root, chat, name, inp, note):
     wait = await asyncio.to_thread(film._agreed, root, chat, inp.get("agreed"), product[0] if product else None, product[1] if product else "")
     if wait:
         return wait
+    if offer:
+        return ("They agreed. Load the skill film-direction if you have not, then call film again with the same name and the whole "
+                "storyboard (style, shots, end" + (", product" if product else "") + "): nothing has been made yet.")
     name = files.claim(root, chat, name)
     t0 = time.monotonic()
     try:
