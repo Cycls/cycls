@@ -2036,6 +2036,23 @@ def test_search_is_files_only_and_capped(tmp_path):
     assert len(client.get("/files", params={"search": "   "}).json()) == 12
 
 
+def test_search_reads_arabic_as_it_is_typed(tmp_path):
+    """Hamza on the alef or not, ة or ه, ى or ي, marks, tatweel and Arabic-Indic digits: one spelling finds the others."""
+    _seed(tmp_path, {"عقود/عقد أحمد ٢٠٢٦.docx": b"x", "خطة المدرسة.md": b"y", "مُستشفى.pdf": b"z", "other.txt": b"w"})
+    client = _ws_routers_client(tmp_path)
+    find = lambda q: [h["name"] for h in client.get("/files", params={"search": q}).json()]
+    assert find("احمد 2026") == ["عقد أحمد ٢٠٢٦.docx"]
+    assert find("المدرسه") == ["خطة المدرسة.md"]
+    assert find("مستشفي") == ["مُستشفى.pdf"]
+
+
+def test_search_takes_a_longer_list_when_asked(tmp_path):
+    _seed(tmp_path, {f"notes/note-{i}.md": b"x" for i in range(20)})
+    client = _ws_routers_client(tmp_path)
+    assert len(client.get("/files", params={"search": "note", "limit": 50}).json()) == 20
+    assert len(client.get("/files", params={"search": "note", "limit": "x"}).json()) == 12   # not a number: the picker's dozen
+
+
 def test_search_ranks_name_matches_over_folder_matches(tmp_path):
     _seed(tmp_path, {"report/a.txt": b"x", "misc/report.txt": b"y"})
     client = _ws_routers_client(tmp_path)

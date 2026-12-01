@@ -522,10 +522,17 @@ _catalog = {}
 _tick = itertools.count(1)
 
 
+# Arabic as people type it: any alef with a hamza or madda is ا, ى is ي, ة is ه, ؤ is و, ئ is ي, the marks and the
+# tatweel go, and Arabic-Indic digits are digits: «احمد» finds «أحمد», «مدرسه» finds «مدرسة», «٢٠٢٦» finds «2026».
+_AR_FOLD = str.maketrans({**dict.fromkeys("أإآٱ", "ا"), "ى": "ي", "ة": "ه", "ؤ": "و", "ئ": "ي",
+                          **dict.fromkeys(map(chr, [*range(0x064B, 0x0656), 0x0670, 0x0640])),
+                          **{chr(0x0660 + i): str(i) for i in range(10)}, **{chr(0x06F0 + i): str(i) for i in range(10)}})
+
+
 def _norm(text):
-    """Casefolded NFC — a typed query and a name off the mount can arrive in
-    different normal forms and never compare equal. Routine in Arabic."""
-    return unicodedata.normalize("NFC", text).casefold()
+    """Casefolded NFC, Arabic folded — a typed query and a name off the mount can arrive in
+    different normal forms, or spellings, and never compare equal. Routine in Arabic."""
+    return unicodedata.normalize("NFC", text).casefold().translate(_AR_FOLD)
 
 
 def _iso(mtime):
@@ -928,7 +935,8 @@ def files_router(cycls_app, ws_dep, user_dep, volume, base):
             # Lets a client distinguish a filtered result from a server that
             # ignored ?search, rather than guessing from the response shape.
             response.headers["X-Files-Search"] = "1"
-            return [_public(e) for e in _search(under(entries), search)]
+            cap = int(q["limit"]) if q.get("limit", "").isdigit() else _SEARCH_CAP   # the picker's dozen, or a list's more
+            return [_public(e) for e in _search(under(entries), search, min(max(cap, 1), _LIST_CAP))]
 
         if q.get("recursive") is not None:
             entries, _ = await _catalog_get(root, fresh)
