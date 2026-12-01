@@ -41,44 +41,26 @@ function Tile({ row, name }: { row: TrashRow; name: string }) {
   );
 }
 
-export function TrashView({ rows, loading, canPurge, filter, onBack, onRestore, onPurge, onEmpty }: {
+export function TrashView({ rows, loading, canPurge, onRestore, onPurge, onEmpty }: {
   rows: TrashRow[];
   loading: boolean;
   canPurge: boolean;
-  filter?: "chat";
-  onBack: () => void;
   onRestore: (row: TrashRow) => void;
   onPurge: (row: TrashRow) => void;
   onEmpty: () => void;
 }) {
-  const shown = filter ? rows.filter((r) => r.kind === filter) : rows;
   return (
     <div className="flex flex-1 min-h-0 flex-col">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border px-4 py-3 sm:px-6">
-        <button onClick={onBack} className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors cursor-pointer" aria-label={t("back")}>
-          <Icon name="chevron-left" className="size-4" />
-        </button>
-        <span className="text-sm font-medium">{filter === "chat" ? t("recentlyDeleted") : t("trash")}</span>
-        <div className="flex-1" />
-        {canPurge && shown.length > 0 && !filter && (
-          <button
-            onClick={() => { if (confirm(t("emptyTrashConfirm"))) onEmpty(); }}
-            className="text-xs text-muted-foreground hover:text-red-500 transition-colors cursor-pointer"
-          >
-            {t("emptyTrash")}
-          </button>
-        )}
-      </div>
       {loading && <LoadingBar active />}
       <div className="flex-1 overflow-y-auto">
-        {shown.length === 0 && !loading ? (
+        {rows.length === 0 && !loading ? (
           <div className="flex h-full flex-col items-center justify-center gap-1 py-16 text-center">
             <p className="text-sm font-medium">{t("noTrash")}</p>
             <p className="text-xs text-muted-foreground">{t("noTrashSub")}</p>
           </div>
         ) : (
           <ul className="divide-y divide-border/60">
-            {shown.map((r) => {
+            {rows.map((r) => {
               const name = r.kind === "chat" ? r.path : r.path.split("/").pop() || r.path;
               return (
                 <li key={r.id} className="group flex items-center gap-3 px-4 py-2.5">
@@ -109,7 +91,15 @@ export function TrashView({ rows, loading, canPurge, filter, onBack, onRestore, 
           </ul>
         )}
       </div>
-      <p className="shrink-0 border-t border-border px-4 py-2 text-[11px] text-muted-foreground">{t("noTrashSub")}</p>
+      <div className="flex shrink-0 items-center gap-3 border-t border-border px-4 py-2">
+        <p className="min-w-0 flex-1 text-[11px] text-muted-foreground">{t("noTrashSub")}</p>
+        {canPurge && rows.length > 0 && (
+          <button onClick={() => { if (confirm(t("emptyTrashConfirm"))) onEmpty(); }}
+                  className="shrink-0 cursor-pointer text-xs text-muted-foreground transition-colors hover:text-red-500">
+            {t("emptyTrash")}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

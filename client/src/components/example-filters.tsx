@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Star } from "./cycls-star";
 import { ext, extTint, tileExt } from "./canvas-utils";
@@ -68,7 +68,11 @@ const formatTile = (f: string) => {
   return { name, label: n.tile || (tileExt(name) || "file").slice(0, 6).toUpperCase() };
 };
 
-const spring = { type: "spring", stiffness: 420, damping: 32 } as const;
+// A name opening: the width on a sharp ease-out, the words fading in just behind it (and out first, as it closes), so
+// they never spill past its edge. One animation: the row follows the width as it changes, nothing lags behind.
+const EASE = [0.32, 0.72, 0, 1] as const;
+const OPEN = { width: { duration: 0.2, ease: EASE }, opacity: { duration: 0.14, delay: 0.05 } };
+const CLOSE = { width: { duration: 0.18, ease: EASE }, opacity: { duration: 0.08 } };
 
 export function FormatTiles({ value, options, onChange }: { value: string; options: FormatOption[]; onChange: (key: string) => void }) {
   return (
@@ -82,16 +86,17 @@ export function FormatTiles({ value, options, onChange }: { value: string; optio
 
 function TileChip({ option, on, onClick }: { option: FormatOption; on: boolean; onClick: () => void }) {
   const [hover, setHover] = useState(false);
+  // A pointer resting on a tile opens it, one passing over the row doesn't: each it crossed would open and close.
+  const wait = useRef<number | undefined>(undefined);
+  useEffect(() => () => clearTimeout(wait.current), []);
   const open = on || hover;
   const tile = option.format ? formatTile(option.format) : null;
   return (
-    <motion.button
-      layout
-      transition={spring}
+    <button
       aria-pressed={on}
       aria-label={option.text}
-      onPointerEnter={(e) => { if (e.pointerType === "mouse") setHover(true); }}
-      onPointerLeave={() => setHover(false)}
+      onPointerEnter={(e) => { if (e.pointerType === "mouse") { clearTimeout(wait.current); wait.current = window.setTimeout(() => setHover(true), 70); } }}
+      onPointerLeave={() => { clearTimeout(wait.current); setHover(false); }}
       onFocus={() => setHover(true)}
       onBlur={() => setHover(false)}
       onClick={onClick}
@@ -107,9 +112,8 @@ function TileChip({ option, on, onClick }: { option: FormatOption; on: boolean; 
         {open && (
           <motion.span
             initial={{ width: 0, opacity: 0 }}
-            animate={{ width: "auto", opacity: 1 }}
-            exit={{ width: 0, opacity: 0 }}
-            transition={{ duration: 0.18 }}
+            animate={{ width: "auto", opacity: 1, transition: OPEN }}
+            exit={{ width: 0, opacity: 0, transition: CLOSE }}
             className="flex items-center gap-1.5 overflow-hidden whitespace-nowrap ps-2 pe-1.5 text-sm"
           >
             <bdi className="font-medium text-foreground">{option.text}</bdi>
@@ -117,6 +121,6 @@ function TileChip({ option, on, onClick }: { option: FormatOption; on: boolean; 
           </motion.span>
         )}
       </AnimatePresence>
-    </motion.button>
+    </button>
   );
 }

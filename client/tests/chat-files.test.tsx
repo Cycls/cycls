@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { test, expect, vi } from "vitest";
 import { Files } from "../src/components/files";
 
@@ -21,5 +21,5 @@ test("a chat's folder is marked and first, and the filter shows its files alone"
   expect(screen.queryByTitle("archive")).toBeNull();
   fireEvent.click(screen.getByTitle("deck/launch.fig"));
   expect(props.onOpenInCanvas).toHaveBeenCalledWith("deck/launch.fig", "launch.fig");
-  expect(within(screen.getByRole("button", { name: /From this chat/ })).getByText("1")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "From this chat · 1" })).toBeTruthy();
 });

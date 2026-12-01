@@ -37,7 +37,12 @@ export interface FileInfo {
 // Same predicate the server applies, for servers that don't apply it yet.
 // NFC because a browser-typed query and a name off the mount can differ in
 // normal form and never compare equal — routine with Arabic.
-export const fold = (s: string) => s.normalize("NFC").toLowerCase();
+// Arabic as people type it, as the server reads it (_norm): any hamza'd alef is ا, ى is ي, ة is ه, ؤ و, ئ ي; marks and
+// tatweel go; Arabic-Indic digits are digits.
+const AR_FOLD: Record<string, string> = { "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه", "ؤ": "و", "ئ": "ي" };
+export const fold = (s: string) => s.normalize("NFC").toLowerCase()
+  .replace(/[\u064B-\u0655\u0670\u0640]/g, "").replace(/[أإآٱىةؤئ]/g, (c) => AR_FOLD[c])
+  .replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) & 0xf));
 export const matchTokens = (path: string, tokens: string[]) =>
   tokens.every((t) => fold(path).includes(t));
 
@@ -446,19 +451,31 @@ export function useFiles(baseUrl: string = "") {
   // rides along so a server predating `search` still returns a tree we can
   // filter here. X-Files-Search tells the two apart — guessing from the shape of
   // the response would misread a small workspace as a filtered result.
-  const searchFiles = useCallback(async (query: string) => {
+  // The workspace's files last changed, newest first, for Files' Recent: the whole tree as the server holds it.
+  const recentFiles = useCallback(async (limit = 50) => {
+    try {
+      const all = (await (await api("/files?recursive=1")).json()) as (FileEntry & { path: string })[];
+      return all.filter((e) => e.type === "file" && !e.path.startsWith(`${APPS_DIR}/`))
+        .sort((a, b) => Date.parse(b.modified || "0") - Date.parse(a.modified || "0")).slice(0, limit)
+        .map((e) => ({ name: e.name, path: e.path, kind: e.kind, size: e.size, modified: e.modified }));
+    } catch {
+      return [];
+    }
+  }, [api]);
+
+  const searchFiles = useCallback(async (query: string, limit = 12) => {
     // No early return on a blank query: a bare "@" browses. matchTokens with no
     // tokens matches everything, which is what the fallback path needs.
     const tokens = fold(query).split(/\s+/).filter(Boolean);
     try {
-      const res = await api(`/files?recursive=1&search=${encodeURIComponent(query)}`);
+      const res = await api(`/files?recursive=1&search=${encodeURIComponent(query)}${limit !== 12 ? `&limit=${limit}` : ""}`);
       const all = (await res.json()) as (FileEntry & { path: string })[];
       const ranked = res.headers.get("X-Files-Search") === "1"
         ? all
-        : all.filter((e) => e.type === "file" && matchTokens(e.path, tokens)).slice(0, 12);
+        : all.filter((e) => e.type === "file" && matchTokens(e.path, tokens)).slice(0, limit);
       return ranked
         .filter((e) => !e.path.startsWith(`${APPS_DIR}/`))
-        .map((e) => ({ name: e.name, path: e.path, kind: e.kind }));
+        .map((e) => ({ name: e.name, path: e.path, kind: e.kind, size: e.size, modified: e.modified }));
     } catch {
       return [];
     }
@@ -504,7 +521,7 @@ export function useFiles(baseUrl: string = "") {
     makeLink: async () => voteUrl(await shareFile(deck, "public")),
   }), [api, shareFile]);
 
-  return { listTrash, restoreTrash, purgeTrash, emptyTrash, entries, path, loading, list, reload, upload, uploadBatch, mkdir, rename, remove, openFile, readFile, writeFile, fetchVersioned, videoEditor, officeEditor, designLive, listVersions, versionBlob, versionPreview, restoreVersion, writeNew, newDesign, exportDesign, brand, deckOp, comments, fetchConnector, appData, searchFiles, listFolders, fileInfo, putMe, shareFile, pollsFor, setGetToken };
+  return { listTrash, restoreTrash, purgeTrash, emptyTrash, entries, path, loading, list, reload, upload, uploadBatch, mkdir, rename, remove, openFile, readFile, writeFile, fetchVersioned, videoEditor, officeEditor, designLive, listVersions, versionBlob, versionPreview, restoreVersion, writeNew, newDesign, exportDesign, brand, deckOp, comments, fetchConnector, appData, searchFiles, recentFiles, listFolders, fileInfo, putMe, shareFile, pollsFor, setGetToken };
 }
 
 // The agent writes through its sandbox, not these routes, so nothing invalidates

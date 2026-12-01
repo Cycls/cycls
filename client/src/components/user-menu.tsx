@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { t } from "../lib/i18n";
+import { t, getLang } from "../lib/i18n";
 import { toggleDark } from "../lib/utils";
 import { Popover } from "./popover";
 import { Icon } from "./icon";
@@ -20,7 +20,7 @@ export interface PlanInfo {
   planPeriod: string;
 }
 
-export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onCreateOrg, onManageOrg, onSwitchOrg, activeOrg, orgs, plan, onOpenPlans }: {
+export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onCreateOrg, onManageOrg, onSwitchOrg, activeOrg, orgs, plan, onOpenPlans, at = "top-13.5 mt-2", wide }: {
   user: UserInfo;
   onSignOut?: () => void;
   onManageAccount?: () => void;
@@ -32,15 +32,19 @@ export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onC
   orgs?: { id: string; name: string; imageUrl: string }[];
   plan?: PlanInfo;
   onOpenPlans?: () => void;
+  at?: string;   // where the menu opens: under the top corner, or above the side panel's foot ("bottom-14")
+  wide?: boolean;   // a row, as at the side panel's foot: the face, then the name with the plan under it
 }) {
   const [open, setOpen] = useState(false);
   const [showOrgs, setShowOrgs] = useState(false);
+  const paid = !!plan && parseFloat(plan.amount?.amountFormatted ?? "0") > 0;   // a free plan reads as Free in the UI's language
 
   return (
-    <div className="relative">
+    <div className={wide ? "relative w-full" : "relative"}>
       <button
         onClick={() => { setOpen(!open); setShowOrgs(false); }}
-        className="flex items-center justify-center rounded-lg hover:opacity-80 transition-opacity cursor-pointer px-1 h-9"
+        className={wide ? "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors hover:bg-secondary/60"
+          : "flex items-center justify-center rounded-lg hover:opacity-80 transition-opacity cursor-pointer px-1 h-9"}
         aria-label="Profile"
       >
         <div className="flex items-center -space-x-2">
@@ -57,8 +61,15 @@ export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onC
             {!user.imageUrl && (user.name?.charAt(0) || user.email?.charAt(0) || "?")}
           </div>
         </div>
+        {wide && (
+          <span className="min-w-0 flex-1">
+            {/* beside the face in either language: the row's direction, each name kept in its own */}
+            <span className="block truncate text-sm font-medium text-foreground"><bdi>{user.name || user.email}</bdi></span>
+            <span className="block truncate text-xs text-muted-foreground"><bdi>{paid ? plan!.name : t("free")}</bdi></span>
+          </span>
+        )}
       </button>
-      <Popover open={open} onClose={() => { setOpen(false); setShowOrgs(false); }} className="right-2 top-13.5 mt-2 w-56 rounded-lg border border-border bg-background shadow-lg">
+      <Popover open={open} onClose={() => { setOpen(false); setShowOrgs(false); }} className={`right-2 ${at} w-56 rounded-lg border border-border bg-background shadow-lg`}>
         <div>
             {showOrgs ? (
               <>
@@ -121,6 +132,16 @@ export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onC
                   <Icon name="moon" />
                   {document.body.classList.contains("dark") ? t("lightMode") : t("darkMode")}
                 </button>
+                <a
+                  href={getLang() === "ar" ? "https://cycls.com/ar/contact" : "https://cycls.com/contact"}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={() => setOpen(false)}
+                  className="flex w-full items-center gap-2 px-3 py-2.5 text-sm text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors cursor-pointer"
+                >
+                  <Icon name="question" />
+                  {t("help")}
+                </a>
                 <div className="border-t border-border" />
                 <p className="px-3 pt-2 pb-1 text-[8px] font-medium uppercase tracking-wider text-muted-foreground/40">{t("account")}</p>
                 {plan && onOpenPlans && (

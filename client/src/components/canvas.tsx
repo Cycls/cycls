@@ -5,7 +5,7 @@ import { track } from "../lib/analytics";
 import { viewer, workspacePeople } from "../lib/people";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence, Reorder } from "framer-motion";
-import { Icon } from "./icon";
+import { Icon, type IconName } from "./icon";
 import { AppIcon } from "./app-icon";
 import { LoadingBar } from "./loading-bar";
 import { DropdownMenu } from "./files";
@@ -63,6 +63,8 @@ export interface CanvasFile {
   live?: boolean;     // a design the agent is working on: in the editor while it does, then its preview
   content?: string;   // given, not read: a ready-made app seen before it is installed (apps-store.tsx)
   install?: () => void;
+  page?: string;      // a place the side panel opened (Files, Apps…): the host draws it (renderPage), not a file
+  glyph?: IconName;   // its icon on the tab
 }
 
 // `content` of a design whose editor reads the file itself (useFileContent's `designByEditor`): not a URL. It
@@ -583,7 +585,7 @@ model-viewer{width:100vw;height:100vh;background:radial-gradient(ellipse at cent
 }
 
 // Open files as tabs, docked (desktop split pane) or as the overlay drawer.
-export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand, onCloseAll, onSelectTab, onCloseTab, onReorder, onHide, onAddFile, searchFiles, apps, onAddApp, readFile, openFile, writeFile, uploadFile, deckOp, pollsFor, listFolders, fetchConnector, appData, org, onShareFile, shareLinks, railWidth = 0, reloadKey, working, designEditorUrl, designHost, videoEditor, officeEditor, onNewDesign }: {
+export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand, onCloseAll, onSelectTab, onCloseTab, onReorder, onHide, onAddFile, searchFiles, apps, onAddApp, readFile, openFile, writeFile, uploadFile, deckOp, pollsFor, listFolders, fetchConnector, appData, org, onShareFile, shareLinks, railWidth = 0, reloadKey, working, designEditorUrl, designHost, videoEditor, officeEditor, onNewDesign, renderPage }: {
   tabs: CanvasFile[];
   active: string | null;
   docked: boolean;
@@ -619,6 +621,7 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
   officeEditor?: OfficeEditorApi;   // Cycls Sheets (config.sheets_editor)
   designHost?: DesignHost;
   onNewDesign?: (preset: string) => void;   // "New design" in the + menu
+  renderPage?: (page: string) => React.ReactNode;   // a tab that is a place of the side panel
 }) {
   const file = hidden ? null : tabs.find((f) => f.path === active) ?? tabs[tabs.length - 1] ?? null;
   // A design editor left behind stays mounted, hidden, until it has flushed. Noted
@@ -677,7 +680,7 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
 
   const inner = file && (
     <>
-      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border px-2">
+      <div className="flex h-13.5 shrink-0 items-center gap-1 border-b border-border px-2">
         <Reorder.Group as="div" axis="x" values={tabs} onReorder={(t) => onReorder?.(t)} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {tabs.map((f) => {
             const on = f.path === file.path;
@@ -694,7 +697,8 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
                   on ? "bg-secondary text-foreground font-medium" : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
                 )}
               >
-                {f.icon || f.iconSrc || f.letter
+                {f.glyph ? <Icon name={f.glyph} className="size-3.5 shrink-0" />
+                  : f.icon || f.iconSrc || f.letter
                   ? <AppIcon app={f} className="size-3.5 rounded-[3px]" textClassName="text-[13px]" />
                   : officeGlyphFor(f.name, "size-3.5 shrink-0") ?? (tint && <span className="size-1.5 rounded-full" style={{ backgroundColor: tint }} />)}
                 <span className="min-w-0 flex-1 truncate">{f.name}</span>
@@ -743,7 +747,7 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
           return (
             <div key={f.path} inert={!on} aria-hidden={on ? undefined : true} data-canvas-tab={f.path}
                  className={on ? "flex min-h-0 flex-1 flex-col" : "pointer-events-none invisible absolute inset-0 flex flex-col"}>
-              {on && working?.includes(f.path) ? (
+              {f.page ? renderPage?.(f.page) : on && working?.includes(f.path) ? (
                 <CanvasWorking name={f.name} />
               ) : (
                 <CanvasFileView
@@ -1055,6 +1059,7 @@ function CanvasFileView({ file, readFile, openFile, writeFile, uploadFile, deckO
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
+  const menuAt = useRef<DOMRect | undefined>(undefined);   // the header's ⋯: Share opens beside it
   const [historyOpen, setHistoryOpen] = useState(false);
   const md = isMd(fileKind(file));
   const lang = codeLang(fileKind(file));
@@ -1354,7 +1359,7 @@ function CanvasFileView({ file, readFile, openFile, writeFile, uploadFile, deckO
               ];
               return (
                 <div className="relative shrink-0">
-                  <button onClick={() => setMenuOpen((o) => !o)} className={headerBtn}
+                  <button onClick={(e) => { menuAt.current = e.currentTarget.getBoundingClientRect(); setMenuOpen((o) => !o); }} className={headerBtn}
                           aria-label={t("more")} title={t("more")}>
                     <svg className="size-4" viewBox="0 0 24 24" fill="currentColor">
                       <circle cx="12" cy="5" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="12" cy="19" r="1.5" />
@@ -1462,6 +1467,7 @@ function CanvasFileView({ file, readFile, openFile, writeFile, uploadFile, deckO
           onShare={(audience) => onShareFile(file.path, audience)}
           path={`file/${file.path}`}
           links={shareLinks}
+          anchor={menuAt.current}
         />
       )}
     </>

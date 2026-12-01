@@ -10,6 +10,21 @@ const settle = () => act(async () => { await new Promise((r) => setTimeout(r, 0)
 afterEach(cleanup);
 
 describe("the Share popover", () => {
+  it("opens beside what is being shared on a computer, and as the sheet at the bottom on a phone", async () => {
+    const at = new DOMRect(500, 100, 40, 30);   // the row: right edge 540, bottom 130
+    render(<ShareDialog onClose={() => {}} onShare={async () => ""} anchor={at} />);
+    await settle();
+    const box = screen.getByRole("dialog");
+    expect([box.style.top, box.style.left]).toEqual(["136px", "540px"]);   // just under it, its end at the row's
+    cleanup();
+    const wide = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    render(<ShareDialog onClose={() => {}} onShare={async () => ""} anchor={at} />);
+    await settle();
+    expect(screen.getByRole("dialog").style.top).toBe("");   // a phone: the sheet, where the thumb is
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: wide });
+  });
+
   const linksWith = (rows: { token: string; url: string; audience?: string }[]) => ({
     find: vi.fn(async () => rows),
     revoke: vi.fn(async () => {}),

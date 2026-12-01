@@ -1,7 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { t, useLang, getLang, timeAgo } from "../lib/i18n";
+import { t, useLang, getLang } from "../lib/i18n";
 import { LoadingBar } from "./loading-bar";
 import { Icon, Spinner } from "./icon";
 import { ShareDialog } from "./share-dialog";
@@ -10,7 +10,7 @@ import { FileTile } from "./parts/file-part";
 import { isDesignEditor, isRenderable, saveBlob, shownName, tintTile, tintLabel, tileExt } from "./canvas-utils";
 import { useToast } from "../lib/toast";
 import { useEscape } from "../hooks/use-escape";
-import type { FilesPanelProps } from "./chat";
+import type { FileHit, FilesPanelProps } from "./chat";
 
 const MOVE_TYPE = "application/x-cycls-move";   // internal drag payload (vs OS file drops)
 
@@ -31,9 +31,11 @@ function formatSize(bytes: number) {
 
 function formatDate(iso: string) {
   if (!iso) return "";   // empty folders have no meaningful date
-  // Within the week, how long ago; past it, the day: both in the UI's language.
-  return Date.now() - Date.parse(iso) < 604800000 ? timeAgo(iso)
-    : new Date(iso).toLocaleDateString(getLang(), { month: "short", day: "numeric" });
+  // As a file manager shows it, short enough for its column: today the time, else the day, with the year when it isn't
+  // this one. In the UI's language.
+  const d = new Date(iso), now = new Date();
+  return d.toDateString() === now.toDateString() ? d.toLocaleTimeString(getLang(), { hour: "numeric", minute: "2-digit" })
+    : d.toLocaleDateString(getLang(), { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
 }
 
 type MenuItem = { label: string; danger?: boolean; divider?: boolean; onClick: () => void };
@@ -220,7 +222,7 @@ const fileExt = (name: string) => (name.includes(".") ? name.split(".").pop()!.t
 
 const Dot = () => <span className="inline-block size-1.5 shrink-0 rounded-full bg-[#3171F6]" />;
 
-export function Files({ entries, path, loading, onNavigate, onReload, onUpload, onUploadBatch, onMkdir, onRename, onDelete, onOpenFile, onShareFile, shareLinks, shared, onSharesChanged, onOpenInCanvas, onNewDesign, listFolders, fileInfo, onOpenChat, maxUpload, org, chatFiles }: FilesPanelProps) {
+export function Files({ entries, path, loading, onNavigate, onReload, onUpload, onUploadBatch, onMkdir, onRename, onDelete, onOpenFile, onShareFile, shareLinks, shared, onSharesChanged, onOpenInCanvas, onNewDesign, listFolders, fileInfo, onOpenChat, maxUpload, org, chatFiles, searchFiles, recentFiles }: FilesPanelProps) {
   useLang();
   const { error: toastError } = useToast();
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
@@ -228,7 +230,8 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
   const [moveDialog, setMoveDialog] = useState<{ names: string[] } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [creatingFolder, setCreatingFolder] = useState(false);
-  const [shareDialog, setShareDialog] = useState<{ path: string; name: string } | null>(null);
+  const [shareDialog, setShareDialog] = useState<{ path: string; name: string; at?: DOMRect } | null>(null);   // at: what it opens beside
+  const menuAt = useRef<DOMRect | undefined>(undefined);   // the row whose menu is open, or the point right-clicked
   const [details, setDetails] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);           // OS file drag → upload overlay
   const [dropDir, setDropDir] = useState<string | null>(null); // folder/crumb under an internal move
@@ -249,9 +252,31 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
   const [onlyChat, setOnlyChat] = useState(false);
   const only = onlyChat && !!chatFiles?.length;
   const [sharedOnly, setSharedOnly] = useState(false);   // what you shared, from any folder
-  useEffect(() => { setSharedOnly(false); }, [path]);
+  // A search of the whole workspace, a moment after typing stops: the server reads Arabic as it is typed.
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<FileHit[] | null>(null);
+  const searching = !!query.trim() && !!searchFiles;
+  useEffect(() => {
+    const q = query.trim();
+    setHits(null);
+    if (!q || !searchFiles) return;
+    let live = true;
+    const h = setTimeout(() => searchFiles(q, 100).then((r) => { if (live) setHits(r); }).catch(() => { if (live) setHits([]); }), 200);
+    return () => { live = false; clearTimeout(h); };
+  }, [query, searchFiles]);
+  // Recent: the workspace's files last changed, as Drive's; read again each time it is chosen.
+  const [recentOnly, setRecentOnly] = useState(false);
+  const [recent, setRecent] = useState<FileHit[] | null>(null);
+  useEffect(() => {
+    if (!recentOnly || !recentFiles) return;
+    setRecent(null);
+    recentFiles(50).then(setRecent).catch(() => setRecent([]));
+  }, [recentOnly, recentFiles]);
+  // A flat list across the workspace in the folder's stead, each file with the folder it is in: a search, or Recent.
+  const flat = searching ? hits : recentOnly ? recent : undefined;
+  useEffect(() => { setSharedOnly(false); setRecentOnly(false); }, [path]);
   const mark = (p: string, name: string) => shared?.[p] && (
-    <button onClick={(e) => { e.stopPropagation(); setShareDialog({ path: p, name }); }} aria-label={t("share")}
+    <button onClick={(e) => { e.stopPropagation(); setShareDialog({ path: p, name, at: e.currentTarget.getBoundingClientRect() }); }} aria-label={t("share")}
             title={t(shared[p] === "public" ? "anyoneWithLink" : "anyoneInOrg")}
             className="flex size-6 shrink-0 items-center justify-center rounded-md text-[#3171F6] hover:bg-secondary cursor-pointer">
       <Icon name={shared[p] === "public" ? "globe" : "org"} className="size-3.5" />
@@ -387,12 +412,13 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
     onReload(path);
   }, [fullPath, onDelete, onReload, path]);
 
-  // Delete / Escape on the selection (ignore while typing in an input).
+  // Delete / Escape on the selection (ignore while typing in an input, and while the panel is hidden: it stays as it was).
+  const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!selected.size) return;
     const onKey = (e: KeyboardEvent) => {
       const tag = (document.activeElement?.tagName || "").toLowerCase();
-      if (tag === "input" || tag === "textarea") return;
+      if (tag === "input" || tag === "textarea" || root.current?.closest("[inert]")) return;
       if (e.key === "Escape") { e.preventDefault(); setSelected(new Set()); }   // the key is used: the pane stays
       else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); deleteNames([...selected]); }
     };
@@ -408,7 +434,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
     return [
       { label: selected.has(name) ? t("deselect") : t("select"), onClick: () => toggleSelect(name) },
       { label: t("download"), onClick: () => onOpenFile(`${ep}?download=1`).then((u) => saveBlob(u, isDir ? `${name}.zip` : name)) },
-      ...(!isDir && onShareFile ? [{ label: t("share"), onClick: () => setShareDialog({ path: ep, name }) }] : []),
+      ...(!isDir && onShareFile ? [{ label: t("share"), onClick: () => setShareDialog({ path: ep, name, at: menuAt.current }) }] : []),
       { label: t("fileDetails"), onClick: () => setDetails(name) },
       { label: t("moveTo"), onClick: () => setMoveDialog({ names: selected.has(name) ? [...selected] : [name] }) },
       { label: t("rename"), onClick: () => setRenaming(name) },
@@ -426,6 +452,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
 
   return (
     <div
+      ref={root}
       className="flex flex-1 min-h-0 flex-col"
       onDragEnter={(e) => { if (!isFileDrag(e)) return; e.preventDefault(); dragCounter.current++; setDragging(true); }}
       onDragOver={(e) => { if (isFileDrag(e)) e.preventDefault(); }}
@@ -487,20 +514,20 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
           })}
         </nav>
 
-        {/* Actions — refresh stays on the bar; the rest collapse into one menu */}
+        {/* Actions — the search, refresh stays on the bar; the rest collapse into one menu */}
         <div className="flex items-center gap-1 shrink-0 ml-2">
-          {shared && (
-            <button onClick={() => setSharedOnly((v) => !v)} aria-pressed={sharedOnly} aria-label={t("sharedFilter")} title={t("sharedFilter")}
-                    className={`flex size-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${sharedOnly ? "bg-secondary text-[#3171F6]" : "text-muted-foreground hover:text-foreground hover:bg-secondary/80"}`}>
-              <Icon name="link" className="size-4" />
-            </button>
-          )}
-          {!!chatFiles?.length && (
-            <button onClick={() => setOnlyChat((v) => !v)} aria-pressed={only}
-                    className={`flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors cursor-pointer ${only ? "border-[#3171F6]/40 bg-[#3171F6]/10 text-foreground" : "border-border text-muted-foreground hover:text-foreground"}`}>
-              <Dot />{t("fromThisChat")}<span className="text-muted-foreground">{chatFiles.length}</span>
-              {only && <Icon name="x" className="size-3" />}
-            </button>
+          {searchFiles && (
+            <label className="flex h-8 w-36 items-center gap-1.5 rounded-lg bg-secondary/60 px-2 text-xs text-muted-foreground transition-[width] focus-within:w-52 focus-within:bg-secondary">
+              <Icon name="search" className="size-3.5 shrink-0" />
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("searchFilesPlaceholder")} dir="auto"
+                     onKeyDown={(e) => { if (e.key === "Escape" && query) { e.stopPropagation(); setQuery(""); } }}
+                     className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground" />
+              {query && (
+                <button type="button" onClick={() => setQuery("")} aria-label={t("close")} className="shrink-0 cursor-pointer hover:text-foreground">
+                  <Icon name="x" className="size-3" />
+                </button>
+              )}
+            </label>
           )}
           <button
             onClick={() => onReload(path)}
@@ -542,6 +569,23 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
         </div>
       </div>
 
+      {/* The filters, as the phone app has them: one at a time, the row there once there is more than All */}
+      {(!!recentFiles || !!chatFiles?.length || !!Object.keys(shared || {}).length) && !searching && (
+        <div className="flex shrink-0 flex-wrap gap-1 border-b border-border px-4 py-2 sm:px-6">
+          {([["all", t("all")], ...(recentFiles ? [["recent", t("recent")]] : []),
+             ...(chatFiles?.length ? [["chat", `${t("fromThisChat")} · ${chatFiles.length}`]] : []),
+             ...(Object.keys(shared || {}).length ? [["shared", t("sharedFilter")]] : [])] as [string, string][]).map(([k, label]) => {
+            const on = k === (recentOnly ? "recent" : only ? "chat" : sharedOnly ? "shared" : "all");
+            return (
+              <button key={k} onClick={() => { setRecentOnly(k === "recent"); setOnlyChat(k === "chat"); setSharedOnly(k === "shared"); }} aria-pressed={on}
+                      className={`h-7 cursor-pointer rounded-full px-3 text-xs transition-colors ${on ? "bg-secondary font-medium text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+                {label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {/* Selection bar */}
       {selected.size > 0 && (
         <div className="flex items-center gap-3 border-b border-border bg-secondary/30 px-4 py-1.5 sm:px-6 text-xs">
@@ -581,8 +625,42 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
         {loading && entries.length === 0 ? (
           <LoadingBar />
         ) : (
-          // Columns follow the panel's width, not the window's: docked beside the canvas it is narrow.
+          // Columns follow the pane's width, not the window's. A header the rows line up under, each cell the width of
+          // its column on every row, as a file manager has them; clicked, a column sorts (the newest and largest first).
           <div className="@container divide-y divide-border">
+            {!only && !sharedOnly && (
+              <div className="sticky top-0 z-10 flex items-center gap-3 bg-background px-4 py-1.5 text-[11px] font-medium text-muted-foreground sm:px-6">
+                <span className="w-8 shrink-0" />
+                {([["name", t("sortName"), "min-w-0 flex-1 text-start"], ["modified", t("sortDate"), "hidden w-28 shrink-0 text-start @lg:block"],
+                   ["size", t("sortSize"), "hidden w-16 shrink-0 text-end @lg:block"]] as [SortKey, string, string][]).map(([k, label, cls]) => (
+                  flat !== undefined ? <span key={k} className={cls}>{label}</span> : (
+                    <button key={k} onClick={() => { if (sortKey === k) setSortAsc((v) => !v); else { setSortKey(k); setSortAsc(k === "name"); } }}
+                            className={`cursor-pointer truncate transition-colors hover:text-foreground ${sortKey === k ? "text-foreground" : ""} ${cls}`}>
+                      {label}{sortKey === k ? (sortAsc ? " ↑" : " ↓") : ""}
+                    </button>
+                  )))}
+                <span className="w-12 shrink-0" />
+              </div>
+            )}
+            {flat !== undefined && (flat === null ? <LoadingBar /> : !flat.length ? (
+              <p className="px-6 py-6 text-sm text-muted-foreground">{t(searching ? "noResults" : "noFiles")}</p>
+            ) : flat.map((h) => {
+              const dir = h.path.slice(0, h.path.length - h.name.length).replace(/\/$/, "");
+              return (
+                <div key={h.path} onClick={() => open(h.name, false, h.kind, h.path)}
+                     className="flex cursor-pointer items-center gap-3 px-4 py-2.5 transition-colors hover:bg-secondary/50 sm:px-6">
+                  <FileTile name={h.name} className="size-8" />
+                  <div className="min-w-0 flex-1">
+                    <span dir="auto" className="block truncate text-sm text-foreground" title={h.path}>{shownName(h.name)}</span>
+                    <span dir="auto" className="block truncate text-xs text-muted-foreground">{dir || t("workspace")}</span>
+                  </div>
+                  <span className="hidden w-28 shrink-0 truncate whitespace-nowrap text-xs text-muted-foreground @lg:block">{h.modified ? formatDate(h.modified) : ""}</span>
+                  <span className="hidden w-16 shrink-0 whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground @lg:block">{h.size != null ? formatSize(h.size) : ""}</span>
+                  <span className="w-12 shrink-0" />
+                </div>
+              );
+            }))}
+            {flat === undefined && <>
             {/* Back row — move drop-target */}
             {path && (
               <button
@@ -592,7 +670,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
                 onDrop={(e) => { if (!isMoveDrag(e)) return; e.preventDefault(); setDropDir(null); moveInto(JSON.parse(e.dataTransfer.getData(MOVE_TYPE)), segments.slice(0, -1).join("/")); }}
                 className={`flex w-full items-center gap-3 px-4 py-2.5 sm:px-6 text-sm text-muted-foreground transition-colors cursor-pointer ${dropDir === "//up" ? "bg-accent/20" : "hover:bg-secondary/50"}`}
               >
-                <Icon name="chevron-left" className="size-4 shrink-0" />
+                <span className="flex size-8 shrink-0 items-center justify-center"><Icon name="chevron-left" className="size-4" /></span>
                 <span>..</span>
               </button>
             )}
@@ -600,7 +678,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
             {/* New folder input */}
             {creatingFolder && (
               <div className="flex items-center gap-3 px-4 py-2.5 sm:px-6">
-                <FolderIcon className="size-5 text-muted-foreground shrink-0" />
+                <span className="flex size-8 shrink-0 items-center justify-center"><FolderIcon className="size-5 text-muted-foreground" /></span>
                 <InlineInput
                   initial=""
                   onSubmit={async (name) => { setCreatingFolder(false); await onMkdir(path, name); onReload(path); }}
@@ -689,6 +767,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
                   }}
                   onContextMenu={(e) => {
                     e.preventDefault();
+                    menuAt.current = new DOMRect(e.clientX, e.clientY, 0, 0);
                     setCtx({ x: e.clientX, y: e.clientY, items: itemsFor(entry.name, isDir) });
                   }}
                   className={`group relative flex items-center gap-3 px-4 py-2.5 sm:px-6 transition-colors cursor-pointer ${
@@ -696,7 +775,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
                   }`}
                 >
                   {isDir ? (
-                    <FolderIcon className="size-5 text-muted-foreground shrink-0" />
+                    <span className="flex size-8 shrink-0 items-center justify-center"><FolderIcon className="size-5 text-muted-foreground" /></span>
                   ) : thumbUrls[entry.name] ? (
                     <img src={thumbUrls[entry.name]} alt={entry.name} className="size-8 rounded object-cover shrink-0" draggable={false} />
                   ) : (
@@ -734,11 +813,9 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
                     )}
                   </div>
 
-                  {/* Meta */}
-                  {!isDir && (
-                    <span className="hidden @lg:block text-xs text-muted-foreground shrink-0 w-16 text-right">{formatSize(entry.size)}</span>
-                  )}
-                  <span className="hidden @lg:block text-xs text-muted-foreground shrink-0 w-16 text-right">{formatDate(entry.modified)}</span>
+                  {/* Modified, then size: a folder's size a dash, so every row has both cells and they line up */}
+                  <span className="hidden w-28 shrink-0 truncate whitespace-nowrap text-xs text-muted-foreground @lg:block">{formatDate(entry.modified)}</span>
+                  <span className="hidden w-16 shrink-0 whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground @lg:block">{isDir ? "—" : formatSize(entry.size)}</span>
                   {/* Who changed it last */}
                   <span className="flex w-5 shrink-0 justify-end">
                     {entry.edited && (
@@ -752,7 +829,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
                   {/* More menu */}
                   <div className="relative shrink-0">
                     <button
-                      onClick={(e) => { e.stopPropagation(); setMenuOpen(menuOpen === entry.name ? null : entry.name); }}
+                      onClick={(e) => { e.stopPropagation(); menuAt.current = e.currentTarget.closest("[draggable]")?.getBoundingClientRect(); setMenuOpen(menuOpen === entry.name ? null : entry.name); }}
                       className="flex size-7 items-center justify-center rounded-md text-muted-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 hover:text-foreground hover:bg-secondary transition-all cursor-pointer"
                       aria-label="Actions"
                     >
@@ -776,6 +853,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
                 <p className="text-xs mt-1">{t("noFilesSub")}</p>
               </div>
             )}
+            </>}
           </div>
         )}
       </div>
@@ -806,6 +884,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
           org={org}
           onShare={(audience) => onShareFile(shareDialog.path, audience)}
           path={`file/${shareDialog.path}`}
+          anchor={shareDialog.at}
           links={shareLinks}
         />
       )}

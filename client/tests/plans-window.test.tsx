@@ -33,6 +33,8 @@ const usage: Part = { type: "usage", used: 14, limit: 14, per: "month", resets: 
 
 afterEach(() => { cleanup(); setLang("en"); });
 
+const plain = (s: string) => s.replace(/[\u2066-\u2069]/g, "");   // the line's parts are bidi-isolated
+
 describe("the plans window", () => {
   it("opened by the limit, thanks the person, and its button leads with the plan on offer", () => {
     const later = vi.fn();
@@ -40,7 +42,7 @@ describe("the plans window", () => {
     expect(screen.getByText("Thanks for trying Super")).toBeTruthy();
     expect(screen.getByText("You've used this month's 14 free messages, and we'd love to keep going with you.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Subscribe and keep going" })).toBeTruthy();
-    expect(screen.getByText(/^Pro · \$20 a month · about SAR\s?75 · cancel anytime$/)).toBeTruthy();
+    expect(screen.getByText((s) => /^Pro · SAR\s?75 a month · \$20 at checkout · cancel anytime$/.test(plain(s)))).toBeTruthy();   // riyals first
     expect(screen.getByRole("radio", { name: /Pro.*Recommended/ }).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByText("Not now"));
     expect(later).toHaveBeenCalled();
@@ -56,10 +58,10 @@ describe("the plans window", () => {
     render(<PricingCards setup={setup} onSelect={() => {}} />);
     expect(screen.getByText("Choose your plan")).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /Max/ }));
-    expect(screen.getByRole("button", { name: "Subscribe to Max" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Upgrade to Max" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Annual/ }));
     expect(screen.getByText("Save 15%")).toBeTruthy();
-    expect(screen.getByText(/^Max · \$1,020 a year · about SAR\s?3,825 · cancel anytime$/)).toBeTruthy();
+    expect(screen.getByText((s) => /^Max · SAR\s?3,825 a year · \$1,020 at checkout · cancel anytime$/.test(plain(s)))).toBeTruthy();
   });
 
   it("reads its plans in Arabic from the words it was given, and falls back to the billing provider's", () => {

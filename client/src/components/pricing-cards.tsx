@@ -31,9 +31,14 @@ const money = (amount: number, currency: string, whole = false) =>
     minimumFractionDigits: whole || amount % 1 === 0 ? 0 : 2, maximumFractionDigits: whole ? 0 : 2,
   }).format(amount);
 const price = (m: Money) => (m ? money(m.amount / 100, m.currency) : "");
-// About the same in the deployment's local currency, at its fixed rate; checkout still charges the plan's own.
+// The same in the deployment's own currency, at its fixed rate, a whole number: the price as its people think of it
+// (riyals, for an agent most of whose people are Saudi). Checkout still charges the plan's own, said beside it.
 const local = (m: Money, setup?: Setup | null) =>
   (m && setup?.currency ? money((m.amount / 100) * setup.currency[1], setup.currency[0], true) : "");
+const shown = (m: Money, setup?: Setup | null) => local(m, setup) || price(m);
+// Isolated, so a dollar price inside Arabic keeps its order (and each part of a line its own).
+const iso = (s: string) => `\u2068${s}\u2069`;
+const atCheckout = (m: Money, setup?: Setup | null) => (local(m, setup) ? t("plansAtCheckout").replace("{price}", iso(price(m))) : "");
 
 const GO = "flex min-h-[52px] w-full cursor-pointer items-center justify-center rounded-2xl bg-foreground px-5 text-base font-semibold text-background transition hover:opacity-90";
 
@@ -81,10 +86,10 @@ export function PricingCards({ payerType = "user", why, usage, agent, setup, onS
   const fine = plan.hasBaseFee ? [
     name(plan),
     plan.freeTrialEnabled && plan.freeTrialDays ? tn("trialDays", plan.freeTrialDays) : "",
-    t(yearly ? "plansAYear" : "plansAMonth").replace("{price}", price(charged)),
-    local(charged, setup) && t("plansAbout").replace("{price}", local(charged, setup)),
+    t(yearly ? "plansAYear" : "plansAMonth").replace("{price}", shown(charged, setup)),
+    atCheckout(charged, setup),
     t("cancelAnytime"),
-  ].filter(Boolean).join(" · ") : "";
+  ].filter(Boolean).map(iso).join(" · ") : "";
 
   return (
     <div className="grid gap-4">
@@ -211,10 +216,10 @@ export function PricingCards({ payerType = "user", why, usage, agent, setup, onS
                       )}
                     </span>
                     <span className="text-end tabular-nums">
-                      <span className="text-[15px] font-semibold text-foreground">{p.hasBaseFee ? price(each) : t("free")}</span>
+                      <span className="text-[15px] font-semibold text-foreground">{p.hasBaseFee ? shown(each, setup) : t("free")}</span>
                       {p.hasBaseFee && <span className="text-xs text-muted-foreground"> {t("perMonth")}</span>}
-                      {p.hasBaseFee && local(each, setup) && (
-                        <span className="block text-xs text-muted-foreground">{t("plansAbout").replace("{price}", local(each, setup))}</span>
+                      {p.hasBaseFee && atCheckout(each, setup) && (
+                        <span className="block text-xs text-muted-foreground">{atCheckout(each, setup)}</span>
                       )}
                     </span>
                   </button>

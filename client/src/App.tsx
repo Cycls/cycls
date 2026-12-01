@@ -28,6 +28,7 @@ import { Chat, type AccountInfo, type FilesPanelProps } from "./components/chat"
 import { PublicHome } from "./components/public-home";
 import { SharedView } from "./components/shared-view";
 import { AudienceView } from "./components/audience-view";
+import { ContactSales } from "./components/contact-sales";
 import { useChat, AppConfig } from "./hooks/use-chat";
 import { useFiles, useRefreshOnTurnEnd } from "./hooks/use-files";
 import { useWorkspaces } from "./hooks/use-workspaces";
@@ -71,6 +72,7 @@ function filesPanelProps(f: ReturnType<typeof useFiles>, withShare: boolean, org
     fetchConnector: f.fetchConnector,
     appData: f.appData,
     searchFiles: f.searchFiles,
+    recentFiles: f.recentFiles,
     listFolders: f.listFolders,
     fileInfo: f.fileInfo,
     onShareFile: withShare ? (p: string, audience: string) => f.shareFile(p, audience, author) : undefined,
@@ -130,6 +132,7 @@ function ChatApp({ config, workspace, view }: { config: AppConfig | null; worksp
   useAllPages(memberships, userMemberships);
   const { data: subscription } = useSubscription({ for: organization ? "organization" : "user" });
   const lang = useLang();
+  const [sales, setSales] = useState(false);   // an organization is asked for: it is set up with our team
 
   const subItem = subscription?.subscriptionItems?.[0];
   const orgSummary = organization ? {
@@ -251,7 +254,7 @@ function ChatApp({ config, workspace, view }: { config: AppConfig | null; worksp
     orgs: (userMemberships?.data || []).map((m) => ({ id: m.organization.id, name: m.organization.name, imageUrl: m.organization.imageUrl })),
     onSignOut: () => signOut(),
     onManageAccount: () => clerk.openUserProfile(),
-    onCreateOrg: () => clerk.openCreateOrganization(),
+    onCreateOrg: () => { setSales(true); track("contact_sales_opened", { source: "create_org" }); },
     onManageOrg: () => clerk.openOrganizationProfile(),
     onSwitchOrg: (orgId: string | null) => setActive?.({ organization: orgId || null }),
     workspaces: workspace && organization ? {
@@ -272,7 +275,7 @@ function ChatApp({ config, workspace, view }: { config: AppConfig | null; worksp
     } : undefined,
   };
 
-  return (
+  return (<>
     <Chat
       chat={chat}
       onShare={handleShare}
@@ -281,7 +284,8 @@ function ChatApp({ config, workspace, view }: { config: AppConfig | null; worksp
       config={config}
       view={`${user?.id}:${view}`}
     />
-  );
+    {sales && <ContactSales onClose={() => setSales(false)} />}
+  </>);
 }
 
 function ChatNoAuth({ config }: { config: AppConfig | null }) {

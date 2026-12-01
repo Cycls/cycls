@@ -46,7 +46,7 @@ export function UsageLine({ usage }: { usage: Part }) {
       </span>
       <span dir="auto" className="min-w-0 truncate">{words}{when && ` · ${t("usageBackOn").replace("{date}", when)}`}</span>
       {upgrade && (
-        <button type="button" onClick={upgrade} className="ms-auto shrink-0 cursor-pointer font-medium text-foreground underline underline-offset-2">{t("subscribeShort")}</button>
+        <button type="button" onClick={upgrade} className="ms-auto shrink-0 cursor-pointer font-medium text-foreground underline underline-offset-2">{t("upgrade")}</button>
       )}
     </div>
   );

@@ -118,8 +118,7 @@ test("back in a workspace, its chats show at once while the fresh list loads, th
 test("in a team workspace, a routine starts as a chat with the agent, even after a team chat", async () => {
   browser(true);
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
-  sessionStorage.setItem("cycls_panel", "1");
-  sessionStorage.setItem("cycls_panel_tab", "routines");
+  localStorage.setItem("cycls_panel", "1");
   const sent: Record<string, unknown>[] = [];
   global.fetch = vi.fn(async (url: string, init?: RequestInit) => {
     if (/\/chat(\?|$)/.test(String(url))) { sent.push(JSON.parse(String(init?.body))); return new Promise<Response>(() => {}); }
@@ -128,11 +127,13 @@ test("in a team workspace, a routine starts as a chat with the agent, even after
   const general = { id: "t-shared", name: "General", type: "team" as const, role: "admin", builtin: "general" };
   const workspaces = { active: general, items: [general], canCreate: false, isOrgAdmin: true, orgMembers: [{ id: "u_me", name: "Mohammed" }], fetchMembers: async () => [] };
   let chat!: ChatApi;
-  const Harness = () => { chat = useChat(""); return <Chat chat={chat} config={{ name: "super", routines: [] } as never}
+  const files = { entries: [], path: "", onNavigate() {}, readFile: async () => "", onOpenFile: async () => "" };   // the canvas the Routines page opens in
+  const Harness = () => { chat = useChat(""); return <Chat chat={chat} config={{ name: "super", routines: [] } as never} files={files as never}
     account={{ user: { id: "u_me" }, workspaces } as never} />; };
   render(<Harness />);
   act(() => { void chat.loadChat("team-1"); });
   await screen.findByText("hi");
+  fireEvent.click(await screen.findByRole("button", { name: "Routines" }));   // the panel's place: its page in the canvas
   fireEvent.click(await screen.findByText("New routine"));
   const box = await screen.findByPlaceholderText("Describe a routine…");
   fireEvent.change(box, { target: { value: "Every morning, the news on AI" } });

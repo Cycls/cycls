@@ -10,11 +10,12 @@ const AWAY: Record<string, Parameters<typeof t>[0]> = { done: "awayDone", asks: 
 
 // The bell, beside search: what concerns the person in every workspace they are in, newest first. Opening it reads
 // everything in it; an item opens its chat, in its own workspace. The count rides in the tab's title too.
-export function InboxBell({ inbox, workspaces, here, onOpen }: {
+export function InboxBell({ inbox, workspaces, here, onOpen, at = "top-13.5 mt-2" }: {
   inbox: { items: InboxItem[]; unread: number; open: () => Promise<void> };
   workspaces?: { id: string; name: string; icon?: string }[];
   here?: string;
   onOpen: (item: InboxItem) => void;
+  at?: string;   // where the list opens: under the top corner, or above the side panel's foot ("bottom-14")
 }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
@@ -48,7 +49,7 @@ export function InboxBell({ inbox, workspaces, here, onOpen }: {
         )}
       </button>
       <Popover open={open} onClose={() => setOpen(false)}
-               className="right-2 top-13.5 mt-2 max-h-[70vh] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-border bg-background py-1 shadow-lg">
+               className={`right-2 ${at} max-h-[70vh] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-border bg-background py-1 shadow-lg`}>
         <div className="px-4 pb-1.5 pt-2.5 text-sm font-semibold">{t("notifications")}</div>
         {!inbox.items.length && <p className="px-4 pb-4 pt-1 text-sm text-muted-foreground">{t("inboxEmpty")}</p>}
         {inbox.items.map((i) => (

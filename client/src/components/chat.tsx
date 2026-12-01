@@ -20,7 +20,7 @@ import { setLook, type Look } from "../lib/app-look";
 import { Popover } from "./popover";
 import { Icon, IconButton, Spinner, type IconName } from "./icon";
 import { ConnectContext } from "./connect-card";
-import { RoutinesContext, type Routine } from "./routine-card";
+import { RoutinesContext, uiDir, type Routine } from "./routine-card";
 import { RoutineDialog, RoutinesPanel, RoutinesStart } from "./routines-panel";
 import { ApprovalCard, ApprovalContext, waitingCard, type Answer } from "./approval-card";
 import { ConnectorsContext } from "./parts/tool-call";
@@ -71,7 +71,9 @@ export interface PassAgent {
   icon_svg?: string;
 }
 
-type PanelTab = "files" | "chats" | "apps" | "trash" | "routines";
+// The places the side panel opens, each a tab of the canvas beside the chat: the chat always stays.
+type Page = "files" | "apps" | "routines" | "team" | "shared" | "trash";
+const pagePath = (p: Page) => `cycls:${p}`;
 
 export interface AccountInfo {
   user: UserInfo;
@@ -89,6 +91,9 @@ export interface AccountInfo {
 }
 
 const isUnder = (path: string, prefix: string) => path === prefix || path.startsWith(`${prefix}/`);
+
+// A file found across the workspace (a search, Recent): where it is, and its size and date for the columns.
+export type FileHit = { name: string; path: string; kind?: string; size?: number; modified?: string };
 
 // A file the open chat made or changed, was sent or named: where it is, and who and when.
 export type ChatFile = FileChange & { path: string };
@@ -131,7 +136,8 @@ export interface FilesPanelProps {
   comments?: CommentsApi;
   fetchConnector?: (name: string, path: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ status: number; body: string; contentType: string }>;
   appData?: (slug: string, op: Record<string, unknown>) => Promise<unknown>;
-  searchFiles: (query: string) => Promise<{ name: string; path: string }[]>;
+  searchFiles?: (query: string, limit?: number) => Promise<FileHit[]>;
+  recentFiles?: (limit?: number) => Promise<FileHit[]>;   // the workspace's newest files, for Files' Recent
   listFolders: () => Promise<{ name: string; path: string }[]>;
   fileInfo?: (path: string) => Promise<FileInfo>;
   onOpenChat?: (id: string) => void;
@@ -243,21 +249,18 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   const [exploreOpen, setExploreOpen] = useState(false);
   const [exploreAgents, setExploreAgents] = useState<PassAgent[]>([]);
   const [exploreLoading, setExploreLoading] = useState(false);
-  // Panel open state + tab survive the ChatApp remount on workspace/org
-  // switch, so the panel's workspace switcher works in place.
-  const [filesOpen, _setFilesOpen] = useState(() => sessionStorage.getItem("cycls_panel") === "1");
+  // The side panel: open or folded as it was left on this computer, open the first time (as ChatGPT's sidebar), and so
+  // through the remount a workspace or org switch makes. A phone's starts closed: it opens over the chat.
+  const wide = () => window.matchMedia("(min-width: 1024px)").matches;
+  const [filesOpen, _setFilesOpen] = useState(() => wide() && localStorage.getItem("cycls_panel") !== "0");
   const setFilesOpen = useCallback((v: boolean | ((p: boolean) => boolean)) => {
     _setFilesOpen((prev) => {
       const next = typeof v === "function" ? v(prev) : v;
-      if (next) sessionStorage.setItem("cycls_panel", "1");
-      else sessionStorage.removeItem("cycls_panel");
+      if (wide()) localStorage.setItem("cycls_panel", next ? "1" : "0");
       return next;
     });
   }, []);
-  const [filesTab, setFilesTab] = useState<PanelTab>(() => {
-    const kept = sessionStorage.getItem("cycls_panel_tab");
-    return kept && kept !== "shares" ? kept as PanelTab : account ? "chats" : "files";   // Shares is a tab no more
-  });
+  const [more, setMore] = useState(false);   // the panel's More: instructions, shared links, the trash
   // The agent's `suggest` tool offers ONE follow-up message at a time — a
   // chip above the composer; click sends it, ArrowUp pulls it in to edit.
   const [followUp, setFollowUp] = useState<string | null>(null);
@@ -444,11 +447,9 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
       icon: app.icon, iconSrc: app.iconSrc, letter: app.letter,
     });
   }, [openFileInCanvas]);
-  // Never narrower than its tabs and collapse, in either language: the tabs' width + collapse (32), the bar's padding (16), the border
-  const [tabsWidth, setTabsWidth] = useState(0);
-  const { width: panelWidth, startResize, resizing: railResizing } = usePaneWidth("cycls_rail_width", 320, Math.max(240, tabsWidth + 50), 80, 0,
-    () => canvasShowing && setRailIcons(true), 0.5);
-  const [shareOpen, setShareOpen] = useState(false);
+  const { width: panelWidth, startResize, resizing: railResizing } = usePaneWidth("cycls_rail_width", 320, 240, 80, 0,
+    () => setFilesOpen(false), 0.5);
+  const [shareOpen, setShareOpen] = useState<DOMRect | null>(null);   // open beside the top bar's Share
   const [searchOpen, setSearchOpen] = useState(false);
   // Survives the ChatApp remount on org/workspace switch (App keys by org), so
   // changing context inside the settings dialog doesn't close it.
@@ -500,7 +501,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   const loadShares = () => { if (onListShares && account) onListShares().then(setShares).catch(() => {}); };
   const sharedOf = (kind: "chat" | "file") =>
     Object.fromEntries(shares.filter((s) => s.path.startsWith(`${kind}/`)).map((s) => [s.path.slice(kind.length + 1), s.audience || "public"]));
-  const [sharingChat, setSharingChat] = useState<{ id: string; title: string } | null>(null);
+  const [sharingChat, setSharingChat] = useState<{ id: string; title: string; at?: DOMRect } | null>(null);   // at: what it opens beside
   const [chats, setChats] = useState<ChatRow[]>(was?.chats ?? []);
   useEffect(() => { kept.set(view, { chat: chatId, tabs: canvasTabs, active: canvasActive, hidden: canvasHidden, chats, members }); },
     [view, chatId, canvasTabs, canvasActive, canvasHidden, chats, members]);
@@ -890,7 +891,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
 
   // A file card's quick actions. Download takes a design as its PDF, what people know, and any other file as it is;
   // Share opens the file's share dialog, as the canvas does.
-  const [sharingFile, setSharingFile] = useState<string | null>(null);
+  const [sharingFile, setSharingFile] = useState<{ path: string; at?: DOMRect } | null>(null);
   const openFileLoud = files?.onOpenFile;
   const shareFileFn = files?.onShareFile;
   const fileActions = useMemo(() => openFileLoud ? {
@@ -901,7 +902,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
       openFileLoud(design ? `${path}?as=pdf&download=1` : `${path}?download=1`)
         .then((url) => saveBlob(url, design ? `${shownName(name)}.pdf` : name)).catch(() => {});
     },
-    share: shareFileFn ? (path: string) => setSharingFile(path) : undefined,
+    share: shareFileFn ? (path: string) => setSharingFile({ path }) : undefined,
     save: files?.writeNew ? (path: string, text: string) => {
       files.writeNew!(path, text)
         .then((saved) => toastAction(t("savedTo").replace("{name}", saved), t("open"), () => openFileInCanvas(saved, saved.split("/").pop() || saved)))
@@ -1019,32 +1020,34 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
     setExploreLoading(false);
   };
 
-  // Switch the side panel's active tab and (re)load its data.
-  const selectTab = (tab: PanelTab) => {
-    setFilesTab(tab);
-    sessionStorage.setItem("cycls_panel_tab", tab);
-    if (tab === "chats" || tab === "files") loadShares();
-    if (tab === "chats" && onListChats) {
-      setChatsLoading(true);
-      onListChats().then((items) => { setChats(items); setChatsLoading(false); }).catch(() => setChatsLoading(false));
-    } else if (tab === "files" && files) {
-      files.onNavigate(files.path);
-      loadTrash();   // footer count; listing is also the 30-day sweep
-    } else if (tab === "trash") {
-      loadTrash();
-    }
+  // What this agent's panel offers.
+  const has: Record<Page, boolean> = { files: !!files, apps: !!files, routines: !!(config?.routines && account),
+    team: teamWs && !!account, shared: !!(account && onListShares), trash: !!files?.onListTrash };
+  // A place opens as a tab of the canvas, beside the chat, read again as it does; on a phone the panel makes way.
+  const openPage = (p: Page) => {
+    openFileInCanvas(pagePath(p), t(TITLES[p]), { page: p, glyph: PAGE_ICON[p] });
+    if (p === "files" || p === "shared") loadShares();
+    if (p === "files" && files) files.onNavigate(files.path);
+    if (p === "trash") loadTrash();
+    if (p === "apps") void refreshApps();
+    if (p === "routines") loadRoutines();
+    if (p === "team") onListChats?.().then(setChats).catch(() => {});
+    if (!isDesktop) setFilesOpen(false);
   };
-
-  // Open the panel, keeping the last-active tab unless one is given.
-  const openPanel = (tab?: PanelTab) => {
-    selectTab(tab ?? filesTab);
+  // The panel's lists, read again as it opens.
+  const openPanel = () => {
+    if (onListChats) {
+      setChatsLoading(true);
+      onListChats().then(setChats).catch(() => {}).finally(() => setChatsLoading(false));
+    }
+    loadTrash();   // More's count; the listing is also the 30-day sweep
     setFilesOpen(true);
   };
 
-  // Restored-open panel (workspace/org switch remounts Chat): load the
-  // active tab's data, same as the click path would have, and the chat that was open here.
+  // Restored (workspace/org switch remounts Chat): the panel's lists, as the click path would have read them, and the
+  // chat that was open here.
   useEffect(() => {
-    if (filesOpen) selectTab(filesTab);
+    if (filesOpen) openPanel();
     if (was?.chat && !new URLSearchParams(window.location.search).has("id")) onLoadChat(was.chat).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1052,7 +1055,6 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   // ---- Trash: deletes are moves; Undo (toast or ⌘Z, 10s) restores the last one ----
   const [trashRows, setTrashRows] = useState<TrashRow[]>([]);
   const [trashLoading, setTrashLoading] = useState(false);
-  const [trashFilter, setTrashFilter] = useState<"chat" | undefined>(undefined);
   const loadTrash = useCallback(() => {
     if (!files?.onListTrash) return;
     setTrashLoading(true);
@@ -1105,7 +1107,8 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   const loadCatalog = useCallback(() => {
     if (offersApps) api("/apps/catalog", { silent: true }).then((r) => r.json()).then(setCatalog).catch(() => {});
   }, [offersApps]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (filesTab === "apps" || connectorsOpen?.tab === "apps") loadCatalog(); }, [filesTab, connectorsOpen?.tab, loadCatalog]);
+  const appsOpen = canvasTabs.some((f) => f.page === "apps");
+  useEffect(() => { if (appsOpen || connectorsOpen?.tab === "apps") loadCatalog(); }, [appsOpen, connectorsOpen?.tab, loadCatalog]);
   useEffect(() => {   // every app the canvas opens wears it (lib/app-look); none set, each its own
     if (!offersApps) { setLook(null); return; }
     api("/apps/look", { silent: true }).then((r) => r.json()).then((d) => { setLookChoice(d.look); setLook(d.look); }).catch(() => setLook(null));
@@ -1266,21 +1269,39 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   const [chatFiles, setChatFiles] = useState<ChatFile[] | null>(null);
   useEffect(() => { setChatFiles(null); }, [chatId]);
   const sentFiles = messages.filter((m) => m.attachments?.length).length;
+  const filesTab = canvasTabs.some((f) => f.page === "files");
   useEffect(() => {
-    if (!chatId || !files || !filesOpen || filesTab !== "files" || attached) return;
+    if (!chatId || !files || !filesTab || attached) return;
     api(`/chats/${encodeURIComponent(chatId)}/files`, { silent: true }).then((r) => r.json()).then(setChatFiles).catch(() => {});
-  }, [chatId, filesOpen, filesTab, attached, runStatus, sentFiles]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const dock = (
-    <PanelDock items={[
-      { icon: "doc", label: t("instructions"), onClick: () => {
+  }, [chatId, filesTab, attached, runStatus, sentFiles]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // The panel as ChatGPT has its sidebar: New chat and a few places, then the chats; what is used now and then waits
+  // under More. A place opens as a tab of the canvas and is lit while it is the tab in view.
+  const onPage = (p: Page) => canvasShowing && canvasActive === pagePath(p);
+  const places: (Place | false)[] = [
+    !!account && { id: "new", icon: "plus", label: t("newChat"), onClick: () => newChat("agent"), active: isEmpty && !routineStart && !inTeam },
+    has.files && { id: "files", icon: "folder", label: t("files"), onClick: () => openPage("files"), active: onPage("files") },
+    has.apps && { id: "apps", icon: "grid", label: t("apps"), onClick: () => openPage("apps"), active: onPage("apps") },
+    !!(account && connectors?.length) && { id: "connectors", icon: "link", label: t("connectors"), onClick: () => openConnectors("panel") },
+    has.routines && { id: "routines", icon: "clock", label: t("routines"), onClick: () => openPage("routines"), active: onPage("routines") },
+    // The team's chats, a view of their own as on the phone, counting what waits on you there
+    has.team && { id: "team", icon: "users", label: t("teamChats"), badge: chats.filter((c) => c.team && (c.unread || c.mention)).length,
+                  onClick: () => openPage("team"), active: onPage("team") },
+    ...(more ? [
+      !!files && { id: "instructions", icon: "doc", label: t("instructions"), onClick: () => {
         openFileInCanvas("AGENT.md", t("instructions"), { writable: true });
         if (isDesktop) setRightExpanded(true); else setFilesOpen(false);   // writing wants the room
-      } },
-      { icon: "trash", label: t("trash"), count: trashRows.length,
-        onClick: () => { setTrashFilter(filesTab === "chats" ? "chat" : undefined); selectTab("trash"); } },
-    ]} />
-  );
-  const [railIcons, setRailIcons] = useState(false);
+      }, active: canvasShowing && canvasActive === "AGENT.md" },
+      has.shared && { id: "shared", icon: "share", label: t("sharedLinks"), onClick: () => openPage("shared"), active: onPage("shared") },
+      has.trash && { id: "trash", icon: "trash", label: t("trash"), count: trashRows.length, onClick: () => openPage("trash"), active: onPage("trash") },
+      { id: "less", icon: "chevron-up", label: t("showLess"), onClick: () => setMore(false) },
+    ] as (Place | false)[] : [{ id: "more", icon: "dots", label: t("more"), onClick: () => setMore(true) } as Place]),
+  ];
+  const strip = places.filter((x): x is Place => !!x && ["new", "files", "apps", "routines"].includes(x.id));   // the folded panel's icons
+  const newChat = (kind: "agent" | "team") => {
+    setChatKind(kind); setRoutineStart(false); onClear();
+    if (!isDesktop) setFilesOpen(false);
+    setTimeout(() => textareaRef.current?.focus(), 0);
+  };
   const [reloadKey, setReloadKey] = useState(0);
   useEffect(() => {
     if (isStreaming) return;
@@ -1288,16 +1309,11 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
     window.dispatchEvent(new Event(TURN_END_EVENT));   // an open app checks what the turn changed in its data
     void refreshVideoEditors();              // an open video editor, if a file tool changed its video
   }, [isStreaming]);
-  const railIconsOnly = isDesktop && railIcons && canvasShowing;
-  const tabsRef = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { if (tabsRef.current) setTabsWidth(tabsRef.current.scrollWidth); }, [lang, filesOpen, railIconsOnly]);
-  const railPx = !isDesktop || !filesOpen ? 0 : railIconsOnly ? RAIL_ICON_W : panelWidth;
-  const collapseRail = () => (canvasShowing ? setRailIcons(true) : setFilesOpen(false));
+  const railPx = !isDesktop ? 0 : filesOpen ? panelWidth : RAIL_ICON_W;
   const closeRight = () => {
     setFilesOpen(false);
     hideCanvas();
     setRightExpanded(false);
-    setRailIcons(false);
   };
   // Existing links, so the Share popover shows one instead of making another.
   const shareLinks = useMemo<ShareLinks>(() => ({
@@ -1309,8 +1325,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   // Escape closes the side pane only when nothing inside it handled the key (useEscape).
   useEscapeFallback(closeRight, rightOpen);
 
-  const openRight = () => {
-    setRailIcons(false);
+  const openRight = () => {   // a phone's: the panel over the chat, or the canvas it had hidden
     if (canvasTabs.length > 0) setCanvasHidden(false);
     if (!canvasTabs.length || !filesOpen) openPanel();
   };
@@ -1319,7 +1334,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
     textareaRef, input, setInput, handleKeyDown, handleSubmit, isStreaming: isStreaming && !othersRun, onStop: handleStop,
     working: (runStatus === "running" && !attached && !othersRun ? "background" : undefined) as "background" | undefined,
     onOpenFilePicker: openFilePicker,
-    onOpenFiles: files ? () => openPanel("files") : undefined,
+    onOpenFiles: files ? () => openPage("files") : undefined,
     attachments,
     onRemoveFile: removeFile,
     held: heldSend,
@@ -1347,8 +1362,94 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
     onCancelReply: () => setReplyTo(null),
   };
 
+  // Search, the notifications and the person's menu: in the side panel on a desktop, open or folded (search and the
+  // notifications at its head, the person at its foot, with their name and plan, the menu opening above); in the top
+  // bar on a phone, where the panel stays closed.
+  const inPanel = isDesktop && !!(files || account);
+  const bell = account && <InboxBell inbox={inbox} workspaces={wsNav?.items} here={here} onOpen={(i) => i.chat && openHit("chats", i.chat, i.ws)} />;
+  const searchButton = (files || account) && <IconButton name="search" onClick={() => setSearchOpen(true)} label={t("search")} className="[&>svg]:size-4.5" />;
+  const avatarAt = (at?: string, wide?: boolean) => user && <UserMenu user={user} onSignOut={onSignOut} onManageAccount={onManageAccount} onOpenSettings={account ? () => setSettingsOpen(true) : undefined} onCreateOrg={onCreateOrg} onManageOrg={onManageOrg} onSwitchOrg={onSwitchOrg} activeOrg={activeOrg} orgs={orgs} plan={plan} onOpenPlans={() => openPricing(activeOrg ? "organization" : "user", "user_menu")} at={at} wide={wide} />;
+  const avatar = avatarAt();
+  // What both lists of chats do, the panel's and the Team page's: a chat opened, shared beside its row, moved to the team,
+  // deleted with an undo, renamed, starred.
+  const chatList: Omit<React.ComponentProps<typeof ChatsPanel>, "chats" | "places" | "team" | "onLoad"> = {
+    loading: chatsLoading,
+    activeId: chatId,
+    onShare: onShare ? (id, title, at) => setSharingChat({ id, title, at }) : undefined,
+    onMoveToTeam: teamWs && onMoveToTeam ? (id) => {
+      onMoveToTeam(id).then((moved) => {
+        setChats((prev) => prev.map((x) => (x.id === id ? { ...x, id: moved, team: true } : x)));
+        setChatKind("team");
+        if (chatId === id) void onLoadChat?.(moved);
+        toastInfo(t("movedToTeam"));
+      }).catch(() => {});
+    } : undefined,
+    onDelete: (id) => {
+      const name = chats.find((x) => x.id === id)?.title || t("untitled");
+      setChatsLoading(true);
+      onDeleteChat?.(id)
+        .then(() => { setChats((prev) => prev.filter((x) => x.id !== id)); trashed(`chat:${id}`, "chat", name); })
+        .finally(() => setChatsLoading(false));
+    },
+    onRename: async (id, title) => {
+      await onRenameChat?.(id, title);
+      setChats((prev) => prev.map((x) => x.id === id ? { ...x, title } : x));
+    },
+    onToggleFavorite: async (id, on) => {
+      await onSetFavorite?.(id, on);
+      setChats((prev) => prev.map((x) => x.id === id ? { ...x, favoritedAt: on ? new Date().toISOString() : "" } : x));
+    },
+  };
+  // A place's page, in its canvas tab (which keeps it as it was left while another tab shows).
+  const pageOf = (v: string) => v === "team" ? (
+    <ChatsPanel chats={chats} team {...chatList}
+                places={<div className="pt-2"><Places items={[{ id: "new", icon: "plus", label: t("newTeamChat"), active: isEmpty && inTeam,
+                                                               onClick: () => { newChat("team"); if (!isDesktop) hideCanvas(); } }]} /></div>}
+                onLoad={(id) => { onLoadChat?.(id); if (!isDesktop) hideCanvas(); }} />
+  ) : v === "files" && files ? (
+    <Files {...files} chatFiles={chatFiles} shareLinks={shareLinks} shared={sharedOf("file")} onSharesChanged={loadShares} onDelete={deleteFromFiles} onRename={renameFromFiles}
+           onOpenChat={(id) => onLoadChat?.(id)} onOpenInCanvas={(path, name) => { openFileInCanvas(path, name); if (!isDesktop) setFilesOpen(false); }} maxUpload={config?.max_upload}
+           onNewDesign={config?.design_editor_url && files.newDesign ? () => void createDesign("square", "files") : undefined} />
+  ) : v === "apps" ? (
+    <AppsPanel
+      apps={apps}
+      loading={appsLoading}
+      onOpen={(x) => { openApp(x); if (!isDesktop) setFilesOpen(false); }}
+      onShare={shareFileFn ? (a) => setSharingFile({ path: a.entry }) : undefined}
+      onRename={files ? (a, name) => { void updateApp(a, { name }); } : undefined}
+      onSetIcon={files ? (a, icon) => { void updateApp(a, { icon }); } : undefined}
+      onUploadIcon={files ? (a, f) => { uploadAppIcon(a, f).catch(() => toastError(t("uploadFailed"))); } : undefined}
+      onDelete={canPurge && files ? (a) => { void deleteWithUndo(`apps/${a.slug}`).then(() => refreshApps()); } : undefined}
+      store={catalog?.apps.some((a) => a.state === "available") ? <AppsStore catalog={catalog} actions={storeActions} onGallery={openGallery} /> : undefined}
+      onMore={offersApps ? openGallery : undefined}
+      build={offersApps ? <BuildButton agent={storeActions.agent} onBuild={() => buildApp()} /> : undefined}
+    />
+  ) : v === "routines" ? (
+    <RoutinesContext.Provider value={routinesCtx}>
+      <RoutinesPanel routines={routineList} examples={config?.routines ?? undefined} onOpenChat={(id) => { onLoadChat?.(id); if (!isDesktop) setFilesOpen(false); }}
+                     onNew={newRoutine} onUse={(prompt) => { newRoutine(); examples.makeLike(prompt); }} />
+    </RoutinesContext.Provider>
+  ) : v === "shared" ? (
+    <SharedLinks shares={shares} org={org?.name}
+                 onOpen={(x, at) => (x.path.startsWith("chat/") ? setSharingChat({ id: x.path.slice(5), title: x.title, at }) : setSharingFile({ path: x.path.slice(5), at }))} />
+  ) : v === "trash" && files ? (
+    <TrashView
+      rows={trashRows}
+      loading={trashLoading}
+      canPurge={canPurge}
+      onRestore={(r) => {
+        const name = r.kind === "chat" ? r.path : r.path.split("/").pop() || r.path;
+        files.onRestoreTrash?.(r.id, r.kind, "trash_tab")
+          .then(() => { toastInfo(t("restored").replace("{name}", name)); afterRestore(r.kind); })
+          .catch(() => toastError(t("restoreFailed")));
+      }}
+      onPurge={(r) => { files.onPurgeTrash?.(r.id, r.kind).then(loadTrash).catch(() => {}); }}
+      onEmpty={() => { files.onEmptyTrash?.().then(loadTrash).catch(() => {}); }}
+    />
+  ) : null;
+
   return (
-    <div className="h-dvh flex">
+    <div className="h-dvh flex rtl:flex-row-reverse">
       {connectorsOpen && (
         <ConnectorsDialog
           api={api}
@@ -1372,7 +1473,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
           ) : <></>) : undefined}
         />
       )}
-      <div className="flex h-full min-w-0 flex-1 flex-col">
+      <div className={cn("flex h-full min-w-0 flex-1 flex-col", isDesktop && rightExpanded && canvasShowing && "hidden")}>
       <header className="relative z-30 h-13.5 shrink-0" dir="ltr">
         <div className="mx-auto flex h-full max-w-full items-center justify-between gap-2 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-2">
@@ -1417,29 +1518,28 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
             {user && freePlan && <SubscribeButton onClick={() => openPricing(activeOrg ? "organization" : "user", "header")} />}
             {messages.length > 0 && (
               <>
-                <button
-                  onClick={() => { onClear(); setTimeout(() => textareaRef.current?.focus(), 0); }}
-                  className="text-muted-foreground hover:text-foreground hover:bg-secondary/80 rounded-lg p-2 transition-colors cursor-pointer"
-                  aria-label="New chat"
-                >
-                  <svg className="size-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-                  </svg>
-                </button>
+                {!inPanel && (   // on a desktop New chat is the side panel's, open or folded
+                  <button
+                    onClick={() => { onClear(); setTimeout(() => textareaRef.current?.focus(), 0); }}
+                    className="text-muted-foreground hover:text-foreground hover:bg-secondary/80 rounded-lg p-2 transition-colors cursor-pointer"
+                    aria-label="New chat"
+                  >
+                    <Icon name="plus" className="size-4.5" />
+                  </button>
+                )}
                 {onShare && !isStreaming && !isTeamChat(chatId) && (
                   <>
                     <button
-                      onClick={() => setShareOpen((o) => !o)}
+                      onClick={(e) => { const at = e.currentTarget.getBoundingClientRect(); setShareOpen((o) => (o ? null : at)); }}
                       className="text-muted-foreground hover:text-foreground hover:bg-secondary/80 rounded-lg p-2 transition-colors cursor-pointer"
                       aria-label="Share"
                     >
-                      <svg className="size-4.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" />
-                      </svg>
+                      <Icon name="share" className="size-4.5" />
                     </button>
                     {shareOpen && (
                       <ShareDialog
-                        onClose={() => { setShareOpen(false); loadShares(); }}
+                        anchor={shareOpen}
+                        onClose={() => { setShareOpen(null); loadShares(); }}
                         subtitle={chats.find((c) => c.id === chatId)?.title || ""}
                         org={org}
                         onShare={onShare}
@@ -1467,21 +1567,13 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
                 </button>
               </>
             )}
-            {account && <InboxBell inbox={inbox} workspaces={wsNav?.items} here={here} onOpen={(i) => i.chat && openHit("chats", i.chat, i.ws)} />}
-            {(files || account) && <IconButton name="search" onClick={() => setSearchOpen(true)} label={t("search")} className="[&>svg]:size-4.5" />}
-            {(files || account) && (
-              <button
-                onClick={() => rightOpen ? closeRight() : openRight()}
-                className={`${rightOpen ? "text-foreground" : "text-muted-foreground"} hover:text-foreground hover:bg-secondary/80 rounded-lg p-2 transition-colors cursor-pointer`}
-                aria-label={rightOpen ? t("collapse") : t("expand")}
-                title={rightOpen ? t("collapse") : t("expand")}
-              >
-                <svg className="size-4.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M20.25 3.75v16.5M20.25 3.75H3.75v16.5h16.5M14.25 3.75v16.5" />
-                </svg>
-              </button>
+            {!inPanel && bell}
+            {!inPanel && searchButton}
+            {(files || account) && !isDesktop && (
+              <IconButton name="sidebar" onClick={() => (rightOpen ? closeRight() : openRight())} label={rightOpen ? t("collapse") : t("expand")}
+                          className="[&>svg]:size-4.5" />
             )}
-            {user && <div className="ml-1"><UserMenu user={user} onSignOut={onSignOut} onManageAccount={onManageAccount} onOpenSettings={account ? () => setSettingsOpen(true) : undefined} onCreateOrg={onCreateOrg} onManageOrg={onManageOrg} onSwitchOrg={onSwitchOrg} activeOrg={activeOrg} orgs={orgs} plan={plan} onOpenPlans={() => openPricing(activeOrg ? "organization" : "user", "user_menu")} /></div>}
+            {!inPanel && avatar && <div className="ml-1">{avatar}</div>}
           </div>
         </div>
       </header>
@@ -1554,7 +1646,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
 
       {/* rtl:flex-row-reverse keeps the canvas on the right in Arabic */}
       <div className="flex min-h-0 flex-1 rtl:flex-row-reverse">
-      <div className={cn("relative flex h-full min-w-0 flex-1 flex-col", isDesktop && rightExpanded && rightOpen && "hidden")}>
+      <div className="relative flex h-full min-w-0 flex-1 flex-col">
       <UpgradeContext.Provider value={upgradeWith}>
       <LayoutGroup>
         <LoadingBar active={chatLoading || opening} />
@@ -1790,10 +1882,11 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
         <ShareDialog
           onClose={() => { setSharingFile(null); loadShares(); }}
           mode="file"
-          subtitle={apps.find((a) => a.entry === sharingFile)?.name || sharingFile.split("/").pop()}
+          subtitle={apps.find((a) => a.entry === sharingFile.path)?.name || sharingFile.path.split("/").pop()}
           org={files?.org}
-          onShare={(audience) => shareFileFn(sharingFile, audience)}
-          path={`file/${sharingFile}`}
+          onShare={(audience) => shareFileFn(sharingFile.path, audience)}
+          path={`file/${sharingFile.path}`}
+          anchor={sharingFile.at}
           links={shareLinks}
         />
       )}
@@ -1804,6 +1897,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
           org={org}
           onShare={(audience) => onShare(audience, sharingChat.id)}
           path={`chat/${sharingChat.id}`}
+          anchor={sharingChat.at}
           links={shareLinks}
         />
       )}
@@ -1813,11 +1907,10 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
                         onOpenSkills={() => { setSettingsOpen(false); openConnectors("settings", undefined, "skills"); }} />
       )}
       </div>
-      <div className={cn(
-        "flex min-h-0 overflow-hidden rtl:flex-row-reverse",
-        isDesktop && rightOpen && "my-1 mr-1 rounded-xl border border-border bg-background",
-        isDesktop && rightExpanded && "min-w-0 flex-1",
-      )}>
+      </div>
+      </div>
+      {/* The canvas: the whole height beside the panel, one surface with it, a place's page or a file in each tab */}
+      <div className={cn("flex min-h-0 overflow-hidden", isDesktop && canvasShowing && "border-l border-border", isDesktop && rightExpanded && "min-w-0 flex-1")}>
       {files && (
         <CommentsContext.Provider value={commentsHost}>
         <Canvas
@@ -1856,212 +1949,74 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
           videoEditor={config?.video_editor ? files?.videoEditor : undefined}
           officeEditor={config?.sheets_editor ? files?.officeEditor : undefined}
           onNewDesign={(preset) => void createDesign(preset, "canvas")}
+          renderPage={pageOf}
         />
         </CommentsContext.Provider>
       )}
-      {/* Chats / Files / Apps / Shares — docked on desktop, overlay on a phone; laid out as in English in every language */}
+      </div>
+      {/* The side panel, the whole height on the right as ChatGPT has its sidebar: New chat and the places, then the chats.
+          One toggle, always in the top corner: in the panel's head while it is open, at the top of its strip once folded on
+          a desktop, where a click anywhere opens it again. A place opens in the canvas beside it, the chat always there.
+          On a phone the panel comes over the chat. Hidden, it stays as it was. */}
       <AnimatePresence initial={false}>
-        {filesOpen && (
-          <>
-            {!isDesktop && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.15 }}
-              className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[2px]"
-              onClick={() => setFilesOpen(false)}
-            />
-            )}
-            <motion.div
-              initial={isDesktop ? { width: 0 } : { x: "100%" }}
-              animate={!isDesktop ? { x: 0 }
-                : rightExpanded && !canvasShowing ? {}
-                : { width: railIconsOnly ? RAIL_ICON_W : panelWidth }}
-              exit={!isDesktop ? { x: "100%" } : { width: 0 }}
-              transition={railResizing ? { duration: 0 } : slide}
-              dir="ltr"
-              className={cn(
-                "flex flex-col overflow-hidden",
-                isDesktop
-                  ? cn("relative border-l border-border bg-background",
-                       rightExpanded && !canvasShowing ? "min-w-0 flex-1" : "shrink-0")
-                  : "fixed z-50 rounded-xl border border-border bg-background top-1 right-1 bottom-1 w-[calc(100%-0.5rem)] max-w-[calc(100%-0.5rem)]",
-              )}
-            >
-              {/* Resize handle (left edge) — desktop only */}
-              {isDesktop && (
-                <div
-                  onMouseDown={startResize}
-                  className="absolute left-0 top-0 bottom-0 z-20 hidden sm:block w-1.5 -ml-0.5 cursor-ew-resize hover:bg-accent/30"
-                  aria-label="Resize panel"
-                />
-              )}
-              {/* Tab bar — icon strip once collapsed */}
-              {railIconsOnly ? (
-                <div className="flex flex-col items-center gap-1 border-b border-border py-2">
-                  {([["chats", "list", !!account], ["files", "folder", !!files],
-                     ["apps", "grid", !!files], ["routines", "clock", !!(config?.routines && account)]] as const)
-                    .filter(([, , on]) => on)
-                    .map(([tab, icon]) => (
-                      <button
-                        key={tab}
-                        onClick={() => { setRailIcons(false); selectTab(tab as typeof filesTab); }}
-                        className={`flex size-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${filesTab === tab ? "text-foreground bg-secondary/60" : "text-muted-foreground hover:text-foreground hover:bg-secondary/80"}`}
-                        aria-label={t(tab)}
-                        title={t(tab)}
-                      >
-                        <Icon name={icon} className="size-4" />
-                      </button>
-                    ))}
-                </div>
-              ) : (files || account) && (
-                <div className="flex h-11 shrink-0 items-center border-b border-border px-2">
-                  <div ref={tabsRef} className="flex h-full min-w-0 overflow-hidden">
-                    {account && (
-                      <button
-                        onClick={() => selectTab("chats")}
-                        className={`h-full px-3 text-sm font-medium border-b-2 transition-colors cursor-pointer ${filesTab === "chats" ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
-                      >
-                        {t("chats")}
-                      </button>
-                    )}
-                    {files && (
-                      <button
-                        onClick={() => selectTab("files")}
-                        className={`h-full px-3 text-sm font-medium border-b-2 transition-colors cursor-pointer ${filesTab === "files" ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
-                      >
-                        {t("files")}
-                      </button>
-                    )}
-                    {files && (
-                      <button
-                        onClick={() => { selectTab("apps"); void refreshApps(); }}
-                        className={`h-full px-3 text-sm font-medium border-b-2 transition-colors cursor-pointer ${filesTab === "apps" ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
-                      >
-                        {t("apps")}
-                      </button>
-                    )}
-                    {config?.routines && account && (
-                      <button
-                        onClick={() => { selectTab("routines"); loadRoutines(); }}
-                        className={`h-full px-3 text-sm font-medium border-b-2 transition-colors cursor-pointer ${filesTab === "routines" ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}
-                      >
-                        {t("routines")}
-                      </button>
-                    )}
-                  </div>
-                  <div className="flex-1" />
-                  <button
-                    onClick={collapseRail}
-                    className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors cursor-pointer"
-                    aria-label={t("collapse")}
-                    title={t("collapse")}
-                  >
-                    <Icon name="chevron-right" className="size-4" />
-                  </button>
-                </div>
-              )}
-              {!railIconsOnly && (<div className="relative flex min-h-0 flex-1 flex-col">{filesTab === "files" && files ? (
-                <Files {...files} chatFiles={chatFiles} shareLinks={shareLinks} shared={sharedOf("file")} onSharesChanged={loadShares} onDelete={deleteFromFiles} onRename={renameFromFiles} onOpenChat={(id) => onLoadChat?.(id)}
-                       onNewDesign={config?.design_editor_url && files.newDesign ? () => void createDesign("square", "files") : undefined}
-                       onOpenInCanvas={(path, name) => { openFileInCanvas(path, name); if (!isDesktop) setFilesOpen(false); }} maxUpload={config?.max_upload} />
-              ) : filesTab === "apps" ? (
-                <AppsPanel
-                  apps={apps}
-                  loading={appsLoading}
-                  onOpen={(a) => { openApp(a); if (!isDesktop) setFilesOpen(false); }}
-                  onShare={shareFileFn ? (a) => setSharingFile(a.entry) : undefined}
-                  onRename={files ? (a, name) => { void updateApp(a, { name }); } : undefined}
-                  onSetIcon={files ? (a, icon) => { void updateApp(a, { icon }); } : undefined}
-                  onUploadIcon={files ? (a, f) => { uploadAppIcon(a, f).catch(() => toastError(t("uploadFailed"))); } : undefined}
-                  onDelete={canPurge && files ? (a) => { void deleteWithUndo(`apps/${a.slug}`).then(() => refreshApps()); } : undefined}
-                  store={catalog?.apps.some((a) => a.state === "available") ? <AppsStore catalog={catalog} actions={storeActions} onGallery={openGallery} /> : undefined}
-                  onMore={offersApps ? openGallery : undefined}
-                  build={offersApps ? <BuildButton agent={storeActions.agent} onBuild={() => buildApp()} /> : undefined}
-                />
-              ) : filesTab === "routines" ? (
-                <RoutinesContext.Provider value={routinesCtx}>
-                  <RoutinesPanel routines={routineList} examples={config?.routines ?? undefined} onOpenChat={(id) => { onLoadChat?.(id); if (!isDesktop) setFilesOpen(false); }}
-                                 onNew={newRoutine} onUse={(prompt) => { newRoutine(); examples.makeLike(prompt); }} />
-                </RoutinesContext.Provider>
-              ) : filesTab === "chats" ? (
-                <ChatsPanel
-                  chats={chats}
-                  shared={sharedOf("chat")}
-                  onShare={onShare ? (id, title) => setSharingChat({ id, title }) : undefined}
-                  loading={chatsLoading}
-                  activeId={chatId}
-                  kind={teamWs ? chatKind : undefined}
-                  agent={meta?.name || name || ""}
-                  onKind={setChatKind}
-                  onNewTeam={() => { setChatKind("team"); setRoutineStart(false); onClear(); if (!isDesktop) setFilesOpen(false); setTimeout(() => textareaRef.current?.focus(), 0); }}
-                  onMoveToTeam={teamWs && onMoveToTeam ? (id) => {
-                    onMoveToTeam(id).then((moved) => {
-                      setChats((prev) => prev.map((x) => (x.id === id ? { ...x, id: moved, team: true } : x)));
-                      setChatKind("team");
-                      if (chatId === id) void onLoadChat?.(moved);
-                      toastInfo(t("movedToTeam"));
-                    }).catch(() => {});
-                  } : undefined}
-                  onLoad={(id) => { onLoadChat?.(id); if (window.innerWidth < 640) setFilesOpen(false); }}
-                  onDelete={(id) => {
-                    const name = chats.find((x) => x.id === id)?.title || t("untitled");
-                    setChatsLoading(true);
-                    onDeleteChat?.(id)
-                      .then(() => { setChats((prev) => prev.filter((x) => x.id !== id)); trashed(`chat:${id}`, "chat", name); })
-                      .finally(() => setChatsLoading(false));
-                  }}
-                  onRename={async (id, title) => {
-                    await onRenameChat?.(id, title);
-                    setChats((prev) => prev.map((x) => x.id === id ? { ...x, title } : x));
-                  }}
-                  onToggleFavorite={async (id, on) => {
-                    await onSetFavorite?.(id, on);
-                    setChats((prev) => prev.map((x) => x.id === id ? { ...x, favoritedAt: on ? new Date().toISOString() : "" } : x));
-                  }}
-                />
-
-              ) : filesTab === "trash" && files ? (
-                <TrashView
-                  rows={trashRows}
-                  loading={trashLoading}
-                  canPurge={canPurge}
-                  filter={trashFilter}
-                  onBack={() => selectTab(trashFilter === "chat" ? "chats" : "files")}
-                  onRestore={(r) => {
-                    const name = r.kind === "chat" ? r.path : r.path.split("/").pop() || r.path;
-                    files.onRestoreTrash?.(r.id, r.kind, "trash_tab")
-                      .then(() => { toastInfo(t("restored").replace("{name}", name)); afterRestore(r.kind); })
-                      .catch(() => toastError(t("restoreFailed")));
-                  }}
-                  onPurge={(r) => { files.onPurgeTrash?.(r.id, r.kind).then(loadTrash).catch(() => {}); }}
-                  onEmpty={() => { files.onEmptyTrash?.().then(loadTrash).catch(() => {}); }}
-                />
-              ) : null}
-              {files && filesTab !== "trash" && dock}
-              </div>)}
-            </motion.div>
-          </>
+        {filesOpen && !isDesktop && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.15 }}
+            className="fixed inset-0 z-50 bg-black/30 backdrop-blur-[2px]"
+            onClick={() => setFilesOpen(false)}
+          />
         )}
       </AnimatePresence>
-      </div>
-      </div>
-      </div>
+      {(files || account) && (
+        <motion.div
+          key={isDesktop ? "docked" : "over"}
+          initial={false}
+          animate={isDesktop ? { width: filesOpen ? panelWidth : RAIL_ICON_W }
+            : filesOpen ? { x: 0, visibility: "visible" } : { x: "100%", transitionEnd: { visibility: "hidden" } }}
+          transition={railResizing ? { duration: 0 } : slide}
+          inert={!isDesktop && !filesOpen}
+          dir="ltr"
+          className={isDesktop ? "relative shrink-0 overflow-hidden border-l border-border bg-background"
+            : "fixed z-50 overflow-hidden rounded-xl border border-border bg-background top-1 right-1 bottom-1 w-[calc(100%-0.5rem)] max-w-[calc(100%-0.5rem)]"}
+        >
+          {isDesktop && filesOpen && (
+            <div
+              onMouseDown={startResize}
+              className="absolute left-0 top-0 bottom-0 z-20 w-1.5 -ml-0.5 cursor-ew-resize hover:bg-accent/30"
+              aria-label="Resize panel"
+            />
+          )}
+          {/* Its own width while it folds, so nothing in it reflows on the way; folded, it waits unseen as it was */}
+          <div inert={!filesOpen} className={cn("absolute inset-y-0 right-0 flex flex-col", !isDesktop && "left-0", !filesOpen && "invisible")}
+               style={isDesktop ? { width: panelWidth } : undefined}>
+            <div className="flex h-13.5 shrink-0 items-center justify-between px-1.5">
+              <span className="flex items-center gap-0.5">{inPanel && <>{searchButton}{bell}</>}</span>
+              <IconButton name="sidebar" onClick={() => setFilesOpen(false)} label={t("collapse")} className="[&>svg]:size-4.5" />
+            </div>
+            <ChatsPanel chats={account ? chats : undefined} places={<Places items={places} />} {...chatList}
+                        onLoad={(id) => { onLoadChat?.(id); if (!isDesktop) setFilesOpen(false); }} />
+            {inPanel && avatar && <div dir={uiDir()} className="shrink-0 p-2">{avatarAt("bottom-16", true)}</div>}
+          </div>
+          {isDesktop && !filesOpen && (
+            <div onClick={(e) => { if (e.currentTarget.contains(e.target as Node) && !(e.target as HTMLElement).closest("button")) openPanel(); }}
+                 className="absolute inset-y-0 right-0 flex w-11 cursor-w-resize flex-col items-center gap-1 pb-2 pt-[11px]">
+              <IconButton name="sidebar" onClick={openPanel} label={t("expand")} className="[&>svg]:size-4.5" />
+              {searchButton}{bell}
+              <span className="my-1.5 h-px w-5 bg-border" />
+              {strip.map((x) => <StripButton key={x.id} {...x} />)}
+              <span className="flex-1" />
+              {avatarAt("bottom-14")}
+            </div>
+          )}
+        </motion.div>
+      )}
     </div>
   );
 }
 
-
-function EmptyState({ icon, title, subtitle }: { icon: React.ReactNode; title: string; subtitle: string }) {
-  return (
-    <div className="flex flex-col items-center justify-center py-20 text-muted-foreground">
-      <div className="size-10 mb-3 opacity-30">{icon}</div>
-      <p className="text-sm">{title}</p>
-      <p className="text-xs mt-1">{subtitle}</p>
-    </div>
-  );
-}
 
 // Where a team chat's day begins: Today, Yesterday, else the day itself.
 function DayLine({ at }: { at: string }) {
@@ -2080,171 +2035,161 @@ function formatShortDate(iso: string) {
   return new Date(iso).toLocaleDateString(getLang(), { month: "short", day: "numeric" });
 }
 
-function ChatsPanel({ chats, shared, onShare, loading, activeId, kind, agent, onKind, onNewTeam, onMoveToTeam, onLoad, onDelete, onRename, onToggleFavorite }: {
-  chats: ChatRow[];
-  shared?: Record<string, string>;   // a shared chat's id → who can open it
-  onShare?: (id: string, title: string) => void;
+const TITLES = { files: "files", apps: "apps", routines: "routines", team: "teamChats", shared: "sharedLinks", trash: "trash" } as const;
+const PAGE_ICON = { files: "folder", apps: "grid", routines: "clock", team: "users", shared: "share", trash: "trash" } as const;
+
+type Place = { id: string; icon: IconName; label: string; onClick: () => void; active?: boolean; count?: number; badge?: number };
+
+// The panel's places: an icon and a name each, lit while its page is the canvas tab in view.
+function Places({ items }: { items: (Place | false)[] }) {
+  return (
+    <div className="px-2 pb-1">
+      {items.map((p) => p && (
+        <button key={p.id} onClick={p.onClick} aria-current={p.active ? "page" : undefined}
+                className={`flex h-9 w-full cursor-pointer items-center gap-3 rounded-lg px-2.5 text-sm text-foreground transition-colors ${p.active ? "bg-secondary" : "hover:bg-secondary/60"}`}>
+          <Icon name={p.icon} className="size-4.5 shrink-0" strokeWidth={1.7} />
+          <span className="min-w-0 flex-1 truncate text-start">{p.label}</span>
+          {p.badge ? <span className="min-w-5 rounded-full bg-[#3171F6] px-1.5 text-center text-[11px] font-semibold leading-5 text-white tabular-nums">{p.badge > 99 ? "99+" : p.badge}</span>
+            : !!p.count && <span className="text-xs tabular-nums text-muted-foreground">{p.count > 99 ? "99+" : p.count}</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// A place on the folded panel's strip, its name on hover.
+function StripButton({ icon, label, onClick, active }: Place) {
+  return (
+    <button onClick={onClick} aria-label={label} title={label} aria-pressed={active}
+            className={cn("flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors",
+                          active ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary/80 hover:text-foreground")}>
+      <Icon name={icon} className="size-4.5" strokeWidth={1.8} />
+    </button>
+  );
+}
+
+// A list of chats as titles alone, under what starts one. The panel's: the person's own, Favorites then the rest, under
+// its places. The Team page's: the team's chats, under New team chat, as the phone has them. The rest (favorite, share,
+// rename, move, delete) is in a row's menu.
+function ChatsPanel({ chats, places, team, loading, activeId, onShare, onMoveToTeam, onLoad, onDelete, onRename, onToggleFavorite }: {
+  chats?: ChatRow[];   // none without an account: the places alone
+  places: React.ReactNode;
+  team?: boolean;      // the team's chats, not the person's own
   loading: boolean;
   activeId?: string | null;
-  kind?: "agent" | "team";   // a team workspace's: which chats the list shows
-  agent: string;
-  onKind: (k: "agent" | "team") => void;
-  onNewTeam?: () => void;
+  onShare?: (id: string, title: string, at?: DOMRect) => void;   // at: the row, for the dialog to open beside
   onMoveToTeam?: (id: string) => void;
   onLoad: (id: string) => void;
   onDelete: (id: string) => void;
   onRename: (id: string, title: string) => Promise<void>;
   onToggleFavorite: (id: string, on: boolean) => Promise<void>;
 }) {
-  const [view, setView] = useState<"all" | "favorites" | "shared">("all");
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
+  const rowAt = useRef<DOMRect | undefined>(undefined);   // the row whose menu is open: a share opens beside it
+  const all = chats ?? [];
+  const mine = all.filter((c) => !c.team), favs = mine.filter((c) => c.favoritedAt);
+  const sections: { head: string; rows: ChatRow[]; empty?: string }[] = team
+    ? [{ head: "", rows: all.filter((c) => c.team), empty: t("noTeamChats") }]
+    : [...(favs.length ? [{ head: t("favorites"), rows: favs }] : []),
+       { head: t("chats"), rows: mine.filter((c) => !c.favoritedAt), empty: t("noChats") }];
 
-  if (loading && !chats.length) return <div className="flex-1"><LoadingBar /></div>;
-
-  const team = kind === "team";
-  const listed = kind ? chats.filter((c) => !!c.team === team) : chats;
-  if (listed.length === 0 && !kind) {
+  const row = (s: ChatRow) => {
+    const fav = !!s.favoritedAt, on = activeId === s.id;
     return (
-      <div className="flex-1">
-        <EmptyState
-          icon={<Icon name="list" className="size-full" strokeWidth={1.5} />}
-          title={t("noChats")}
-          subtitle={t("noChatsSub")}
-        />
-      </div>
-    );
-  }
-
-  const visible = view === "favorites" ? listed.filter((c) => c.favoritedAt) : view === "shared" && !team ? listed.filter((c) => shared?.[c.id]) : listed;
-
-  return (
-    <div className="flex-1 flex flex-col overflow-hidden">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4 sm:px-6">
-        {kind && (
-          <div className="flex rounded-lg bg-secondary p-0.5 text-xs">
-            {(["agent", "team"] as const).map((k) => (
-              <button key={k} onClick={() => onKind(k)} aria-pressed={kind === k}
-                      className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer ${kind === k ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
-                {k === "agent" ? agent || "Agent" : t("teamChats")}
-                {k === "team" && chats.some((c) => c.team && c.unread) && <span className="ms-1.5 inline-block size-1.5 rounded-full bg-foreground align-middle" />}
-              </button>
-            ))}
+      <div key={s.id} onClick={() => onLoad(s.id)} aria-current={on ? "true" : undefined}
+           className={`group relative mx-2 flex h-9 cursor-pointer items-center gap-2 rounded-lg ps-2.5 pe-1 transition-colors ${on ? "bg-secondary" : "hover:bg-secondary/50"}`}>
+        {renaming === s.id ? (
+          <div className="min-w-0 flex-1" onClick={(e) => e.stopPropagation()}>
+            <InlineInput initial={s.title || ""} onCancel={() => setRenaming(null)}
+                         onSubmit={async (title) => { setRenaming(null); if (title !== s.title) await onRename(s.id, title); }} />
           </div>
+        ) : (
+          <span className={`min-w-0 flex-1 truncate text-sm text-foreground ${on || s.unread || s.mention ? "font-medium" : ""}`}
+                onDoubleClick={(e) => { e.stopPropagation(); setRenaming(s.id); }}>
+            {/* a run outlives the tab that started it — say so, or leaving the chat looks the same as the agent stopping */}
+            {s.run === "running" && <span className="me-1.5 inline-block size-1.5 rounded-full bg-emerald-500 animate-pulse align-middle" aria-label={t("working")} />}
+            <bdi>{s.title || t("untitled")}</bdi>
+          </span>
         )}
-        {team && onNewTeam && (
-          <button onClick={onNewTeam} title={t("newTeamChat")} aria-label={t("newTeamChat")}
-                  className="flex size-8 items-center justify-center rounded-lg text-muted-foreground transition-colors cursor-pointer hover:bg-secondary/80 hover:text-foreground">
-            <Icon name="plus" className="size-4" />
+        {s.mention ? <span className="shrink-0 rounded-full bg-[#3171F6] px-1.5 text-[11px] font-semibold leading-5 text-white">@</span>
+          : s.unread && <span className="size-2 shrink-0 rounded-full bg-[#3171F6]" />}
+        <div className="relative shrink-0">
+          <button onClick={(e) => { e.stopPropagation(); rowAt.current = e.currentTarget.closest("[aria-current], .group")?.getBoundingClientRect(); setMenuOpen(menuOpen === s.id ? null : s.id); }} aria-label={t("more")}
+                  className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-all hover:bg-secondary hover:text-foreground focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100">
+            <Icon name="dots" className="size-4" />
           </button>
-        )}
-        <div className="ms-auto flex items-center gap-1">
-          <button onClick={() => setView((v) => (v === "favorites" ? "all" : "favorites"))} aria-pressed={view === "favorites"} title={t("favorites")} aria-label={t("favorites")}
-                  className={`flex size-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${view === "favorites" ? "bg-secondary text-yellow-500" : "text-muted-foreground hover:bg-secondary/80 hover:text-foreground"}`}>
-            <Star filled={view === "favorites"} className="size-4" />
-          </button>
-          {!team && (
-            <button onClick={() => setView((v) => (v === "shared" ? "all" : "shared"))} aria-pressed={view === "shared"} title={t("sharedFilter")} aria-label={t("sharedFilter")}
-                    className={`flex size-8 items-center justify-center rounded-lg transition-colors cursor-pointer ${view === "shared" ? "bg-secondary text-[#3171F6]" : "text-muted-foreground hover:bg-secondary/80 hover:text-foreground"}`}>
-              <Icon name="link" className="size-4" />
-            </button>
+          {menuOpen === s.id && (
+            <DropdownMenu onClose={() => setMenuOpen(null)} items={[
+              { label: t(fav ? "removeFavorite" : "addFavorite"), onClick: () => void onToggleFavorite(s.id, !fav) },
+              ...(onShare && !s.team ? [{ label: t("share"), onClick: () => onShare(s.id, s.title || "", rowAt.current) }] : []),
+              { label: t("rename"), onClick: () => setRenaming(s.id) },
+              ...(onMoveToTeam && !s.team ? [{ label: t("moveToTeam"), onClick: () => onMoveToTeam(s.id) }] : []),
+              { label: t("delete"), danger: true, onClick: () => onDelete(s.id) },
+            ]} />
           )}
         </div>
       </div>
-      <div className="flex-1 overflow-y-auto divide-y divide-border pb-20">
-        {listed.length === 0 && (
-          <EmptyState icon={<Icon name="list" className="size-full" strokeWidth={1.5} />}
-                      title={t(team ? "noTeamChats" : "noChats")} subtitle={t(team ? "noTeamChatsSub" : "noChatsSub")} />
-        )}
-        {view === "shared" && !team && !visible.length && !!listed.length && <p className="px-6 py-4 text-sm text-muted-foreground">{t("noShares")}</p>}
-        {visible.map((s) => {
-          const isFav = !!s.favoritedAt;
-          return (
-            <div
-              key={s.id}
-              className={`group relative flex items-center gap-3 px-4 py-2.5 sm:px-6 transition-colors cursor-pointer ${activeId === s.id ? "bg-secondary" : "hover:bg-secondary/50"}`}
-              aria-current={activeId === s.id ? "true" : undefined}
-              onClick={() => onLoad(s.id)}
-            >
-              <button
-                onClick={(e) => { e.stopPropagation(); onToggleFavorite(s.id, !isFav); }}
-                className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer ${isFav ? "text-yellow-500" : "text-muted-foreground/40 hover:text-yellow-500"}`}
-                aria-label={isFav ? "Unfavorite" : "Favorite"}
-              >
-                <Star filled={isFav} className="size-4" />
-              </button>
-              <div className="flex-1 min-w-0">
-                {renaming === s.id ? (
-                  <InlineInput
-                    initial={s.title || ""}
-                    onSubmit={async (newTitle) => {
-                      setRenaming(null);
-                      if (newTitle !== s.title) await onRename(s.id, newTitle);
-                    }}
-                    onCancel={() => setRenaming(null)}
-                  />
-                ) : (
-                  <span dir="auto" className={`text-sm text-foreground truncate block text-left ${activeId === s.id || s.unread ? "font-medium" : ""}`}
-                        onDoubleClick={(e) => { e.stopPropagation(); setRenaming(s.id); }}>
-                    {/* a run outlives the tab that started it — say so, or leaving
-                        the chat looks the same as the agent stopping */}
-                    {s.run === "running" && (
-                      <span className="me-1.5 inline-block size-1.5 rounded-full bg-emerald-500 animate-pulse align-middle"
-                            aria-label={t("working")} />
-                    )}
-                    {s.title || t("untitled")}
-                  </span>
-                )}
-              </div>
-              {shared?.[s.id] && (
-                <button onClick={(e) => { e.stopPropagation(); onShare?.(s.id, s.title || ""); }}
-                        title={t(shared[s.id] === "public" ? "anyoneWithLink" : "anyoneInOrg")} aria-label={t("share")}
-                        className="flex size-6 shrink-0 items-center justify-center rounded-md text-[#3171F6] hover:bg-secondary cursor-pointer">
-                  <Icon name={shared[s.id] === "public" ? "globe" : "org"} className="size-3.5" />
-                </button>
-              )}
-              {s.mention ? <span className="shrink-0 rounded-full bg-foreground px-1.5 text-[11px] font-semibold leading-5 text-background">@</span>
-                : s.unread && <span className="size-2 shrink-0 rounded-full bg-foreground" />}
-              <span className="hidden sm:block text-xs text-muted-foreground shrink-0 w-16 text-right">
-                {s.updatedAt ? formatShortDate(s.updatedAt) : ""}
-              </span>
-              <div className="relative shrink-0">
-                <button
-                  onClick={(e) => { e.stopPropagation(); setMenuOpen(menuOpen === s.id ? null : s.id); }}
-                  className="flex size-7 items-center justify-center rounded-md text-muted-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 focus-visible:opacity-100 hover:text-foreground hover:bg-secondary transition-all cursor-pointer"
-                  aria-label="Actions"
-                >
-                  <svg className="size-4" fill="currentColor" viewBox="0 0 24 24">
-                    <circle cx="12" cy="5" r="1.5" />
-                    <circle cx="12" cy="12" r="1.5" />
-                    <circle cx="12" cy="19" r="1.5" />
-                  </svg>
-                </button>
-                {menuOpen === s.id && (
-                  <DropdownMenu
-                    onClose={() => setMenuOpen(null)}
-                    items={[
-                      ...(onShare && !s.team ? [{ label: t("share"), onClick: () => onShare(s.id, s.title || "") }] : []),
-                      { label: t("rename"), onClick: () => setRenaming(s.id) },
-                      ...(onMoveToTeam && !s.team ? [{ label: t("moveToTeam"), onClick: () => onMoveToTeam(s.id) }] : []),
-                      { label: t("delete"), danger: true, onClick: () => onDelete(s.id) },
-                    ]}
-                  />
-                )}
-              </div>
-            </div>
-          );
-        })}
+    );
+  };
+
+  return (
+    <div dir={uiDir()} className="flex min-h-0 flex-1 flex-col">
+      <div className="flex-1 overflow-y-auto pb-4">
+        {places}
+        {chats && <>
+          {loading && !chats.length && <LoadingBar />}
+          {sections.map(({ head, rows, empty }) => (
+            <Fragment key={head || "all"}>
+              {head ? <p className="ps-4.5 pe-3 pb-1.5 pt-5 text-sm text-muted-foreground">{head}</p> : <div className="h-2" />}
+              {rows.map(row)}
+              {!rows.length && !loading && empty && <p className="px-4.5 py-1 text-sm text-muted-foreground/70">{empty}</p>}
+            </Fragment>
+          ))}
+        </>}
       </div>
     </div>
   );
 }
 
-function Star({ filled, className }: { filled: boolean; className?: string }) {
+type Share = { token: string; path: string; audience: string; title: string; shared_at: string };
+
+// What this person has shared, chats and files: one opens to change who can see it, or to stop sharing it.
+function SharedLinks({ shares, org, onOpen }: { shares: Share[]; org?: string; onOpen: (s: Share, at: DOMRect) => void }) {
+  const [kind, setKind] = useState<"all" | "chat" | "file">("all");
+  const shown = shares.filter((s) => kind === "all" || s.path.startsWith(`${kind}/`));
   return (
-    <svg className={className} fill={filled ? "currentColor" : "none"} stroke="currentColor" strokeWidth={1.5} viewBox="0 0 24 24" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
-    </svg>
+    <div dir={uiDir()} className="flex min-h-0 flex-1 flex-col">
+      <div className="flex shrink-0 gap-1 px-3 py-2">
+        {(["all", "chat", "file"] as const).map((k) => (
+          <button key={k} onClick={() => setKind(k)} aria-pressed={kind === k}
+                  className={`h-7 cursor-pointer rounded-full px-3 text-xs transition-colors ${kind === k ? "bg-secondary font-medium text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+            {t(k === "all" ? "all" : k === "chat" ? "chats" : "files")}
+          </button>
+        ))}
+      </div>
+      <div className="flex-1 overflow-y-auto pb-4">
+        {!shown.length && <p className="px-4 py-8 text-center text-sm text-muted-foreground">{t("noShares")}</p>}
+        {shown.map((s) => {
+          const chat = s.path.startsWith("chat/"), inOrg = s.audience?.startsWith("org:");
+          return (
+            <button key={s.token} onClick={(e) => onOpen(s, e.currentTarget.getBoundingClientRect())}
+                    className="flex w-full cursor-pointer items-center gap-3 px-3 py-2 text-start transition-colors hover:bg-secondary/50">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
+                <Icon name={chat ? "chat" : "doc"} className="size-4" strokeWidth={1.8} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm text-foreground"><bdi>{s.title || (chat ? t("untitled") : s.path.split("/").pop())}</bdi></span>
+                <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                  <Icon name={inOrg ? "org" : "globe"} className={`size-3 shrink-0 ${inOrg ? "" : "text-[#3171F6]"}`} />
+                  <span className="truncate">{inOrg ? `${t("anyoneInOrg")} ${org || ""}` : t("anyoneWithLink")}{s.shared_at ? ` · ${formatShortDate(s.shared_at)}` : ""}</span>
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
@@ -2298,7 +2243,7 @@ function RunIndicator({ step, startedAt, onStop, label }: {
 function SubscribeButton({ onClick }: { onClick: () => void }) {
   const id = useId().replace(/\W/g, "");   // a url(#…) reference doesn't take useId's colons
   return (
-    <button type="button" onClick={onClick} dir="auto" aria-label={t("subscribeShort")}
+    <button type="button" onClick={onClick} dir="auto" aria-label={t("upgrade")}
             className="me-1 inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border ps-3 pe-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-secondary max-sm:px-2.5">
       <svg viewBox="0 0 24 24" className="size-3.5 shrink-0" aria-hidden>
         <defs>
@@ -2308,7 +2253,7 @@ function SubscribeButton({ onClick }: { onClick: () => void }) {
         </defs>
         <path fill={`url(#${id})`} d="M12 0l1.11 3.78c.98 3.43 3.68 6.12 7.11 7.12L24 11.98l-3.78 1.09c-3.43 1-6.13 3.69-7.11 7.12L12 24l-1.11-3.78c-.98-3.43-3.68-6.12-7.11-7.11L0 12.02l3.78-1.09c3.43-1 6.13-3.69 7.11-7.12L12 0z" />
       </svg>
-      <span className="max-sm:hidden">{t("subscribeShort")}</span>   {/* a phone's top has room for its star alone */}
+      <span className="max-sm:hidden">{t("upgrade")}</span>   {/* a phone's top has room for its star alone */}
     </button>
   );
 }
@@ -2454,28 +2399,6 @@ function FollowUpChip({ text, onAccept, onDismiss }: {
         </button>
       </div>
     </motion.div>
-  );
-}
-
-// Footer link into the trash — Finder/Drive style, from where the loss happened.
-type DockEntry = { icon: IconName; label: string; count?: number; onClick: () => void };
-
-// The panel's foot: its shortcuts in one row, each an icon and its name.
-function PanelDock({ items }: { items: DockEntry[] }) {
-  return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex gap-1 bg-gradient-to-t from-background via-background/90 to-transparent px-3 pb-3 pt-10">
-      {items.map(({ icon, label, count, onClick }) => (
-        <button
-          key={label}
-          onClick={onClick}
-          className="pointer-events-auto flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-lg px-3 py-2 text-[13px] text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-        >
-          <Icon name={icon} className="size-4" strokeWidth={1.8} />
-          {label}
-          {!!count && <span className="rounded-full bg-foreground/[0.08] px-1.5 text-[11px] leading-4 tabular-nums">{count}</span>}
-        </button>
-      ))}
-    </div>
   );
 }
 
