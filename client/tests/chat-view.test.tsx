@@ -142,3 +142,34 @@ test("in a team workspace, a routine starts as a chat with the agent, even after
   expect(sent[0]).not.toHaveProperty("team");
   expect(sent[0]).not.toHaveProperty("post");
 });
+
+test("a chat begun here is listed at once, its title shimmering while it works, and read again as its run ends", async () => {
+  browser(true);
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  let open!: () => void, ended = false;
+  const gate = new Promise<void>((r) => { open = r; });
+  global.fetch = vi.fn(async (url: string) => {
+    const u = String(url);
+    if (/\/chat(\?|$)/.test(u)) {
+      const chunks = ['data: {"type":"chat_id","chat_id":"new1"}\n\n', 'data: {"type":"text","text":"On it"}\n\n'];
+      let i = 0;
+      return { ok: true, body: { getReader: () => ({ read: async () => {
+        if (i < chunks.length) return { done: false, value: new TextEncoder().encode(chunks[i++]) };
+        if (i++ === chunks.length) { await gate; ended = true; return { done: false, value: new TextEncoder().encode("data: [DONE]\n\n") }; }
+        return { done: true, value: undefined };
+      } }) } } as unknown as Response;
+    }
+    if (/\/chats(\?|$)/.test(u)) return json(ended ? [{ id: "new1", title: "Launch plan", updatedAt: "2026-12-01T00:00:00Z", run: null }] : []);
+    return json([]);
+  }) as unknown as typeof fetch;
+  let chat!: ChatApi;
+  const Harness = () => { chat = useChat(""); return <Chat chat={chat} config={{ name: "super" } as never} account={{ user: { id: "u_me" } } as never} />; };
+  render(<Harness />);
+  await act(async () => { void chat.send("Plan the launch of our new product"); await new Promise((r) => setTimeout(r, 20)); });
+  const working = () => document.querySelector('[aria-busy="true"] bdi')?.textContent;
+  await waitFor(() => expect(working()).toBe("Plan the launch of our new product"));   // listed as it starts, in its own words
+  expect(document.querySelector('[aria-busy="true"]')?.className).toContain("text-shimmer");
+  await act(async () => { open(); await new Promise((r) => setTimeout(r, 30)); });
+  await waitFor(() => expect(screen.getByText("Launch plan")).toBeTruthy());   // its run over: named, and no longer shimmering
+  expect(working()).toBeUndefined();
+});

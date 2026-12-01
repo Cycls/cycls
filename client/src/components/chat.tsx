@@ -173,7 +173,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   config?: AppConfig | null;
   view?: string;   // the account, org and workspace, which `kept` is keyed by
 }) {
-  const { messages, isStreaming, attached, runStatus, runStartedAt, chatLoading, chatId, markCard, send: onSend, retry: onRetry, connection, reconnect: onReconnect, regenerate: onRegenerate, stop: onStop, clear: onClear, listShares: onListShares, deleteShare: onDeleteShare, listChats: onListChats, loadChat: onLoadChat, deleteChat: onDeleteChat, moveToTeam: onMoveToTeam, older, loadOlder: onLoadOlder, live, react: onReact, rewrite: onRewrite, typing: onTyping, renameChat: onRenameChat, setFavorite: onSetFavorite, uploadFile, authHeaders, api, setUIHandler, setRestoreHandler } = chat;
+  const { messages, isStreaming, attached, runsEnded, runStatus, runStartedAt, chatLoading, chatId, markCard, send: onSend, retry: onRetry, connection, reconnect: onReconnect, regenerate: onRegenerate, stop: onStop, clear: onClear, listShares: onListShares, deleteShare: onDeleteShare, listChats: onListChats, loadChat: onLoadChat, deleteChat: onDeleteChat, moveToTeam: onMoveToTeam, older, loadOlder: onLoadOlder, live, react: onReact, rewrite: onRewrite, typing: onTyping, renameChat: onRenameChat, setFavorite: onSetFavorite, uploadFile, authHeaders, api, setUIHandler, setRestoreHandler } = chat;
   const { user, plan, freePlan, org, activeOrg, orgs, onSignOut, onManageAccount, onCreateOrg, onManageOrg, onSwitchOrg, workspaces } = account ?? ({} as Partial<AccountInfo>);
   const { name, pass_metadata: passMetadata, voice, suggestions, examples_enabled: examplesEnabled } = config ?? {};
 
@@ -923,11 +923,20 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
     return null;
   }, [messages]);
 
-  // The list's `run` is fetched once; without this a finished chat pulses on.
+  // The list's `run` is read once: the open chat's row follows its run here, never while another chat is opening,
+  // which would mark the chat just left, still working in the background, as done.
   useEffect(() => {
-    if (!chatId) return;
-    setChats((prev) => prev.map((x) => (x.id === chatId ? { ...x, run: runStatus } : x)));
-  }, [chatId, runStatus]);
+    if (!chatId || chatLoading) return;
+    const run = isStreaming ? "running" : runStatus;
+    setChats((prev) => prev.map((x) => (x.id === chatId && x.run !== run ? { ...x, run } : x)));
+  }, [chatId, runStatus, isStreaming, chatLoading]);
+  // A chat begun here is listed as it starts, running, in the person's own words until the agent names it.
+  useEffect(() => {
+    if (!chatId || !account || !isStreaming || chats.some((c) => c.id === chatId)) return;
+    const first = (messages.find((m) => m.role === "user")?.content || "").trim().split("\n")[0].slice(0, 80);
+    setChats((prev) => (prev.some((c) => c.id === chatId) ? prev
+      : [{ id: chatId, title: first, updatedAt: new Date().toISOString(), run: "running", ...(isTeamChat(chatId) ? { team: true } : {}) }, ...prev]));
+  }, [chatId]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // Stop holds the queue rather than draining into a run the user just killed.
   const handleStop = useCallback(() => {
@@ -1025,15 +1034,40 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
     team: teamWs && !!account, shared: !!(account && onListShares), trash: !!files?.onListTrash };
   // A place opens as a tab of the canvas, beside the chat, read again as it does; on a phone the panel makes way.
   const openPage = (p: Page) => {
+    if (shownPage === p) refreshPlaces(p);   // already in view: chosen again, read again
     openFileInCanvas(pagePath(p), t(TITLES[p]), { page: p, glyph: PAGE_ICON[p] });
-    if (p === "files" || p === "shared") loadShares();
-    if (p === "files" && files) files.onNavigate(files.path);
-    if (p === "trash") loadTrash();
-    if (p === "apps") void refreshApps();
-    if (p === "routines") loadRoutines();
-    if (p === "team") onListChats?.().then(setChats).catch(() => {});
     if (!isDesktop) setFilesOpen(false);
   };
+  // Every place open as a tab keeps up, since it stays open: read again as its tab shows, when a run ends (here or in
+  // a chat left working) and when the browser tab comes back. `only`: that place alone.
+  const refreshPlaces = (only?: Page) => {
+    const open = (p: Page) => (only ? only === p : canvasTabs.some((f) => f.page === p));
+    if (open("files") && files) { files.onReload(files.path); loadShares(); }
+    if (open("apps")) void refreshApps();
+    if (open("routines")) loadRoutines();
+    if (open("team")) onListChats?.().then(setChats).catch(() => {});
+    if (open("shared")) loadShares();
+    if (open("trash")) loadTrash();
+  };
+  const refreshRef = useRef(refreshPlaces);
+  refreshRef.current = refreshPlaces;
+  // A run ended, here or in a chat left working: the list (its shimmer stops, its title arrives) and the open places.
+  useEffect(() => {
+    if (!runsEnded) return;
+    if (account) onListChats?.().then(setChats).catch(() => {});
+    refreshRef.current();
+  }, [runsEnded]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {   // back to this browser tab: what a teammate or another device changed meanwhile, at most every few seconds
+    let last = 0;
+    const back = () => {
+      if (document.visibilityState !== "visible" || Date.now() - last < 5000) return;
+      last = Date.now();
+      if (account) onListChats?.().then(setChats).catch(() => {});
+      refreshRef.current();
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [account?.activeOrg?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   // The panel's lists, read again as it opens.
   const openPanel = () => {
     if (onListChats) {
@@ -1264,6 +1298,8 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   }, [files, updateApp, toastError]);
 
   const canvasShowing = canvasTabs.length > 0 && !canvasHidden;
+  const shownPage = canvasShowing ? canvasTabs.find((f) => f.path === canvasActive)?.page as Page | undefined : undefined;
+  useEffect(() => { if (shownPage) refreshRef.current(shownPage); }, [shownPage]);
   const rightOpen = filesOpen || canvasShowing;
   // The open chat's files, for Files: read as it opens on them, and again when a file is sent or a run ends.
   const [chatFiles, setChatFiles] = useState<ChatFile[] | null>(null);
@@ -2105,10 +2141,10 @@ function ChatsPanel({ chats, places, team, loading, activeId, onShare, onMoveToT
                          onSubmit={async (title) => { setRenaming(null); if (title !== s.title) await onRename(s.id, title); }} />
           </div>
         ) : (
-          <span className={`min-w-0 flex-1 truncate text-sm text-foreground ${on || s.unread || s.mention ? "font-medium" : ""}`}
-                onDoubleClick={(e) => { e.stopPropagation(); setRenaming(s.id); }}>
-            {/* a run outlives the tab that started it — say so, or leaving the chat looks the same as the agent stopping */}
-            {s.run === "running" && <span className="me-1.5 inline-block size-1.5 rounded-full bg-emerald-500 animate-pulse align-middle" aria-label={t("working")} />}
+          // a run outlives the chat left: its title shimmers while it works, as on the phone, or leaving it would look
+          // the same as the agent stopping
+          <span className={`min-w-0 flex-1 truncate text-sm ${s.run === "running" ? "text-shimmer" : "text-foreground"} ${on || s.unread || s.mention ? "font-medium" : ""}`}
+                aria-busy={s.run === "running" || undefined} onDoubleClick={(e) => { e.stopPropagation(); setRenaming(s.id); }}>
             <bdi>{s.title || t("untitled")}</bdi>
           </span>
         )}

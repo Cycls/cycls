@@ -249,10 +249,18 @@ export function useChat(baseUrl: string = "") {
       return next;
     });
   }, []);
+  // Which conversation the view is showing. A run captures it when it starts and
+  // writes nothing once it no longer matches — the chat id is not enough, since a
+  // run can learn its id after the user has already moved on.
+  const viewRef = useRef(0);
   // Two facts, not one. `attached` is "a stream is feeding this tab"; `runStatus`
   // is "the server says the run is alive". They diverge the moment a run outlives
   // its connection, which is the whole point of the design.
-  const [attached, setAttached] = useState(false);
+  // A stream belongs to the view (the chat) it was started in: another chat opened, or a new one, leaves it running
+  // in the background, feeding nothing here, and the composer is free. Each run's end is counted, for the lists.
+  const [attachedView, setAttachedView] = useState<number | null>(null);
+  const attached = attachedView !== null && attachedView === viewRef.current;
+  const [runsEnded, setRunsEnded] = useState(0);
   const [runStatus, setRunStatus] = useState<string | null>(null);
   const [runStartedAt, setRunStartedAt] = useState<string | null>(null);
   const isStreaming = attached || runStatus === "running";
@@ -277,12 +285,8 @@ export function useChat(baseUrl: string = "") {
   const chatIdRef = useRef<string | null>(null);
   const messagesRef = useRef<Message[]>([]);
   const abortRef = useRef<AbortController | null>(null);
-  const lastRequestRef = useRef<Sent | null>(null);
-  // Which conversation the view is showing. A run captures it when it starts and
-  // writes nothing once it no longer matches — the chat id is not enough, since a
-  // run can learn its id after the user has already moved on.
-  const viewRef = useRef(0);
-  const cursorRef = useRef<number | null>(null);   // server-reported turn index, never messages.length
+  const abortView = useRef<number | null>(null);   // the view whose stream abortRef holds: Stop never reaches another chat's
+  const lastRequestRef = useRef<Sent | null>(null);  const cursorRef = useRef<number | null>(null);   // server-reported turn index, never messages.length
   const startRef = useRef(0);                         // the first turn on screen: older ones are read as it is scrolled up
   const markRef = useRef("");                         // what the last look found: unchanged, the next one lists no turns
   const [older, setOlder] = useState(false);
@@ -511,7 +515,7 @@ export function useChat(baseUrl: string = "") {
       const silent = origin === "confirm";
       const mine = () => viewRef.current === view;
       setMessages((prev) => [...(silent ? prev : skipWaiting(prev)), ...(silent ? [] : [userMessage]), assistantMessage]);
-      setAttached(true);
+      setAttachedView(view);
       setRunStartedAt((prev) => prev ?? new Date().toISOString());
       const sentAt = Date.now();
 
@@ -530,10 +534,13 @@ export function useChat(baseUrl: string = "") {
       let receivedData = false;
       let sawDone = false;   // the server's end marker; its absence means the run may live on
       let crashed: string | undefined;   // the run failed while this tab watched: the reference it was shown
+      let ours: AbortController | null = null;   // this stream's own, whatever another chat's stream has since put in abortRef
 
       const doFetch = async () => {
         const controller = new AbortController();
+        ours = controller;
         abortRef.current = controller;
+        abortView.current = view;
         // Offline it never goes: a sign-in token alone would wait out its own retries first.
         if (!navigator.onLine) throw new TypeError("offline");
 
@@ -786,15 +793,16 @@ export function useChat(baseUrl: string = "") {
         // is the only thing that knows which. Also covers a clean-looking read
         // that simply ran out, which is what a parked tab produces.
         cursorRef.current = null;   // nothing advanced it while streaming
-        const stopped = !!abortRef.current?.signal.aborted;
+        const stopped = !!(ours as AbortController | null)?.signal.aborted;
         if (!sawDone && chatIdRef.current && mine()) {
           // Until the poll answers, a dropped stream is a run still going: idle here, the queue would
           // drain into it, the server refuse each message (409), and the reload lose them.
           if (receivedData && !stopped) setRunStatus("running");
           void pollRun(chatIdRef.current, receivedData);
         }
-        setAttached(false);
-        abortRef.current = null;
+        setAttachedView((v) => (v === view ? null : v));   // its own, never a stream since started in another chat
+        if (abortRef.current === ours) abortRef.current = null;
+        setRunsEnded((n) => n + 1);
         // Server is the sole writer of chat metadata. The harness stamps
         // updatedAt + first-turn title during the stream — no FE save needed.
 
@@ -938,9 +946,10 @@ export function useChat(baseUrl: string = "") {
     const shown = (last?.parts || []).some((p) => (p.type === "text" && p.text?.trim()) || (p.type === "step" && p.tool_name));
     const back = id && sent && sent.origin !== "confirm" && last?.role === "assistant" && !shown && restoreRef.current
       ? sent : null;
+    const ownStream = abortView.current === viewRef.current;   // not a stream left running in another chat
     if (back) {
       viewRef.current += 1;   // the stopped run writes nothing more here
-      abortRef.current?.abort();
+      if (ownStream) abortRef.current?.abort();
       cursorRef.current = openRef.current = null;
       setRunStatus("stopped");
       setMessages((prev) => {
@@ -967,8 +976,8 @@ export function useChat(baseUrl: string = "") {
       if (!taken) void pollRun(id!);   // it kept a reply, or never had the prompt: show the chat as it is
       return;
     }
-    const streaming = !!abortRef.current;
-    abortRef.current?.abort();   // let go of the reader, for immediate feedback
+    const streaming = ownStream && !!abortRef.current;
+    if (streaming) abortRef.current?.abort();   // let go of the reader, for immediate feedback
     if (id && !streaming) void pollRun(id);   // a stream settles itself above
   }, [api, pollRun, lastSent, setMessages]);
 
@@ -1130,9 +1139,9 @@ export function useChat(baseUrl: string = "") {
     await api(`/chats/${id}`, { method: "DELETE" });
     track("chat_deleted", { chat_id: id });
     if (chatIdRef.current === id) {
+      if (abortView.current === viewRef.current) abortRef.current?.abort();   // its own stream, not one running elsewhere
       viewRef.current += 1;
       setConnection(unheld);
-      abortRef.current?.abort();
       cursorRef.current = openRef.current = null;
       setRunStatus(null);
       setRunStartedAt(null);
@@ -1171,7 +1180,8 @@ export function useChat(baseUrl: string = "") {
     messages,
     markCard,
     isStreaming,
-    attached,    // a stream is feeding this tab right now
+    attached,    // a stream is feeding this chat right now
+    runsEnded,   // how many runs have ended, here or in the background: lists read again when it moves
     runStatus,   // "running" while the server still has work, even with no stream
     runStartedAt,
     connection,  // the banner over the message box: lost, coming back, back

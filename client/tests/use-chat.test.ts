@@ -769,6 +769,32 @@ describe("watching a run the stream no longer carries (docs/notes/runs.md)", () 
 });
 
 describe("a run writes only to the view it started in (docs/notes/runs.md)", () => {
+  test("the chat opened mid-run is free, and the run left behind is counted as it ends", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => { open = r; });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).includes("/chats/other")) return { ok: true, status: 200, json: async () => ({ id: "other", run: null, next: 2,
+        messages: [{ role: "user", content: "old question" }, { role: "assistant", content: "old answer", parts: [] }] }) } as any;
+      const chunks = ['data: {"type":"chat_id","chat_id":"a"}\n\n', 'data: {"type":"text","text":"from A"}\n\n'];
+      let i = 0;
+      return { ok: true, body: { getReader: () => ({ read: async () => {
+        if (i < chunks.length) return { done: false, value: new TextEncoder().encode(chunks[i++]) };
+        if (i++ === chunks.length) { await gate; return { done: false, value: new TextEncoder().encode("data: [DONE]\n\n") }; }
+        return { done: true, value: undefined };
+      } }) } } as any;
+    }));
+    const { result } = renderHook(() => useChat(""));
+    let sending!: Promise<void>;
+    await act(async () => { sending = result.current.send("hello"); await new Promise((r) => setTimeout(r, 10)); });
+    expect(result.current.isStreaming).toBe(true);
+    await act(async () => { await result.current.loadChat("other"); });
+    expect(result.current.isStreaming).toBe(false);   // finished long ago: its composer is free, no Stop reaching A's run
+    const ended = result.current.runsEnded;
+    await act(async () => { open(); await sending; });
+    expect(result.current.runsEnded).toBe(ended + 1);   // A ended in the background, and the lists hear of it
+    expect([result.current.chatId, result.current.isStreaming]).toEqual(["other", false]);
+  });
+
   test("a stream still arriving after a chat switch does not touch the new chat", async () => {
     let open!: () => void;
     const gate = new Promise<void>((r) => { open = r; });
