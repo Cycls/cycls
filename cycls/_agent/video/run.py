@@ -2011,6 +2011,11 @@ async def _exec_video(inp, workspace, ctx=None):
     try:
         if action == "guide":
             return await _guide(workspace, root, loaded)
+        if action in ("skill", "footage") and (contract_mod.cached() or {}).get("pictures"):
+            from . import film
+            first = await asyncio.to_thread(film.offer_first, root, chat, action, inp)
+            if first:
+                return first + note
         if action == "skill":     # text only: the craft, read beside the instructions
             return skill.load(inp.get("skill") if inp.get("skill") is not None else inp.get("name")) + note
         if action == "music":

@@ -218,6 +218,32 @@ def test_the_offer_is_one_question_before_a_storyboard_is_written(svc, tmp_path)
     assert run(BOARD, tmp_path, heard + ["إيه"]).startswith("Made the film")             # and is not asked a second time
 
 
+def test_a_promo_is_offered_a_film_before_stock_or_skills(svc, tmp_path, monkeypatch):
+    heard = ["سوّ لي ريل لمقهى دلّة: لقطات قهوة عربية"]
+    fetched = []
+
+    async def footage(ws, root, chat, inp):
+        fetched.append(inp)
+        return "clips"
+    monkeypatch.setattr(vrun, "_footage", footage)
+    stock, skills = {"action": "footage", "stock": ["coffee"]}, {"action": "skill", "skill": ["video-direction", "promo-reel"]}
+    assert "offer a film first" in run(skills, tmp_path, heard) and "offer a film first" in run(stock, tmp_path, heard)     # side by side
+    assert not fetched
+    book = film._book(tmp_path, "c1")
+    book["offer_first"] -= 60
+    film._keep(tmp_path, "c1", book)
+    assert run(stock, tmp_path, heard) == "clips"                                        # called again: another kind of video
+    assert "offer a film first" not in run(skills, tmp_path, heard)
+    # never in the way of someone's own clip, a no, an explainer, a film already offered, or where pictures are off
+    assert run(stock, tmp_path, ["cut uploads/talk.mp4 and add stock"], chat="c2") == "clips"
+    assert run(stock, tmp_path, ["a cafe reel, no AI pictures"], chat="c3") == "clips"
+    assert "offer a film" not in run({"action": "skill", "skill": ["explainer-video"]}, tmp_path, heard, chat="c4")
+    run({"action": "film", "name": "x"}, tmp_path, heard, chat="c5")
+    assert run(stock, tmp_path, heard, chat="c5") == "clips"
+    contract._cache["value"]["pictures"] = False
+    assert run(stock, tmp_path, heard, chat="c6") == "clips"
+
+
 @pytest.mark.parametrize("reply", ["تمام بس بدون ذكاء اصطناعي", "ok but no AI please", "سوّه بطريقة ثانية", "yes, but don't send my photo",
                                    "أفضّل لقطات حقيقية", "لا", "ما أبي", "what does that cost?", "اوكي بس من غير صور"])
 def test_a_yes_with_a_no_in_it_is_not_a_yes(svc, tmp_path, reply):

@@ -224,6 +224,39 @@ def _agreed(root, chat, quote, photo, photo_sha):
     return None
 
 
+_CLIP = re.compile(r"\.(mp4|mov|m4v|webm|mkv)\b", re.I)
+
+
+def offer_first(root, chat, action, inp):
+    """What a chat that reaches for a promo's skills or for stock clips is told, once, before it has offered a film: the
+    guide says so too, and a model reads "shots of coffee" as a wish for real footage and goes past it (2026-12-01). "" = go
+    on: it was offered, they sent a clip of their own or want no AI, or this was said already (then the video is of another
+    kind, and the model has said so by calling again)."""
+    if action == "skill":
+        want = inp.get("skill") if inp.get("skill") is not None else inp.get("name")
+        if "promo-reel" not in str(want or ""):
+            return ""
+    elif not (action == "footage" and inp.get("stock")):
+        return ""
+    heard = VIDEO_HEARD.get()
+    if heard is None or not chat or any(_CLIP.search(h) or _NO_AI.search(h) for h in heard):
+        return ""
+    book = _book(root, chat)
+    if book.get("asked") or book.get("agreed"):
+        return ""
+    at = book.get("offer_first")
+    if isinstance(at, (int, float)) and not 0 <= time.time() - at < 8:       # calls sent side by side are told the same
+        return ""
+    if at is None:
+        book["offer_first"] = time.time()
+        _keep(root, chat, book)
+    return ("Nothing was loaded or fetched yet. Is this a promo, a launch, a greeting or a brand film, and did they send NO clip of "
+            "their own? Then offer a film first: call `film` with only a name (and product, when they sent a photo of it), ask the "
+            "question it gives you, and end your turn. Words like \"shots of coffee\" or «لقطات قهوة» say what they want to SEE; "
+            "designed pictures show exactly that, and stock rarely has it. For a video of another kind, or when they asked for real "
+            "or stock footage in so many words, make this call again.")
+
+
 # ── the music ────────────────────────────────────────────────────────────────
 
 def _track(query, seconds):
