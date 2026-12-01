@@ -1404,7 +1404,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   const inPanel = isDesktop && !!(files || account);
   const bell = account && <InboxBell inbox={inbox} workspaces={wsNav?.items} here={here} onOpen={(i) => i.chat && openHit("chats", i.chat, i.ws)} />;
   const searchButton = (files || account) && <IconButton name="search" onClick={() => setSearchOpen(true)} label={t("search")} className="[&>svg]:size-4.5" />;
-  const avatarAt = (at?: string, wide?: boolean) => user && <UserMenu user={user} onSignOut={onSignOut} onManageAccount={onManageAccount} onOpenSettings={account ? () => setSettingsOpen(true) : undefined} onCreateOrg={onCreateOrg} onManageOrg={onManageOrg} onSwitchOrg={onSwitchOrg} activeOrg={activeOrg} orgs={orgs} plan={plan} onOpenPlans={() => openPricing(activeOrg ? "organization" : "user", "user_menu")} at={at} wide={wide} />;
+  const avatarAt = (at?: string, look?: "row" | "strip") => user && <UserMenu user={user} onSignOut={onSignOut} onManageAccount={onManageAccount} onOpenSettings={account ? () => setSettingsOpen(true) : undefined} onCreateOrg={onCreateOrg} onManageOrg={onManageOrg} onSwitchOrg={onSwitchOrg} activeOrg={activeOrg} orgs={orgs} plan={plan} onOpenPlans={() => openPricing(activeOrg ? "organization" : "user", "user_menu")} at={at} look={look} />;
   const avatar = avatarAt();
   // What both lists of chats do, the panel's and the Team page's: a chat opened, shared beside its row, moved to the team,
   // deleted with an undo, renamed, starred.
@@ -2034,7 +2034,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
             </div>
             <ChatsPanel chats={account ? chats : undefined} places={<Places items={places} />} {...chatList}
                         onLoad={(id) => { onLoadChat?.(id); if (!isDesktop) setFilesOpen(false); }} />
-            {inPanel && avatar && <div dir={uiDir()} className="shrink-0 p-2">{avatarAt("bottom-16", true)}</div>}
+            {inPanel && avatar && <div dir={uiDir()} className="shrink-0 p-2">{avatarAt("bottom-16", "row")}</div>}
           </div>
           {isDesktop && !filesOpen && (
             <div onClick={(e) => { if (e.currentTarget.contains(e.target as Node) && !(e.target as HTMLElement).closest("button")) openPanel(); }}
@@ -2044,7 +2044,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
               <span className="my-1.5 h-px w-5 bg-border" />
               {strip.map((x) => <StripButton key={x.id} {...x} />)}
               <span className="flex-1" />
-              {avatarAt("bottom-14")}
+              {avatarAt("bottom-14", "strip")}
             </div>
           )}
         </motion.div>

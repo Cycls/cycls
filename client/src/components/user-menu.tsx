@@ -20,7 +20,7 @@ export interface PlanInfo {
   planPeriod: string;
 }
 
-export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onCreateOrg, onManageOrg, onSwitchOrg, activeOrg, orgs, plan, onOpenPlans, at = "top-13.5 mt-2", wide }: {
+export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onCreateOrg, onManageOrg, onSwitchOrg, activeOrg, orgs, plan, onOpenPlans, at = "top-13.5 mt-2", look }: {
   user: UserInfo;
   onSignOut?: () => void;
   onManageAccount?: () => void;
@@ -33,11 +33,13 @@ export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onC
   plan?: PlanInfo;
   onOpenPlans?: () => void;
   at?: string;   // where the menu opens: under the top corner, or above the side panel's foot ("bottom-14")
-  wide?: boolean;   // a row, as at the side panel's foot: the face, then the name with the plan under it
+  look?: "row" | "strip";   // a row at the side panel's foot (the face, then the name with the plan under it), or the folded panel's strip
 }) {
   const [open, setOpen] = useState(false);
   const [showOrgs, setShowOrgs] = useState(false);
   const paid = !!plan && parseFloat(plan.amount?.amountFormatted ?? "0") > 0;   // a free plan reads as Free in the UI's language
+  const wide = look === "row";
+  const corner = look === "strip" && !!activeOrg?.imageUrl;   // the strip has no room for two faces side by side: the person's sits on the organization's corner
 
   return (
     <div className={wide ? "relative w-full" : "relative"}>
@@ -47,7 +49,7 @@ export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onC
           : "flex items-center justify-center rounded-lg hover:opacity-80 transition-opacity cursor-pointer px-1 h-9"}
         aria-label="Profile"
       >
-        <div className="flex items-center -space-x-2">
+        <div className={corner ? "relative" : "flex items-center -space-x-2"}>
           {activeOrg?.imageUrl && (
             <div
               className="size-7 rounded-full bg-secondary shrink-0 ring-2 ring-background"
@@ -55,7 +57,7 @@ export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onC
             />
           )}
           <div
-            className="size-7 rounded-full bg-secondary text-foreground flex items-center justify-center text-[13px] font-medium select-none ring-2 ring-background"
+            className={`${corner ? "absolute -bottom-1 -end-1 size-4 text-[9px]" : "size-7 text-[13px]"} rounded-full bg-secondary text-foreground flex items-center justify-center font-medium select-none ring-2 ring-background`}
             style={user.imageUrl ? { backgroundImage: `url(${user.imageUrl})`, backgroundSize: "cover" } : undefined}
           >
             {!user.imageUrl && (user.name?.charAt(0) || user.email?.charAt(0) || "?")}
