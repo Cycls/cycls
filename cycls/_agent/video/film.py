@@ -63,6 +63,9 @@ def storyboard(inp):
             shots = None
     if not isinstance(shots, list) or not LEAST_SHOTS <= len(shots) <= MOST_SHOTS or not all(isinstance(s, dict) for s in shots):
         raise Wrong(f"shots: {LEAST_SHOTS} to {MOST_SHOTS} shots, each {{see, word?, line?, move?}}, in order.")
+    if _copied({**inp, "shots": shots}):
+        wrong.append("this is the skill's example: its words and its world belong to another brand. Find this one's own idea in its "
+                     "subject (section 1 of film-direction), then its own place, light and words.")
     style = _text(inp.get("style"), 1200)
     if len(style) < 40:
         wrong.append("style: one paragraph for the whole film, the same for every shot: the place, the light and where it comes "
@@ -145,6 +148,24 @@ def _keep(root, chat, book):
 def _hash(*parts):
     return hashlib.sha256("\n".join(json.dumps(p, sort_keys=True, ensure_ascii=False) if not isinstance(p, str) else p
                                     for p in parts).encode("utf-8")).hexdigest()
+
+
+# The skill's worked example: a weaker model hands it back as its own storyboard (seen 2026-12-01, word for word).
+EXAMPLE_WORDS = ("خيط *واحد*", "ما *ينقطع*", "من أول ورقة", "كل ملزمة تمسك أختها", "تجليد بالإبرة")
+EXAMPLE_STYLE = ("A bookbinder's bench at night in an old Jeddah house. Dark walnut worn smooth, shelves of cloth rolls far behind. One light only: a low lamp from the left, close to the bench, the rest falling into blue-black. Cream paper, oxblood red, brass, blue-black. 100mm macro, shallow focus. Cotton paper with a torn edge, waxed linen thread, iron. Patient, exact.")
+
+
+def _copied(inp):
+    """Whether a storyboard is the skill's example again: two of its lines, or most of its world in the same words."""
+    said = {_norm(v) for s in inp.get("shots") or [] if isinstance(s, dict) for v in (s.get("word"), s.get("line")) if v}
+    end = inp.get("end") if isinstance(inp.get("end"), dict) else {}
+    said |= {_norm(end.get("line"))}
+    if sum(_norm(w) in said for w in EXAMPLE_WORDS) >= 2:
+        return True
+    words = _norm(inp.get("style")).split()
+    threes = {tuple(words[i:i + 3]) for i in range(len(words) - 2)}
+    ex = _norm(EXAMPLE_STYLE).split()
+    return len(threes) >= 8 and sum(tuple(ex[i:i + 3]) in threes for i in range(len(ex) - 2)) > 0.4 * (len(ex) - 2)
 
 
 # ── the person's agreement ───────────────────────────────────────────────────

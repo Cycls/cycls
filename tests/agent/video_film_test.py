@@ -183,6 +183,18 @@ def test_a_storyboard_that_needs_changes_says_all_of_them_and_makes_nothing(svc,
     assert run({**BOARD, "shots": json.dumps(BOARD["shots"])}, tmp_path).startswith("Made the film")
 
 
+def test_the_skills_example_is_not_a_storyboard(svc, tmp_path):
+    md = (Path(film.__file__).parent / "skills" / "film-direction.md").read_text(encoding="utf-8")
+    assert film.EXAMPLE_STYLE in md and all(w in md for w in film.EXAMPLE_WORDS)
+    mine = json.loads(json.dumps(BOARD))
+    mine["style"] = film.EXAMPLE_STYLE.replace("Jeddah", "Riyadh")
+    assert "the skill's example" in run(mine, tmp_path)
+    mine = json.loads(json.dumps(BOARD))
+    mine["shots"][0].update(word="خيط *واحد*", line="من أول ورقة")
+    assert "the skill's example" in run(mine, tmp_path) and not svc.pictures
+    assert run(BOARD, tmp_path).startswith("Made the film")
+
+
 def test_the_person_is_asked_first_and_only_their_own_words_agree(svc, tmp_path):
     heard = ["سوّ لي ريل لمقهى دلّة، فيلم قصير بصور حلوة"]          # a film, with pictures: not a word about AI
     out = run(BOARD, tmp_path, heard)

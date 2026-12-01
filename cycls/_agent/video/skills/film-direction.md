@@ -11,7 +11,7 @@ the sound. You never give a pixel, a size or a second. So all your work is here:
 Before any shot, write one sentence: "The film is about ___, seen as ___." It must be something only this brand or this
 occasion could say. Look for it in the thing itself:
 - a ritual with steps (the cups of Arabic coffee have names; a fitting has three pins; bread is folded four times)
-- a word that changes by one letter, rhymes or repeats, so the eye holds while the picture moves (هيف، ضيف، كيف)
+- a word that changes by one letter, rhymes or repeats, so the eye holds while the picture moves
 - one object followed all the way (a date from the palm to the plate), one day (dawn, noon, night), one material, one hand
 - the moment just before: the lid lifting, the light arriving, the first cut
 Throw away the first idea if another brand could use it unchanged ("quality you can trust", "more than coffee").
@@ -67,17 +67,19 @@ look like one shoot? Can each word be read in a second? A shot that is wrong is 
 name and the changed shot (or `redo: ["id"]` for another take). A changed word or order makes no new picture. Small things
 after that are `edit`. Then `render`. When you hand it over, say once that the pictures are AI-made, and what each costs if asked.
 
-## 8. A worked one
-Brief: «ريل ١٥ ثانية لمقهى دلّة في الرياض: قهوة عربية ودلّة وتمر، ثلاث جمل قصيرة، وآخره الاسم ورابط الطلب»
-Idea: the film is about being poured for, seen as the names of the cups.
+## 8. A worked one: how it is built, not what to say
+Its idea, words and world belong to this workshop. Yours come from the subject in front of you: a storyboard that takes these
+words or this place is refused.
+Brief: «ريل ١٤ ثانية لورشة خيط لتجليد الكتب في جدة، وآخره الاسم والرابط»
+Idea: the film is about what holds, seen as one red thread followed from the spool to the closed book.
 ```
-film {name: "dalla", type: "heritage", sound: "gulf", music: "calm middle-eastern",
- style: "A Najdi house in Riyadh, late afternoon. Hand-troweled mud-plaster wall in warm ochre, small triangular openings. One light only: hard, low desert sun through one opening, the rest in deep warm shadow. Saffron gold, ochre, burnt brown, near black. 85mm macro, shallow focus, the wall far and soft. Aged hand-polished brass, rough stone, white porcelain. Calm, precious.",
+film {name: "khait", type: "classic", sound: "soft", music: "calm piano",
+ style: "A bookbinder's bench at night in an old Jeddah house. Dark walnut worn smooth, shelves of cloth rolls far behind. One light only: a low lamp from the left, close to the bench, the rest falling into blue-black. Cream paper, oxblood red, brass, blue-black. 100mm macro, shallow focus. Cotton paper with a torn edge, waxed linen thread, iron. Patient, exact.",
  shots: [
-  {id: "pour", see: "The long curved beak of an aged brass Arabic dallah enters from the upper right, tilted to pour. A thin unbroken stream of Saudi coffee falls from its tip into a small white handle-less finjan on a rough stone ledge at lower left. The coffee is light gold like saffron tea, lit from behind, never black. Steam curls. Behind, far away and soft, the dark mud wall.", word: "*ه*يف", line: "نذوقها قبلك", move: "still", steam: true, pour: true},
-  {id: "spice", see: "Low macro of the open top of the same brass dallah, golden coffee turning inside. Green cardamom pods and red saffron threads are falling into it, frozen in mid-air at different distances. Steam. Near black behind.", move: "drift", steam: true},
-  {id: "guest", see: "The guest's view: a Saudi host's right hand in a plain white thobe cuff holds the small finjan out toward us, a third full of golden coffee, fingers around its lower half, five natural fingers. The dallah in the other hand, low and out of focus. Dark plain wall above. No face.", word: "*ض*يف", line: "وأوّلها لك", move: "offer", steam: true},
-  {id: "dates", see: "Macro of a small hammered brass plate of glossy honey-brown Sukkari dates on the stone, one torn open, its soft fibres stretching, the sun coming through them. A finjan just behind. Dark plain wall above.", word: "*ك*يف", line: "وهذي على كيفك", move: "still"},
-  {id: "end", see: "The same dallah whole, upright and alone in the centre on the stone ledge, beak to the left. On the wall behind it one large clean triangle of golden sunlight, its point near the top of the frame; everything else in shadow. Symmetrical, monumental, calm.", move: "reveal"}],
- end: {name: "دلّة", line: "اطلبها من", link: "dalla.sa"}}
+  {id: "spool", see: "A wooden spool of oxblood-red waxed thread stands on the walnut bench at the lower right, its loose end running out toward us in one long curve, lit from the left so every strand shows. Behind it, far and soft, the dark shelves. Macro, at the height of the bench.", word: "خيط *واحد*", line: "من أول ورقة", move: "still"},
+  {id: "needle", see: "Extreme macro of a steel needle halfway through the fold of a cream cotton page, the red thread drawn tight behind it, loose fibres standing up in the lamp light. Blue-black behind. No hand.", move: "push"},
+  {id: "hand", see: "A bookbinder's right hand, older, five natural fingers, pulls the thread straight up out of a stack of folded pages low in the frame. The thread is one taut red line from the paper to the fingers. Dark plain room above. No face.", word: "ما *ينقطع*", line: "كل ملزمة تمسك أختها", move: "offer"},
+  {id: "press", see: "From directly above: a book's spine held in an old iron press, five red stitches across it, small curls of cut paper on the bench around it.", move: "drift"},
+  {id: "end", see: "One closed cloth-bound book, deep red, standing upright and alone in the centre of the bench, a red ribbon falling from its pages. A pool of lamp light on the wall behind it, everything above it dark and plain. Still, symmetrical.", move: "reveal"}],
+ end: {name: "خيط", line: "تجليد بالإبرة", link: "khait.example"}}
 ```
