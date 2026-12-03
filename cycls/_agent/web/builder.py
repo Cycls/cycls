@@ -102,6 +102,7 @@ class Web:
         self._max_upload: int = 512
         self._copy_public: List[str] = []
         self._workspaces: Optional[str] = None
+        self._delegation = None
         self._brand: dict = {}                    # locale → {name, description, logo}
         self._seo: Optional[dict] = None
         self._head: Optional[str] = None
@@ -374,6 +375,15 @@ class Web:
             raise ValueError(f"voice {model!r}: give base_url, the service's OpenAI-compatible root")
         return self._copy(_voice={"model": model, "base_url": base_url, "api_key": api_key,
                                   "headers": dict(headers) if headers else None})
+
+    def delegation(self, auth, *, about: Optional[str] = None, max_depth: int = 2, timeout: int = 300, concurrent: int = 4):
+        """Let other agents delegate tasks to this one (docs/rfc-delegation.md): adds `POST /a2a/tasks` and the agent
+        card at `/.well-known/agent-card.json`. `auth` (cycls.HMACAuth(secrets={caller: secret})) decides who may
+        ask; each task runs read-only (see `LLM.delegable`) in an account of its own per caller and end user.
+        `max_depth` is the longest chain it takes part in, `timeout` the most seconds a task runs, `concurrent` how
+        many run at once."""
+        from cycls._agent.delegation import Serving
+        return self._copy(_delegation=Serving(auth, about, max_depth, timeout, concurrent))
 
     def workspaces(self, create: str = "member"):
         """Enable multi-workspace mode (docs/workspaces.md): every user gets a

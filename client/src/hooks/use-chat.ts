@@ -70,6 +70,18 @@ const withAgents = (ms: Message[], agents?: Record<string, AgentState>) => !agen
   m.parts?.some((p) => p.id && agents[p.id])
     ? { ...m, parts: m.parts.map((p) => (p.id && agents[p.id] ? { ...p, agent: agents[p.id] } : p)) } : m);
 
+export interface Delegate {
+  agent: string;
+  title: string;
+  title_ar?: string;
+  icon?: string;
+  status?: "completed" | "failed" | "cancelled";
+  ms?: number;
+  code?: string;
+  task?: string;
+  response?: string;
+}
+
 export interface Part {
   type: string;
   text?: string;
@@ -92,6 +104,7 @@ export interface Part {
   i18n?: Record<string, { tool_name?: string; step?: string }>;   // those words in each UI language
   result?: string;   // a connector call's outcome, bounded — the block's Response
   agent?: AgentState;
+  delegate?: Delegate;
   delta?: string;    // a step_arg chunk on the wire (not stored)
   status?: string;
   callout?: string;

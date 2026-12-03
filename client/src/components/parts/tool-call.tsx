@@ -62,7 +62,7 @@ export const ToolCall = memo(function ToolCall({ p, live }: { p: Part; live?: bo
 });
 
 // What the search returned, in the order it returned them.
-function Results({ sources }: { sources: Source[] }) {
+export function Results({ sources }: { sources: Source[] }) {
   return (
     <div className="min-w-0 divide-y divide-border overflow-hidden rounded-xl border border-border">
       {sources.map((s, i) => (
@@ -83,7 +83,7 @@ function Results({ sources }: { sources: Source[] }) {
   );
 }
 
-function Panel({ label, body }: { label: string; body: string }) {
+export function Panel({ label, body }: { label: string; body: string }) {
   return (
     <div className="min-w-0 rounded-xl border border-border bg-secondary/40">
       <div className="px-3 pt-2 text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>

@@ -58,6 +58,9 @@ class LLM:
         self._extra_body = None
         self._subagents = ()
         self._at_once = None
+        self._agents = ()
+        self._agent_limits = (2, 4)
+        self._delegable = ()
 
     def _copy(self, **updates):
         new = LLM.__new__(LLM)
@@ -160,6 +163,30 @@ class LLM:
         return self._copy(_subagents=(*getattr(self, "_subagents", ()), *kinds),
                           _at_once=at_once or getattr(self, "_at_once", None))
 
+    def agents(self, *refs, max_depth=None, max_calls=None):
+        """Other, independently deployed agents this one may ask (`cycls.AgentRef`): each becomes a tool,
+        `ask_<name>`, that sends a task and gets the specialist's report back as data. `max_depth` is how many agents
+        deep a request may be handed on (default 2), `max_calls` how many requests one answer may make (default 4)
+        (docs/rfc-delegation.md)."""
+        from ..delegation import AgentRef
+        if not all(isinstance(r, AgentRef) for r in refs):
+            raise ValueError("LLM.agents takes cycls.AgentRef objects")
+        names = [r.tool for r in (*self._agents, *refs)]
+        if len(set(names)) != len(names):
+            raise ValueError("LLM.agents takes distinct agents: two share a name")
+        mine = {t.get("name") for t in self._tools} | set(self._handlers)
+        if clash := sorted(r.tool for r in refs if r.tool in mine):
+            raise ValueError(f"LLM.agents: {', '.join(clash)} is already a tool of this agent's own")
+        limits = tuple(self._agent_limits[i] if n is None else n for i, n in enumerate((max_depth, max_calls)))
+        if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 1 for n in limits):
+            raise ValueError("LLM.agents: max_depth and max_calls are whole numbers, at least 1")
+        return self._copy(_agents=(*self._agents, *refs), _agent_limits=limits)
+
+    def delegable(self, *names):
+        """The custom tools (declared with `.tools` and `.on`) a run delegated by another agent may use. Without this a
+        delegated run has no custom tools and, of the builtins, only `WebSearch`."""
+        return self._copy(_delegable=(*self._delegable, *names))
+
     def connectors(self, *os):
         """Connectors whose tools the loop should offer. A cycls.Key with `api=` and no MCP
         server becomes one `{name}_request` tool; declare the same objects on cycls.Web."""
@@ -252,6 +279,25 @@ class LLM:
             extra_body=self._extra_body,
         )
         deferred = getattr(self, "_deferred", {})   # only when set: a custom loop written before it still runs
+        delegated = getattr(context, "delegation", None)
+        if delegated:
+            from ..delegation import READ_ONLY_BUILTINS
+            allowed = set(self._delegable)
+            kw.update(allowed_tools=[t for t in kw["allowed_tools"] if t in READ_ONLY_BUILTINS],
+                      tools=[t for t in kw["tools"] if (t.get("name") or "") in allowed],
+                      handlers={n: f for n, f in kw["handlers"].items() if n in allowed},
+                      mcp_servers=None, api_connectors=(), approvals=(), declined=(), mentions=(),
+                      skills=None)
+            deferred = {}
+        if self._agents:
+            from .. import delegation
+            await delegation.identify(self._agents)
+            schemas, ask = delegation.bind(self._agents, context=context, max_depth=self._agent_limits[0],
+                                           max_calls=self._agent_limits[1])
+            if clash := sorted(set(ask) & ({t.get("name") for t in kw["tools"]} | set(kw["handlers"]))):
+                raise ValueError(f"LLM.agents: {', '.join(clash)} is already a tool of this agent's own")
+            kw.update(tools=[*kw["tools"], *schemas], handlers={**kw["handlers"], **ask},
+                      system=(kw["system"] + "\n\n" if kw["system"] else "") + delegation.note(self._agents))
         team = None
         if loop is _run and "Agent" in kw["allowed_tools"]:
             from types import SimpleNamespace

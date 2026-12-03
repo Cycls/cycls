@@ -7,6 +7,7 @@ import type { Part } from "../../hooks/use-chat";
 import { StepDot, StepPart, appData, clock, useNow } from "./step-part";
 import { ThinkingPart } from "./thinking-part";
 import { ToolCall, ConnectorsContext, isCall } from "./tool-call";
+import { DelegateCall } from "./delegate-call";
 import { connectorLabel, type Connector } from "../connectors-dialog";
 
 // Plain-language summary verbs per tool — the collapsed line is for
@@ -38,7 +39,7 @@ function summarize(items: Part[], connectors: Connector[]) {
   for (const p of items) {
     const c = connectors.find((x) => x.name === p.connector);
     const key = p.tool_name === "Database" && appData(p.step) ? "verbAppData" : VERB_KEYS[p.tool_name as keyof typeof VERB_KEYS];
-    const v = c ? connectorLabel(c) : key ? t(key) : p.plain ? localStep(p).tool_name : p.tool_name?.toLowerCase();
+    const v = p.delegate ? t("verbConsulted") : c ? connectorLabel(c) : key ? t(key) : p.plain ? localStep(p).tool_name : p.tool_name?.toLowerCase();
     if (v && !verbs.includes(v)) verbs.push(v);
   }
   return verbs.slice(0, 3).join(" · ");
@@ -47,6 +48,7 @@ function summarize(items: Part[], connectors: Connector[]) {
 // `timed` false: the row sits under a summary that keeps the time already, so it shows no second clock.
 const Row = ({ p, live, timed = true }: { p: Part; live?: boolean; timed?: boolean }) => {
   if (p.type === "thinking") return <ThinkingPart thinking={p.thinking || ""} isStreaming={live} />;
+  if (p.delegate) return <DelegateCall p={p} live={live} />;
   if (isCall(p)) return <ToolCall p={p} live={live} />;
   const { step, tool_name } = localStep(p);
   return <StepPart step={step || ""} toolName={tool_name} isStreaming={live} ok={p.ok} args={p.args} at={timed ? p.at : undefined} plain={p.plain} />;

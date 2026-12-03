@@ -1446,6 +1446,7 @@ def interrupted_note(name, reason):
 
 
 _custom_labels, _custom_names, _custom_owners, _custom_icons, _custom_pictures, _custom_titles = {}, {}, {}, {}, {}, {}
+_delegates = {}
 _detailed = {"build_app"}   # step row carries Request/Response, and can show a failure; MCP tools join at runtime
 
 
@@ -1491,8 +1492,21 @@ def _langs(v):
     return str(v or ""), {}
 
 
+def register_delegates(rows):
+    _delegates.update(rows)
+
+
+def delegate_step(name, ev):
+    keep = {k: ev[k] for k in ("status", "ms", "code") if k in ev}
+    keep |= {k: str(ev[k])[:n] for k, n in (("task", 2000), ("response", 4000)) if ev.get(k)}
+    return {"type": "step", "id": ev.get("id"), "tool_name": _delegates[name]["title"],
+            "ok": ev.get("status") == "completed", "delegate": {**_delegates[name], **keep}}
+
+
 def tool_head(name):
     """A step before its input has streamed in: the tool's name, or what it does in plain words when it has a title."""
+    if name in _delegates:
+        return {"tool_name": _delegates[name]["title"], "delegate": dict(_delegates[name])}
     if name not in _custom_titles:
         return {"tool_name": tool_step(name, {})["tool_name"]}
     title, titles = _langs(_custom_titles[name])
@@ -1517,6 +1531,9 @@ def tool_step(name, input):
     entry = _TOOLS.get(name)
     if entry:
         return entry.step(inp)
+    if name in _delegates:
+        task = " ".join(str(inp.get("task") or "").split())
+        return {**tool_head(name), "step": task if len(task) <= 120 else task[:117] + "..."}
     if name in _custom_titles:
         return _plain_step(name, inp)
     shown = _custom_names.get(name, name)
@@ -1623,6 +1640,7 @@ class ToolContext:
     routine: dict = None                 # a routine's run: {id, name, at} — what `tell` tells about
     tz: str = ""                         # the person's time zone: a routine's when, unless they say otherwise
     look: object = None                  # a picture's words, read by the run's model (a scanned page); None: no vision
+    only: frozenset = None
 
     async def secret(self, name):
         return await credentials.get(self.workspace, name)
@@ -1642,6 +1660,9 @@ def dispatch(block, workspace, timeout, handlers=None, network=False, seen=None,
     it (the default) dispatches every block. *ctx* is the `ToolContext` handed
     to handlers that take one."""
     bid, name, inp = block["id"], block["name"], block.get("input") or {}
+    if ctx is not None and ctx.only is not None and name not in ctx.only:
+        return ({"type": "step", "id": bid, **tool_step(name, inp), "ok": False},
+                asyncio.sleep(0, result=f"Error: `{name}` is not available in this run."))
     entry = _TOOLS.get(name)
     if ctx is not None and ctx.team and (refused := ctx.team.refuse(name, inp, ctx.me)):
         return {"type": "step", "id": bid, **tool_step(name, inp), "ok": False}, asyncio.sleep(0, result=refused)

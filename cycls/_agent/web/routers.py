@@ -118,7 +118,9 @@ def to_ui_messages(raw):
                                 continue
                             if rows := _search_rows(b.get("content")):
                                 out[-1]["parts"].append({"type": "sources", "sources": rows, "id": b.get("tool_use_id")})
-                        out[-1]["parts"] += kept
+                        for k in kept:
+                            held = next((q for q in out[-1]["parts"] if k.get("type") == "step" and q.get("type") == "step" and q.get("id") == k.get("id")), None)
+                            held.update(k) if held else out[-1]["parts"].append(k)
                     # A run that ended waiting on the person: the card is stored
                     # on the batch, because `ui` events never reach the
                     # transcript. Without this a reload shows a finished-looking
@@ -160,6 +162,8 @@ def to_ui_messages(raw):
                     part = {"type": "step", "id": b.get("id"), **tool_step(b.get("name", ""), b.get("input")), **ended}
                     if b.get("id") in errored:
                         part["ok"] = False
+                    if part.get("delegate") and str(results.get(b.get("id")) or "").startswith("Interrupted"):
+                        part["delegate"] = {**part["delegate"], "status": "cancelled"}
                     if detailed(b.get("name", "")):
                         part["args"] = json.dumps(b.get("input") or {}, ensure_ascii=False)
                         if b.get("id") in results:

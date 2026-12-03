@@ -19,7 +19,7 @@ from .compact import COMPACT_AT, COMPACT_BUFFER, CLEAR_AT_LEAST, CLEAR_COLD, COL
 from ..logs import log
 from .prompts import DEFAULT_SYSTEM, workspace_instructions, fence_instructions
 from .providers import make_provider
-from ..tools import build_tools, dispatch, _exec_read, vendor_skips, tool_prompts, is_terminal, interrupted_note, register_labels, detailed, excerpt, app_catalog, ToolContext
+from ..tools import build_tools, dispatch, _exec_read, vendor_skips, tool_prompts, is_terminal, interrupted_note, register_labels, detailed, excerpt, delegate_step, _delegates, app_catalog, ToolContext
 from ..design.powerpoint import DECK_SUFFIXES   # what the Design tool's `import` opens
 from ..design.tool import (DESIGN_ASK, DESIGN_CHECKED, DESIGN_FOLDER, DESIGN_HEARD, DESIGN_LOADED, DESIGN_RESEARCHED, DESIGN_SKILLED, design_called, design_checked, design_researched, design_skills_loaded, person_last, person_words,
                            design_tool, design_wanted, DESIGN_GIVEN, design_skills_given)
@@ -293,6 +293,8 @@ def _shape(block, out, ok, handlers, mcp_names):
         # Two channels: `_model` lands in tool_result, `_ui` (one event or a list) goes to the client.
         ui = out.get("_ui")
         evs = [{**e, "id": block["id"]} for e in (ui if isinstance(ui, list) else [ui] if ui else [])]
+        if name in _delegates:
+            evs = [delegate_step(name, e) if e.get("type") == "delegation" else e for e in evs]
         # A file the tool opened stands in the chat too, as the canvas tool's own card does.
         evs += [{"type": "step", "id": f"{block['id']}:file", "tool_name": "Canvas", "step": e["path"], "ok": True}
                 for e in evs if e.get("action") == "open_canvas" and isinstance(e.get("path"), str)]
@@ -353,7 +355,7 @@ def _kept(ev):
         return {"type": "sources", "id": ev.get("id"), "sources": rows[:20]} if rows else None
     if ev.get("type") == "chart":
         return _chart(ev)
-    if ev.get("type") == "step" and str(ev.get("id", "")).endswith(":file"):
+    if ev.get("type") == "step" and (str(ev.get("id", "")).endswith(":file") or ev.get("delegate")):
         return ev
 
 
@@ -886,6 +888,8 @@ async def _run(*, context, system="", tools=None, allowed_tools=[],
     prelude.mark("apps")
     for guidance in tool_prompts(tools_list):
         system_text += "\n\n" + guidance
+    if getattr(context, "delegation", None):
+        ctx = replace(ctx, only=frozenset(t["name"] for t in tools_list if t.get("name")))
     window = context_window or DEFAULT_WINDOW
     trigger, keep = min(window * COMPACT_AT, window - max_tokens - COMPACT_BUFFER), int(window * KEEP_RECENT)
     tokens_since_compact = 0

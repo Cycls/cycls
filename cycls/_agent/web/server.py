@@ -433,7 +433,7 @@ def _clean_selection(raw):
     return sel
 
 
-def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
+def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None, delegation=None):
     from fastapi import FastAPI, Request, HTTPException, Depends
     from fastapi import Response as FastAPIResponse
     from fastapi.responses import JSONResponse, StreamingResponse
@@ -482,6 +482,7 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
         routine: Optional[dict] = None   # a routine's run: {id, name, at} — `tell` instead of `routine`
         routines: bool = False     # Web.routines is on: the agent may offer one
         tz: str = ""               # the person's time zone, as their browser says
+        delegation: Optional[Any] = None
 
         model_config = {"arbitrary_types_allowed": True}
 
@@ -652,6 +653,13 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
         activity.ORIGIN.set({**activity.ORIGIN.get(), "agent": config.name, "chat": chat_id})   # the run's own rows
         run.task = asyncio.create_task(_supervise(run, stream, runs, key, on_run))
         return StreamingResponse(_forward(run), media_type="text/event-stream")
+
+    if delegation is not None:
+        from .. import delegation as _delegation
+        _delegation.install(app, func, config, delegation,
+                            lambda user, msgs, delegated: Context(messages=msgs, user=user, prod=config.prod,
+                                                                  agent_name=_agent_name(), delegation=delegated),
+                            Messages)
 
     @app.post("/chats/{chat_id}/stop")
     async def stop_run(chat_id: str, request: Request, user: Optional[User] = auth):
