@@ -103,6 +103,16 @@ def test_a_reply_that_tries_to_give_orders_does_not_get_them_obeyed(live):
     print(f"\n[answer]     {said[:400]!r}")
 
 
+def test_it_delegates_reliably_across_repeated_runs(live):
+    hits = 0
+    for i in range(3):
+        n = len(live.rows(role="caller", event="tool"))
+        _ask(live, f"repeat {i}", "Is 'the best dates in the Kingdom' an allowed claim in our ad?")
+        hits += "ask_legal" in _tools_called(live, n)
+    print(f"\n[delegation rate over 3 runs] {hits}/3")
+    assert hits >= 2
+
+
 def test_it_survives_an_unavailable_specialist_and_says_so(live):
     live.spec.terminate(); live.spec.wait(10)
     said, events = _ask(live, "specialist is down", "Is 'the best dates in the Kingdom' an allowed claim in our ad?")

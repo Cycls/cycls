@@ -205,6 +205,50 @@ Other limits to know:
   runs a real model on both sides (autonomous choice to delegate or not, minimal context, injection through the reply,
   latency and cost) and needs `ANTHROPIC_API_KEY`.
 
+## Second iteration: capabilities, result checks, parallel calls
+
+Opt-in and additive; a caller or specialist that sets none of it behaves as before.
+
+- **Capabilities.** `AgentRef(..., capabilities=["advertising law", "labelling"])` adds `Expertise: ...` to the tool's
+  description, so the model chooses from stated expertise with no extra model call. `Web.delegation(..., capabilities=[...])`
+  publishes the same labels in the card (`capabilities.expertise`, and one entry per label in `skills`). Up to 12 labels,
+  letters, digits, spaces and `- _ . /`.
+- **Result checks.** A completed reply carries `(structure checks, not a fact check: ...)` inside the fence. Deterministic
+  only: an empty report, a report cut at the size cap, citations dropped for not being http(s), and words the caller
+  asked for in the optional `expect` argument (at most 10, 80 characters each) that the report lacks. A report that
+  passes is executed and well-formed, **not** verified true. A flagged report is still handed over whole, and the issue
+  count is logged as `delegation_checks`. The Consulting / Consulted UI is unchanged.
+- **Parallel calls.** Already provided by the harness, which runs every tool call of a turn at once. Held by tests: two
+  specialists in about one specialist's time, each reply attributed to its agent, one failure leaving the others, one
+  `max_calls` budget across simultaneous calls, and Stop sending a cancel for every call in flight. No caller-side
+  concurrency limit was added: `max_calls` bounds it.
+- **Cost.** Not reported. The reply's `metadata` has duration and steps only, and no figure is invented; per-call cost
+  needs the platform (below).
+
+### Measurements
+
+Deterministic (`tests/agent/delegation_v2_test.py`): precision/recall arithmetic over scripted decisions, parallel
+execution, failure isolation, repeated-run identity of the checked result, and delegation overhead against the bare call.
+Needs a real model (`tests/agent/scenarios/test_delegation_live.py --live`): whether the model delegates when it should
+and not when it should not (precision and recall), whether it uses the answer, the delegation rate over repeated runs,
+latency and cost per scenario. Uplift against independent execution is not measured here.
+
+## Deferred proposals (need maintainers or the platform)
+
+1. **Artifact sharing.** Not built. Proposal: a specialist returns file *handles*, never paths: `{id, name, mime, size,
+   sha256, expires}` signed with the delegation auth, bound to the caller, the end user's opaque reference and the trace.
+   Files are written by the specialist into its own `a2a-<caller>-<user>` account on the existing volume and fetched
+   by the caller once through a signed `GET /a2a/files/<id>`, never browsed. The caller validates type by content
+   (not extension) against an allowlist (pdf, png, jpeg, csv, json, docx, xlsx, pptx), enforces a size cap, copies the file
+   into the *caller's* workspace as its own, and drops the handle at expiry. A delegated run stays read-only: producing
+   a file needs a decision on whether writing to its own account counts. Needs SDK maintainer alignment on storage.
+2. **CMS discovery.** Today the CMS supplies a name and logo through `/config` (`pass_metadata`). Proposal: the same
+   record gains `delegation: {endpoint, protocol, capabilities, available}` and an org-level list of agents allowed to call
+   each other; `AgentRef` would read it as it reads the brand. Requires CMS schema and entitlement decisions.
+3. **Platform identity, shared replay store, distributed cancellation, billing and cost attribution, consent
+   management, standard A2A transport, streaming and resumable tasks.** As in "What is not done" above; none is addressed
+   here because each changes shared infrastructure.
+
 ## Files
 
 `cycls/_agent/delegation.py` (all of it: refs, auth, caller, server), `LLM.agents` / `LLM.delegable` and the

@@ -376,14 +376,14 @@ class Web:
         return self._copy(_voice={"model": model, "base_url": base_url, "api_key": api_key,
                                   "headers": dict(headers) if headers else None})
 
-    def delegation(self, auth, *, about: Optional[str] = None, max_depth: int = 2, timeout: int = 300, concurrent: int = 4):
+    def delegation(self, auth, *, about: Optional[str] = None, max_depth: int = 2, timeout: int = 300, concurrent: int = 4, capabilities: Optional[list] = None):
         """Let other agents delegate tasks to this one (docs/rfc-delegation.md): adds `POST /a2a/tasks` and the agent
         card at `/.well-known/agent-card.json`. `auth` (cycls.HMACAuth(secrets={caller: secret})) decides who may
         ask; each task runs read-only (see `LLM.delegable`) in an account of its own per caller and end user.
         `max_depth` is the longest chain it takes part in, `timeout` the most seconds a task runs, `concurrent` how
-        many run at once."""
+        many run at once. `capabilities` lists short expertise labels the agent card publishes."""
         from cycls._agent.delegation import Serving
-        return self._copy(_delegation=Serving(auth, about, max_depth, timeout, concurrent))
+        return self._copy(_delegation=Serving(auth, about, max_depth, timeout, concurrent, capabilities))
 
     def workspaces(self, create: str = "member"):
         """Enable multi-workspace mode (docs/workspaces.md): every user gets a
