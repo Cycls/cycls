@@ -173,3 +173,55 @@ test("a chat begun here is listed at once, its title shimmering while it works, 
   await waitFor(() => expect(screen.getByText("Launch plan")).toBeTruthy());   // its run over: named, and no longer shimmering
   expect(working()).toBeUndefined();
 });
+
+test("starred chats lead the panel's list, their star beside the menu, and a star on another stars it", async () => {
+  browser(true);
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  const starred: [string, unknown][] = [];
+  global.fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === "PUT") { starred.push([String(url), JSON.parse(String(init.body)).favoritedAt]); return json({}); }
+    return json(/\/chats(\?|$)/.test(String(url)) ? [
+      { id: "a", title: "Hiring", updatedAt: "2026-12-02T00:00:00Z" },
+      { id: "b", title: "Launch plan", updatedAt: "2026-12-01T00:00:00Z", favoritedAt: "2026-12-01T00:00:00Z" },
+    ] : []);
+  }) as unknown as typeof fetch;
+  const Harness = () => <Chat chat={useChat("")} config={{ name: "super" } as never} account={{ user: { id: "u_me" } } as never} />;
+  render(<Harness />);
+  await screen.findByText("Hiring");
+  const titles = () => [...document.querySelectorAll("bdi")].map((b) => b.textContent).filter((x) => x === "Hiring" || x === "Launch plan");
+  expect(titles()).toEqual(["Launch plan", "Hiring"]);   // starred first, though older
+  expect(screen.getByRole("button", { name: "Remove from favorites" }).getAttribute("aria-pressed")).toBe("true");
+  fireEvent.click(screen.getByRole("button", { name: "Add to favorites" }));
+  await waitFor(() => expect(titles()).toEqual(["Hiring", "Launch plan"]));   // both starred: newest first
+  expect(starred).toHaveLength(1);
+  expect(starred[0][0]).toContain("/chats/a");
+  expect(starred[0][1]).toBeTruthy();
+});
+
+test("Recent's filter keeps the unread alone or groups by date, remembered, and a dot says what waits", async () => {
+  browser(true);
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  localStorage.removeItem("cycls_recents");
+  const day = (n: number) => new Date(Date.now() - n * 864e5).toISOString();
+  global.fetch = vi.fn(async (url: string) => json(/\/chats(\?|$)/.test(String(url)) ? [
+    { id: "a", title: "Hiring", updatedAt: day(0), unread: true },
+    { id: "b", title: "Launch plan", updatedAt: day(1), waiting: true },
+    { id: "c", title: "Budget", updatedAt: day(40) },
+  ] : [])) as unknown as typeof fetch;
+  const Harness = () => <Chat chat={useChat("")} config={{ name: "super" } as never} account={{ user: { id: "u_me" } } as never} />;
+  render(<Harness />);
+  await screen.findByText("Hiring");
+  expect(screen.getByRole("img", { name: "Unread" })).toBeTruthy();
+  expect(screen.getByRole("img", { name: "Waiting for you" })).toBeTruthy();
+  const choose = (row: string) => { fireEvent.click(screen.getByRole("button", { name: "Filter" })); fireEvent.click(screen.getByText(row)); };
+  choose("Show");   // All → Unread: what waits on you stays
+  expect(screen.queryByText("Budget")).toBeNull();
+  expect(screen.getByText("Launch plan")).toBeTruthy();
+  choose("Show");   // back to All
+  choose("Group by");
+  expect(screen.getByText("Today")).toBeTruthy();
+  expect(screen.getByText("Yesterday")).toBeTruthy();
+  expect(screen.getByText("Budget")).toBeTruthy();
+  expect(JSON.parse(localStorage.getItem("cycls_recents")!)).toEqual({ unread: false, byDate: true });
+  localStorage.removeItem("cycls_recents");
+});

@@ -161,7 +161,8 @@ interface Queued {
 }
 
 const RAIL_ICON_W = 44;   // folded rail: icon strip only
-type ChatRow = { id: string; title: string; updatedAt: string; favoritedAt?: string; run?: string | null; team?: boolean; unread?: boolean; mention?: boolean };
+type ChatRow = { id: string; title: string; updatedAt: string; favoritedAt?: string; run?: string | null; team?: boolean; unread?: boolean; mention?: boolean;
+                 waiting?: boolean };   // a card in it waits on you: an approval, a question
 // Switching workspace remounts Chat: each one keeps what it showed — the open chat, the canvas tabs, the chat list, its
 // people — and shows it again at once when it's back, while the fresh copy loads.
 const kept = new Map<string, { chat: string | null; tabs: CanvasFile[]; active: string | null; hidden: boolean; chats: ChatRow[]; members: People["members"] }>();
@@ -1311,19 +1312,19 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
     if (!chatId || !files || !filesTab || attached) return;
     api(`/chats/${encodeURIComponent(chatId)}/files`, { silent: true }).then((r) => r.json()).then(setChatFiles).catch(() => {});
   }, [chatId, filesTab, attached, runStatus, sentFiles]);   // eslint-disable-line react-hooks/exhaustive-deps
-  // The panel as ChatGPT has its sidebar: New chat and a few places, then the chats; what is used now and then waits
+  // The panel as ChatGPT has its sidebar: New chat, Files, Routines and the team's chats, then the chats; the rest waits
   // under More. A place opens as a tab of the canvas and is lit while it is the tab in view.
   const onPage = (p: Page) => canvasShowing && canvasActive === pagePath(p);
   const places: (Place | false)[] = [
     !!account && { id: "new", icon: "plus", label: t("newChat"), onClick: () => newChat("agent"), active: isEmpty && !routineStart && !inTeam },
     has.files && { id: "files", icon: "folder", label: t("files"), onClick: () => openPage("files"), active: onPage("files") },
-    has.apps && { id: "apps", icon: "grid", label: t("apps"), onClick: () => openPage("apps"), active: onPage("apps") },
-    !!(account && connectors?.length) && { id: "connectors", icon: "link", label: t("connectors"), onClick: () => openConnectors("panel") },
     has.routines && { id: "routines", icon: "clock", label: t("routines"), onClick: () => openPage("routines"), active: onPage("routines") },
     // The team's chats, a view of their own as on the phone, counting what waits on you there
     has.team && { id: "team", icon: "users", label: t("teamChats"), badge: chats.filter((c) => c.team && (c.unread || c.mention)).length,
                   onClick: () => openPage("team"), active: onPage("team") },
     ...(more ? [
+      has.apps && { id: "apps", icon: "grid", label: t("apps"), onClick: () => openPage("apps"), active: onPage("apps") },
+      !!(account && connectors?.length) && { id: "connectors", icon: "link", label: t("connectors"), onClick: () => openConnectors("panel") },
       !!files && { id: "instructions", icon: "doc", label: t("instructions"), onClick: () => {
         openFileInCanvas("AGENT.md", t("instructions"), { writable: true });
         if (isDesktop) setRightExpanded(true); else setFilesOpen(false);   // writing wants the room
@@ -1333,7 +1334,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
       { id: "less", icon: "chevron-up", label: t("showLess"), onClick: () => setMore(false) },
     ] as (Place | false)[] : [{ id: "more", icon: "dots", label: t("more"), onClick: () => setMore(true) } as Place]),
   ];
-  const strip = places.filter((x): x is Place => !!x && ["new", "files", "apps", "routines"].includes(x.id));   // the folded panel's icons
+  const strip = places.filter((x): x is Place => !!x && ["new", "files", "routines", "team"].includes(x.id));   // the folded panel's icons
   const newChat = (kind: "agent" | "team") => {
     setChatKind(kind); setRoutineStart(false); onClear();
     if (!isDesktop) setFilesOpen(false);
@@ -2095,20 +2096,35 @@ function Places({ items }: { items: (Place | false)[] }) {
   );
 }
 
-// A place on the folded panel's strip, its name on hover.
-function StripButton({ icon, label, onClick, active }: Place) {
+// A place on the folded panel's strip, its name on hover, a dot while something waits there.
+function StripButton({ icon, label, onClick, active, badge }: Place) {
   return (
     <button onClick={onClick} aria-label={label} title={label} aria-pressed={active}
-            className={cn("flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors",
+            className={cn("relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors",
                           active ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary/80 hover:text-foreground")}>
       <Icon name={icon} className="size-4.5" strokeWidth={1.8} />
+      {!!badge && <span className="absolute end-1 top-1 size-2 rounded-full bg-[#3171F6] ring-2 ring-background" />}
     </button>
   );
 }
 
-// A list of chats as titles alone, under what starts one. The panel's: the person's own, Favorites then the rest, under
-// its places. The Team page's: the team's chats, under New team chat, as the phone has them. The rest (favorite, share,
-// rename, move, delete) is in a row's menu.
+// Chats by when they last moved, in the order they come: Today, Yesterday, the week, the month, then each month before.
+function byDay(rows: ChatRow[]): [string, ChatRow[]][] {
+  const out = new Map<string, ChatRow[]>(), now = new Date(), today = new Date(now.toDateString()).getTime();
+  for (const c of rows) {
+    const d = new Date(c.updatedAt), ago = Math.round((today - new Date(d.toDateString()).getTime()) / 864e5);
+    const key = ago <= 0 ? t("dayToday") : ago === 1 ? t("dayYesterday") : ago < 7 ? t("last7Days") : ago < 30 ? t("last30Days")
+      : d.toLocaleDateString(getLang(), { month: "long", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+    out.set(key, [...(out.get(key) ?? []), c]);
+  }
+  return [...out];
+}
+
+// A list of chats as titles alone, under what starts one. The panel's: the person's own, under a thin line and Recents,
+// whose filter shows on hover: the unread alone, or grouped by date. The Team page's: the team's chats, under New team
+// chat, as the phone has them. Starred ones lead, their star beside the row's menu; another row shows it on hover, to
+// star it. A dot holds the menu's place until hover: blue, a reply unread; amber, a card waiting on you. The rest (share,
+// rename, move, delete) is in the menu.
 function ChatsPanel({ chats, places, team, loading, activeId, onShare, onMoveToTeam, onLoad, onDelete, onRename, onToggleFavorite }: {
   chats?: ChatRow[];   // none without an account: the places alone
   places: React.ReactNode;
@@ -2125,12 +2141,14 @@ function ChatsPanel({ chats, places, team, loading, activeId, onShare, onMoveToT
   const [renaming, setRenaming] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const rowAt = useRef<DOMRect | undefined>(undefined);   // the row whose menu is open: a share opens beside it
-  const all = chats ?? [];
-  const mine = all.filter((c) => !c.team), favs = mine.filter((c) => c.favoritedAt);
-  const sections: { head: string; rows: ChatRow[]; empty?: string }[] = team
-    ? [{ head: "", rows: all.filter((c) => c.team), empty: t("noTeamChats") }]
-    : [...(favs.length ? [{ head: t("favorites"), rows: favs }] : []),
-       { head: t("chats"), rows: mine.filter((c) => !c.favoritedAt), empty: t("noChats") }];
+  const [view, setView] = useState<{ unread?: boolean; byDate?: boolean }>(() => { try { return JSON.parse(localStorage.getItem("cycls_recents") || "{}"); } catch { return {}; } });
+  const [filtering, setFiltering] = useState(false);   // the filter's menu open
+  const pick = (v: typeof view) => { setView(v); localStorage.setItem("cycls_recents", JSON.stringify(v)); };
+  const list = (chats ?? []).filter((c) => !!c.team === !!team && (team || !view.unread || c.unread || c.mention || c.waiting));
+  const starred = list.filter((c) => c.favoritedAt), rest = list.filter((c) => !c.favoritedAt);
+  // starred first, each in the list's order; grouped by date, the starred under their own name
+  const groups: [string, ChatRow[]][] = !team && view.byDate ? [[t("favorites"), starred], ...byDay(rest)] : [["", [...starred, ...rest]]];
+  const empty = t(team ? "noTeamChats" : view.unread ? "noUnread" : "noChats");
 
   const row = (s: ChatRow) => {
     const fav = !!s.favoritedAt, on = activeId === s.id;
@@ -2150,9 +2168,20 @@ function ChatsPanel({ chats, places, team, loading, activeId, onShare, onMoveToT
             <bdi>{s.title || t("untitled")}</bdi>
           </span>
         )}
-        {s.mention ? <span className="shrink-0 rounded-full bg-[#3171F6] px-1.5 text-[11px] font-semibold leading-5 text-white">@</span>
-          : s.unread && <span className="size-2 shrink-0 rounded-full bg-[#3171F6]" />}
-        <div className="relative shrink-0">
+        {s.mention && <span className="shrink-0 rounded-full bg-[#3171F6] px-1.5 text-[11px] font-semibold leading-5 text-white">@</span>}
+        <div className="relative flex shrink-0 items-center">
+          <button onClick={(e) => { e.stopPropagation(); void onToggleFavorite(s.id, !fav); }} aria-pressed={fav}
+                  aria-label={t(fav ? "removeFavorite" : "addFavorite")} title={t(fav ? "removeFavorite" : "addFavorite")}
+                  className={`size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground ${fav ? "flex" : "hidden group-hover:flex"}`}>
+            <svg viewBox="0 0 24 24" className="size-3.5" fill={fav ? "currentColor" : "none"} stroke="currentColor" strokeWidth={1.8} aria-hidden>
+              <path strokeLinejoin="round" d="M11.48 3.5a.56.56 0 011.04 0l2.12 5.11a.56.56 0 00.48.35l5.52.44c.5.04.7.66.32.99l-4.2 3.6a.56.56 0 00-.18.56l1.28 5.39a.56.56 0 01-.84.61l-4.72-2.89a.56.56 0 00-.59 0l-4.72 2.89a.56.56 0 01-.84-.61l1.28-5.39a.56.56 0 00-.18-.56l-4.2-3.6a.56.56 0 01.32-.99l5.52-.44a.56.56 0 00.48-.35z" />
+            </svg>
+          </button>
+          {(s.waiting || (s.unread && !s.mention)) && (   // in the menu's place until hover; beside it where nothing hovers
+            <span role="img" aria-label={t(s.waiting ? "waitingOnYou" : "unread")}
+                  className={cn("mx-1 size-1.5 shrink-0 rounded-full", s.waiting ? "bg-[#F5A524]" : "bg-[#3171F6]",
+                                "[@media(hover:hover)]:pointer-events-none [@media(hover:hover)]:absolute [@media(hover:hover)]:end-[11px] [@media(hover:hover)]:mx-0 [@media(hover:hover)]:group-hover:opacity-0")} />
+          )}
           <button onClick={(e) => { e.stopPropagation(); rowAt.current = e.currentTarget.closest("[aria-current], .group")?.getBoundingClientRect(); setMenuOpen(menuOpen === s.id ? null : s.id); }} aria-label={t("more")}
                   className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-all hover:bg-secondary hover:text-foreground focus-visible:opacity-100 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100">
             <Icon name="dots" className="size-4" />
@@ -2175,16 +2204,31 @@ function ChatsPanel({ chats, places, team, loading, activeId, onShare, onMoveToT
     <div dir={uiDir()} className="flex min-h-0 flex-1 flex-col">
       <div className="flex-1 overflow-y-auto pb-4">
         {places}
-        {chats && <>
+        {chats && <div className="group/recents">
           {loading && !chats.length && <LoadingBar />}
-          {sections.map(({ head, rows, empty }) => (
-            <Fragment key={head || "all"}>
-              {head ? <p className="ps-4.5 pe-3 pb-1.5 pt-5 text-sm text-muted-foreground">{head}</p> : <div className="h-2" />}
+          {team ? <div className="h-2" /> : <>
+            <div className="mx-4.5 mt-2 h-px bg-border/70" />
+            <div className="flex items-center ps-4.5 pe-3 pb-0.5 pt-2">
+              <p className="flex-1 text-sm text-muted-foreground">{t("recent")}</p>
+              <button onClick={() => setFiltering(!filtering)} aria-label={t("filter")} title={t("filter")} aria-pressed={!!(view.unread || view.byDate)}
+                      className={`flex size-7 cursor-pointer items-center justify-center rounded-md transition-all hover:bg-secondary hover:text-foreground focus-visible:opacity-100 ${
+                        view.unread || view.byDate || filtering ? "text-foreground" : "text-muted-foreground [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/recents:opacity-100"}`}>
+                <svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" aria-hidden><path d="M4 7h16M7 12h10M10 17h4" /></svg>
+              </button>
+              {filtering && <DropdownMenu onClose={() => setFiltering(false)} items={[
+                { label: t("show"), hint: t(view.unread ? "unread" : "all"), onClick: () => pick({ ...view, unread: !view.unread }) },
+                { label: t("groupBy"), hint: t(view.byDate ? "byDate" : "none"), onClick: () => pick({ ...view, byDate: !view.byDate }) },
+              ]} />}
+            </div>
+          </>}
+          {groups.map(([label, rows]) => rows.length > 0 && (
+            <Fragment key={label}>
+              {label && <p className="ps-4.5 pe-3 pb-1 pt-3 text-xs text-muted-foreground/80">{label}</p>}
               {rows.map(row)}
-              {!rows.length && !loading && empty && <p className="px-4.5 py-1 text-sm text-muted-foreground/70">{empty}</p>}
             </Fragment>
           ))}
-        </>}
+          {!list.length && !loading && <p className="px-4.5 py-1 text-sm text-muted-foreground/70">{empty}</p>}
+        </div>}
       </div>
     </div>
   );

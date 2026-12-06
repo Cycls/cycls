@@ -38,7 +38,7 @@ function formatDate(iso: string) {
     : d.toLocaleDateString(getLang(), { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
 }
 
-type MenuItem = { label: string; danger?: boolean; divider?: boolean; onClick: () => void };
+type MenuItem = { label: string; hint?: string; danger?: boolean; divider?: boolean; onClick: () => void };   // hint: its setting now, at the end
 
 // Dropdown menu (anchored under a trigger).
 // Measured against its trigger and drawn in a portal: every pane it opens from clips its own overflow,
@@ -85,6 +85,7 @@ export function DropdownMenu({ items, onClose }: { items: MenuItem[]; onClose: (
                 }`}
               >
                 {item.label}
+                {item.hint && <span className="ms-auto ps-6 text-muted-foreground">{item.hint}</span>}
               </button>
             ))}
           </div>
