@@ -44,13 +44,14 @@ const GO = "flex min-h-[52px] w-full cursor-pointer items-center justify-center 
 
 // The plans window: why it opened, one button, how to pay, then the choice of plan and what it includes. Opened by
 // an agent's limit it thanks the person first; the plan on offer is already chosen, so the button can lead.
-export function PricingCards({ payerType = "user", why, usage, agent, setup, apple, onSelect, onLater }: {
+export function PricingCards({ payerType = "user", why, usage, agent, setup, apple, planName, onSelect, onLater }: {
   payerType?: "user" | "organization";
   why?: string;              // "limit": the agent's limit opened it
   usage?: Part | null;       // that limit, for the thank-you
   agent?: string;
   setup?: Setup | null;      // Web.plans: the ways to pay, a local currency, plan words in other languages
   apple?: "live" | "lapsed"; // a person's iOS subscription: Apple's to change, or past its end until the app refreshes it
+  planName?: string;         // the plan in force, as the profile names it: Apple's note sits under it
   onSelect: () => void;      // checkout or a plan's details opened: the window steps aside
   onLater?: () => void;      // "Not now"
 }) {
@@ -59,7 +60,12 @@ export function PricingCards({ payerType = "user", why, usage, agent, setup, app
   const { user } = useUser();
   const [period, setPeriod] = useState<"month" | "annual">("month");
   const [picked, setPicked] = useState<string | null>(null);
-  if (apple === "live") return <p dir="auto" className="py-2 text-sm leading-relaxed text-muted-foreground">{t("appleManaged")}</p>;
+  if (apple === "live") return (
+    <div className="grid gap-1.5">
+      {planName && <h2 className="text-[22px] font-bold leading-tight text-foreground">{planName}</h2>}
+      <p dir="auto" className="text-sm leading-relaxed text-muted-foreground">{t("appleManaged")}</p>
+    </div>
+  );
 
   if (isLoading) {
     return (

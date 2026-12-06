@@ -1899,7 +1899,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
             </div>
             <div className="overflow-y-auto px-5 pb-5 pt-1">
               <PricingCards payerType={pricingFor} why={pricingWhy} usage={usage} agent={meta?.name || name} setup={config?.plans}
-                            apple={pricingFor === "user" ? apple : undefined}
+                            apple={pricingFor === "user" ? apple : undefined} planName={plan?.name}
                             onSelect={() => closePricing("select")} onLater={() => closePricing("not_now")} />
             </div>
           </div>
@@ -1941,7 +1941,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
         />
       )}
       {settingsOpen && account && (
-        <SettingsDialog account={account} workspace={settingsWs} onClose={() => setSettingsOpen(false)}
+        <SettingsDialog account={account} plans={config?.plans} workspace={settingsWs} onClose={() => setSettingsOpen(false)}
                         onOpenConnectors={connectors?.length ? () => { setSettingsOpen(false); openConnectors("settings"); } : undefined}
                         onOpenSkills={() => { setSettingsOpen(false); openConnectors("settings", undefined, "skills"); }} />
       )}

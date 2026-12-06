@@ -7,6 +7,7 @@ import { InlineInput, DropdownMenu } from "./files";
 import { LoadingBar } from "./loading-bar";
 import { PricingCards } from "./pricing-cards";
 import type { AccountInfo } from "./chat";
+import type { AppConfig } from "../hooks/use-chat";
 import { WsIcon, nameIn, findIn, SEARCH_FROM, type WorkspacesMenu } from "./workspace-switcher";
 import { ALL, useAllPages } from "../hooks/use-all-pages";
 import { EmojiPicker } from "./emoji-picker";
@@ -48,8 +49,9 @@ const dateLocale = () => (getLang() === "ar" ? "ar" : "en");
 const fmtDate = (d: string | Date) => new Date(d).toLocaleDateString(dateLocale(), { month: "short", day: "numeric", year: "numeric" });
 const fmtDateTime = (d: string | Date) => new Date(d).toLocaleString(dateLocale(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export function SettingsDialog({ account, workspace, onClose, onOpenConnectors, onOpenSkills }: {
+export function SettingsDialog({ account, plans, workspace, onClose, onOpenConnectors, onOpenSkills }: {
   account: AccountInfo;
+  plans?: AppConfig["plans"];   // Web.plans, for the plans Billing offers
   workspace?: string | null;   // open on this workspace's page
   onClose: () => void;
   onOpenConnectors?: () => void;
@@ -135,7 +137,7 @@ export function SettingsDialog({ account, workspace, onClose, onOpenConnectors, 
             {tab === "members" && <MembersTab isAdmin={isAdmin} />}
             {tab === "workspaces" && account.workspaces && <WorkspacesTab key={workspace ?? ""} ws={account.workspaces} open={workspace} />}
             {tab === "audit" && <AuditLog />}
-            {tab === "billing" && <BillingTab account={account} />}
+            {tab === "billing" && <BillingTab account={account} plans={plans} />}
             {tab === "security" && <SecurityTab />}
             {tab === "help" && <HelpTab />}
           </div>
@@ -1691,7 +1693,13 @@ function IdChip({ id }: { id: string }) {
 
 const money = (a?: Money) => (a ? <span dir="ltr">{a.currencySymbol}{a.amountFormatted}</span> : null);
 
-function BillingTab({ account }: { account: AccountInfo }) {
+// Billing's statuses in the person's language: a plan's, a payment's, a statement's
+const STATUS: Record<string, Parameters<typeof t>[0]> = {
+  active: "active", past_due: "pastDue", upcoming: "upcoming", ended: "ended",
+  paid: "paid", pending: "pending", failed: "failed", open: "statementOpen", closed: "statementClosed",
+};
+
+function BillingTab({ account, plans }: { account: AccountInfo; plans?: AppConfig["plans"] }) {
   const clerk = useClerk();
   const { organization } = useOrganization();
   const { user } = useUser();
@@ -1731,16 +1739,17 @@ function BillingTab({ account }: { account: AccountInfo }) {
   useEffect(() => { load(); }, [load]);
 
   const plan = account.plan;
+  const apple = account.apple === "live";   // Apple bills them: its plan and note, where billing has only its free one
   const items = (sub?.subscriptionItems ?? []) as SubItem[];
   const paid = items.filter((i) => (i.amount?.amount ?? 0) > 0);
   const shown = paid.length ? paid : items;
 
   const statusBadge = (status?: string) => status && (
     <span className={cn(
-      "rounded-full px-2 py-0.5 text-[10px] font-medium capitalize",
+      "rounded-full px-2 py-0.5 text-[10px] font-medium",
       status === "failed" || status === "past_due" ? "bg-red-500/10 text-red-500" : "bg-secondary text-foreground",
     )}>
-      {status.replace("_", " ")}
+      {STATUS[status] ? t(STATUS[status]) : status.replace("_", " ")}
     </span>
   );
 
@@ -1751,7 +1760,7 @@ function BillingTab({ account }: { account: AccountInfo }) {
           <Icon name="chevron-left" className="size-3.5 rtl:rotate-180" />
           {t("billing")}
         </button>
-        <PricingCards payerType={account.activeOrg ? "organization" : "user"} onSelect={() => setShowPlans(false)} />
+        <PricingCards payerType={account.activeOrg ? "organization" : "user"} setup={plans} apple={account.apple} onSelect={() => setShowPlans(false)} />
       </div>
     );
   }
@@ -1853,43 +1862,53 @@ function BillingTab({ account }: { account: AccountInfo }) {
     <div>
       {/* Plan */}
       <SectionLabel>{t("currentPlan")}</SectionLabel>
-      <div className="mb-4 rounded-xl border border-border bg-background/40 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="flex items-center gap-2 text-base font-semibold text-foreground">
-              {plan?.name || shown[0]?.plan?.name || "Free"}
-              {statusBadge(shown[0]?.status)}
-            </p>
-            {shown[0]?.amount && (
-              <p className="mt-0.5 text-xs text-muted-foreground" dir="ltr">
-                {shown[0].amount.currencySymbol}{shown[0].amount.amountFormatted}/{shown[0].planPeriod === "annual" ? "yr" : "mo"}
+      {apple && (
+        <div className="mb-4 rounded-xl border border-border bg-background/40 p-4">
+          <p className="text-base font-semibold text-foreground">{plan?.name}</p>
+          <p dir="auto" className="mt-1 text-xs leading-relaxed text-muted-foreground">{t("appleManaged")}</p>
+        </div>
+      )}
+      {(!apple || paid.length > 0) && (
+        <div className="mb-4 rounded-xl border border-border bg-background/40 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <p className="flex items-center gap-2 text-base font-semibold text-foreground">
+                {(apple ? shown[0]?.plan?.name : plan?.name || shown[0]?.plan?.name) || "Free"}
+                {statusBadge(shown[0]?.status)}
               </p>
-            )}
-            {shown[0]?.createdAt && (
-              <p className="mt-1 text-xs text-muted-foreground">{t("subscribedOn")} {fmtDate(shown[0].createdAt)}</p>
-            )}
-            {sub?.nextPayment && (
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                {t("nextPayment")} {fmtDate(sub.nextPayment.date)}
-                {" · "}<span dir="ltr">{sub.nextPayment.amount.currencySymbol}{sub.nextPayment.amount.amountFormatted}</span>
-              </p>
-            )}
-          </div>
-          <div className="flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center">
-            {shown.length > 0 && (
-              // Clerk's native subscription drawer — details, invoices, cancel.
-              <SubscriptionDetailsButton for={account.activeOrg ? "organization" : "user"}>
-                <button className="cursor-pointer rounded-lg border border-border px-3.5 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-secondary/60">
-                  {t("manageSubscription")}
+              {shown[0]?.amount && (
+                <p className="mt-0.5 text-xs text-muted-foreground" dir="ltr">
+                  {shown[0].amount.currencySymbol}{shown[0].amount.amountFormatted}/{shown[0].planPeriod === "annual" ? "yr" : "mo"}
+                </p>
+              )}
+              {shown[0]?.createdAt && (
+                <p className="mt-1 text-xs text-muted-foreground">{t("subscribedOn")} {fmtDate(shown[0].createdAt)}</p>
+              )}
+              {sub?.nextPayment && (
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  {t("nextPayment")} {fmtDate(sub.nextPayment.date)}
+                  {" · "}<span dir="ltr">{sub.nextPayment.amount.currencySymbol}{sub.nextPayment.amount.amountFormatted}</span>
+                </p>
+              )}
+            </div>
+            <div className="flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center">
+              {shown.length > 0 && (
+                // Clerk's native subscription drawer — details, invoices, cancel.
+                <SubscriptionDetailsButton for={account.activeOrg ? "organization" : "user"}>
+                  <button className="cursor-pointer rounded-lg border border-border px-3.5 py-1.5 text-sm font-medium text-foreground transition-colors hover:bg-secondary/60">
+                    {t("manageSubscription")}
+                  </button>
+                </SubscriptionDetailsButton>
+              )}
+              {!apple && (
+                <button onClick={() => setShowPlans(true)} className="cursor-pointer rounded-lg bg-foreground px-3.5 py-1.5 text-sm font-medium text-background transition-opacity hover:opacity-85">
+                  {t("switchPlan")}
                 </button>
-              </SubscriptionDetailsButton>
-            )}
-            <button onClick={() => setShowPlans(true)} className="cursor-pointer rounded-lg bg-foreground px-3.5 py-1.5 text-sm font-medium text-background transition-opacity hover:opacity-85">
-              {t("switchPlan")}
-            </button>
+              )}
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {loading ? <LoadingBar /> : (
         <>

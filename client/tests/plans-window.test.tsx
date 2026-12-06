@@ -77,8 +77,9 @@ describe("the plans window", () => {
 });
 
 describe("an iOS subscriber", () => {
-  it("is told Apple manages the plan, with no checkout, and the account reads the plan, marked iOS", () => {
-    render(<PricingCards setup={setup} apple="live" onSelect={() => {}} />);
+  it("is told Apple manages the plan, under its name, with no checkout, and the account reads the plan, marked iOS", () => {
+    render(<PricingCards setup={setup} apple="live" planName="Max (iOS)" onSelect={() => {}} />);
+    expect(screen.getByRole("heading", { name: "Max (iOS)" })).toBeTruthy();
     expect(screen.getByText(/managed by Apple/)).toBeTruthy();
     expect(screen.queryByRole("radio")).toBeNull();
     cleanup();
