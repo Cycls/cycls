@@ -79,6 +79,7 @@ export interface AccountInfo {
   user: UserInfo;
   plan?: PlanInfo;
   freePlan?: boolean;   // the top bar's Subscribe: billing on for this agent, the payer on a free plan
+  apple?: "live" | "lapsed";   // an iOS subscriber's Apple purchase, as their profile keeps it: in force, or past its end
   org?: { id: string; name: string } | null;
   activeOrg?: { id: string; name: string; imageUrl?: string };
   orgs?: { id: string; name: string; imageUrl: string }[];
@@ -174,7 +175,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   view?: string;   // the account, org and workspace, which `kept` is keyed by
 }) {
   const { messages, isStreaming, attached, runsEnded, runStatus, runStartedAt, chatLoading, chatId, markCard, send: onSend, retry: onRetry, connection, reconnect: onReconnect, regenerate: onRegenerate, stop: onStop, clear: onClear, listShares: onListShares, deleteShare: onDeleteShare, listChats: onListChats, loadChat: onLoadChat, deleteChat: onDeleteChat, moveToTeam: onMoveToTeam, older, loadOlder: onLoadOlder, live, react: onReact, rewrite: onRewrite, typing: onTyping, renameChat: onRenameChat, setFavorite: onSetFavorite, uploadFile, authHeaders, api, setUIHandler, setRestoreHandler } = chat;
-  const { user, plan, freePlan, org, activeOrg, orgs, onSignOut, onManageAccount, onCreateOrg, onManageOrg, onSwitchOrg, workspaces } = account ?? ({} as Partial<AccountInfo>);
+  const { user, plan, freePlan, apple, org, activeOrg, orgs, onSignOut, onManageAccount, onCreateOrg, onManageOrg, onSwitchOrg, workspaces } = account ?? ({} as Partial<AccountInfo>);
   const { name, pass_metadata: passMetadata, voice, suggestions, examples_enabled: examplesEnabled } = config ?? {};
 
   const lang = useLang();
@@ -1897,6 +1898,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
             </div>
             <div className="overflow-y-auto px-5 pb-5 pt-1">
               <PricingCards payerType={pricingFor} why={pricingWhy} usage={usage} agent={meta?.name || name} setup={config?.plans}
+                            apple={pricingFor === "user" ? apple : undefined}
                             onSelect={() => closePricing("select")} onLater={() => closePricing("not_now")} />
             </div>
           </div>

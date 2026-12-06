@@ -10,6 +10,13 @@ type Sub = { subscriptionItems?: { status?: string; plan?: { hasBaseFee?: boolea
 export const onFreePlan = (sub: Sub) =>
   !!sub && !sub.subscriptionItems?.some((i) => i.plan?.hasBaseFee && (i.status === "active" || i.status === "past_due"));
 
+// The plan the account reads as: a live one, as above, a paid one first, since billing lists an ended or upcoming one
+// beside it in no promised order.
+export const planInForce = <I extends { status?: string; plan?: { hasBaseFee?: boolean } | null }>(items?: I[]) => {
+  const live = items?.filter((i) => i.status === "active" || i.status === "past_due") ?? [];
+  return live.find((i) => i.plan?.hasBaseFee) ?? live[0];
+};
+
 export function commerceProps(plan: PlanLike, period: "month" | "annual", payerType: string, previousPlan?: string | null) {
   const charged = period === "annual" && plan.annualFee ? plan.annualFee : plan.fee;
   return {

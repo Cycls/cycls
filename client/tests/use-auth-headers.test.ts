@@ -5,13 +5,15 @@
  */
 import { renderHook } from "@testing-library/react";
 import { describe, test, expect, afterEach, vi } from "vitest";
-import { useAuthHeaders, setActiveWorkspace, fetchAuthed } from "../src/hooks/use-auth-headers";
+import { useAuthHeaders, setActiveWorkspace, setAppleEntitlement, fetchAuthed } from "../src/hooks/use-auth-headers";
+import { applePurchase } from "../src/lib/apple";
 import { useChat } from "../src/hooks/use-chat";
 
 vi.mock("../src/lib/analytics", () => ({ track: vi.fn() }));
 
 afterEach(() => {
   setActiveWorkspace(null);
+  setAppleEntitlement(null);
   vi.unstubAllGlobals();
 });
 
@@ -101,5 +103,33 @@ describe("a stale token", () => {
     vi.stubGlobal("fetch", forbidden);
     expect((await fetchAuthed("/files")).status).toBe(403);
     expect(forbidden).toHaveBeenCalledTimes(1);
+  });
+});
+
+// An iOS subscriber's purchase, as their app saves it to the profile: Apple's JWS, its payload read for the end only.
+const jws = (payload: object) => `h.${btoa(JSON.stringify(payload)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}.s`;
+
+describe("X-Apple-Entitlement header", () => {
+  test("goes with every request once set, and stops when cleared", async () => {
+    const { result } = renderHook(() => useAuthHeaders());
+    setAppleEntitlement("signed.purchase.jws");
+    expect((await result.current.authHeaders())["X-Apple-Entitlement"]).toBe("signed.purchase.jws");
+    setAppleEntitlement(null);
+    expect((await result.current.authHeaders())["X-Apple-Entitlement"]).toBeUndefined();
+  });
+
+  test("a saved purchase is live until its end, lapsed after it or once refunded, and nothing when unreadable", () => {
+    const now = Date.now();
+    expect(applePurchase(jws({ expiresDate: now + 60_000 }))?.live).toBe(true);
+    expect(applePurchase(jws({ expiresDate: now - 60_000 }))?.live).toBe(false);
+    expect(applePurchase(jws({ expiresDate: now + 60_000, revocationDate: now }))?.live).toBe(false);
+    for (const v of [undefined, "pro", { plan: "pro" }, "a.!!!.b"]) expect(applePurchase(v)).toBeNull();
+  });
+
+  test("names its plan as the iOS app does, and nothing for a product it doesn't sell", () => {
+    const end = Date.now() + 60_000;
+    expect(applePurchase(jws({ expiresDate: end, productId: "com.cycls.app.max.month" }))?.plan).toBe("Max");
+    expect(applePurchase(jws({ expiresDate: end, productId: "com.cycls.app.pro.month" }))?.plan).toBe("Pro");
+    expect(applePurchase(jws({ expiresDate: end, productId: "com.other.app.gold" }))?.plan).toBeUndefined();
   });
 });

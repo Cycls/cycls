@@ -567,6 +567,13 @@ Apple Root CA G3, checks the product and expiry, and confirms the purchase's
 `appAccountToken` binds to the authenticated user (so it can't be replayed by
 another account). A valid entitlement upgrades that request's `user.plan`.
 
+The web gets the same purchase from the person's Clerk profile: the iOS client
+saves it to `unsafe_metadata.apple` whenever it holds a newer one, and the
+browser sends it in the same header while its end date is ahead, so the plan
+holds on the web too and the plans window says Apple manages it. The person can
+edit that field, which is fine: only Apple's signature counts, and each purchase
+is checked once per server.
+
 ```python
 iap = cycls.AppleIAP(
     bundle_id="com.example.app",

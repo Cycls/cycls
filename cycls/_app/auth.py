@@ -106,6 +106,7 @@ class AppleIAP:
         self.header = header
         self.root_der = root_cert or _APPLE_ROOT.read_bytes()
 
+    @lru_cache(maxsize=256)   # a purchase is checked once per server; verify() still reads its end date every time
     def _decode(self, jws: str) -> dict:
         """Verify the JWS end-to-end and return its payload. Raises on any failure."""
         from cryptography import x509

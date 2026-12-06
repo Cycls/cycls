@@ -1858,7 +1858,7 @@ function BillingTab({ account }: { account: AccountInfo }) {
           <div>
             <p className="flex items-center gap-2 text-base font-semibold text-foreground">
               {plan?.name || shown[0]?.plan?.name || "Free"}
-              {statusBadge(shown[0]?.status || plan?.status)}
+              {statusBadge(shown[0]?.status)}
             </p>
             {shown[0]?.amount && (
               <p className="mt-0.5 text-xs text-muted-foreground" dir="ltr">

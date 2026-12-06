@@ -20,7 +20,7 @@ import { arCheckout } from "./lib/clerk-ar";
 import { useLang, setLang, t } from "./lib/i18n";
 import { toggleDark } from "./lib/utils";
 import { markSignup, detectSignup, startSignup, needsPhone, PHONE_COUNTRIES, toE164, latinDigits } from "./lib/signup";
-import { onFreePlan } from "./lib/commerce";
+import { onFreePlan, planInForce } from "./lib/commerce";
 import { accountError } from "./lib/errors";
 import { IconButton } from "./components/icon";
 import { Star } from "./components/cycls-star";
@@ -32,7 +32,8 @@ import { ContactSales } from "./components/contact-sales";
 import { useChat, AppConfig } from "./hooks/use-chat";
 import { useFiles, useRefreshOnTurnEnd } from "./hooks/use-files";
 import { useWorkspaces } from "./hooks/use-workspaces";
-import { setActiveWorkspace } from "./hooks/use-auth-headers";
+import { setActiveWorkspace, setAppleEntitlement } from "./hooks/use-auth-headers";
+import { applePurchase } from "./lib/apple";
 import { useUrlParam } from "./hooks/use-url-param";
 import { ALL, complete, useAllPages } from "./hooks/use-all-pages";
 import { usePostHogIdentify } from "./hooks/use-posthog-identify";
@@ -134,7 +135,11 @@ function ChatApp({ config, workspace, view }: { config: AppConfig | null; worksp
   const lang = useLang();
   const [sales, setSales] = useState(false);   // an organization is asked for: it is set up with our team
 
-  const subItem = subscription?.subscriptionItems?.[0];
+  const subItem = planInForce(subscription?.subscriptionItems);
+  // An iOS subscriber: the purchase their app saved to the profile goes with every request (render-time, like the
+  // token), and the plan reads as Apple's. A person's, never an organization's.
+  const apple = config?.iap && !organization ? applePurchase(user?.unsafeMetadata?.apple) : null;
+  setAppleEntitlement(apple?.live ? apple.jws : null);
   const orgSummary = organization ? {
     id: organization.id,
     name: organization.name,
@@ -240,15 +245,10 @@ function ChatApp({ config, workspace, view }: { config: AppConfig | null; worksp
       email: user?.primaryEmailAddress?.emailAddress || "",
       imageUrl: user?.imageUrl,
     },
-    plan: subItem ? {
-      name: subItem.plan.name,
-      status: subItem.status,
-      periodEnd: subItem.periodEnd,
-      canceledAt: subItem.canceledAt,
-      amount: subItem.amount,
-      planPeriod: subItem.planPeriod,
-    } : undefined,
-    freePlan: !!config?.plans && onFreePlan(subscription),   // an agent that sells plans, a payer on its free one
+    plan: apple?.live ? { name: apple.plan ? `${apple.plan} (iOS)` : t("appleSub"), paid: true }
+      : subItem ? { name: subItem.plan.name, paid: subItem.plan.hasBaseFee } : undefined,
+    freePlan: !!config?.plans && onFreePlan(subscription) && !apple?.live,   // an agent that sells plans, a payer on its free one
+    apple: apple ? (apple.live ? "live" : "lapsed") : undefined,
     org: organization ? { id: organization.id, name: organization.name } : null,
     activeOrg: organization ? { id: organization.id, name: organization.name, imageUrl: organization.imageUrl } : undefined,
     orgs: (userMemberships?.data || []).map((m) => ({ id: m.organization.id, name: m.organization.name, imageUrl: m.organization.imageUrl })),

@@ -11,13 +11,10 @@ export interface UserInfo {
   imageUrl?: string;
 }
 
+// The plan in force: one with a fee by its name (an iOS subscription's ends in "(iOS)"), a free one as Free
 export interface PlanInfo {
   name: string;
-  status: string;
-  periodEnd: Date | null;
-  canceledAt: Date | null;
-  amount?: { amountFormatted: string; currencySymbol: string };
-  planPeriod: string;
+  paid: boolean;
 }
 
 export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onCreateOrg, onManageOrg, onSwitchOrg, activeOrg, orgs, plan, onOpenPlans, at = "top-13.5 mt-2", look }: {
@@ -37,7 +34,7 @@ export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onC
 }) {
   const [open, setOpen] = useState(false);
   const [showOrgs, setShowOrgs] = useState(false);
-  const paid = !!plan && parseFloat(plan.amount?.amountFormatted ?? "0") > 0;   // a free plan reads as Free in the UI's language
+  const planName = plan?.paid ? plan.name : t("free");   // a free plan reads as Free in the UI's language
   const wide = look === "row";
   const corner = look === "strip" && !!activeOrg?.imageUrl;   // the strip has no room for two faces side by side: the person's sits on the organization's corner
 
@@ -67,7 +64,7 @@ export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onC
           <span className="min-w-0 flex-1">
             {/* beside the face in either language: the row's direction, each name kept in its own */}
             <span className="block truncate text-sm font-medium text-foreground"><bdi>{user.name || user.email}</bdi></span>
-            <span className="block truncate text-xs text-muted-foreground"><bdi>{paid ? plan!.name : t("free")}</bdi></span>
+            <span className="block truncate text-xs text-muted-foreground"><bdi>{planName}</bdi></span>
           </span>
         )}
       </button>
@@ -152,7 +149,7 @@ export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onC
                     className="flex w-full items-center justify-between px-3 py-2.5 text-sm text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors cursor-pointer"
                   >
                     {t("plans")}
-                    <span className="text-[10px] text-muted-foreground/60">{plan.name}</span>
+                    <span className="text-[10px] text-muted-foreground/60"><bdi>{planName}</bdi></span>
                   </button>
                 )}
                 <button

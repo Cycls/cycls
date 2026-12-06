@@ -41,6 +41,7 @@ class Config(BaseModel):
     affiliate: Optional[str] = None   # affiliate/referral provider key (e.g. Rewardful)
     mobile_app: Optional[dict] = None # {ios, android} store links — the phone banner
     plans: Optional[dict] = None      # the plans window: {pay, currency, words} (Web.plans)
+    iap: bool = False                 # Web.iap: the browser sends the Apple purchase the iOS app saved to the profile
     max_upload: int = 512             # per-file upload cap in MB
     workspaces: Optional[str] = None  # multi-workspace mode: None off, else team-create policy ("member"|"admin")
     volume: str = "/workspace"
@@ -527,6 +528,7 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
     app.state.runs = runs   # routers read it off the request
 
     validate = validator(auth, config.prod, iap)
+    config.iap = iap is not None
     auth = Depends(validate) if config.auth else Depends(lambda: None)
     required_auth = Depends(validate)
 

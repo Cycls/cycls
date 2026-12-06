@@ -44,12 +44,13 @@ const GO = "flex min-h-[52px] w-full cursor-pointer items-center justify-center 
 
 // The plans window: why it opened, one button, how to pay, then the choice of plan and what it includes. Opened by
 // an agent's limit it thanks the person first; the plan on offer is already chosen, so the button can lead.
-export function PricingCards({ payerType = "user", why, usage, agent, setup, onSelect, onLater }: {
+export function PricingCards({ payerType = "user", why, usage, agent, setup, apple, onSelect, onLater }: {
   payerType?: "user" | "organization";
   why?: string;              // "limit": the agent's limit opened it
   usage?: Part | null;       // that limit, for the thank-you
   agent?: string;
   setup?: Setup | null;      // Web.plans: the ways to pay, a local currency, plan words in other languages
+  apple?: "live" | "lapsed"; // a person's iOS subscription: Apple's to change, or past its end until the app refreshes it
   onSelect: () => void;      // checkout or a plan's details opened: the window steps aside
   onLater?: () => void;      // "Not now"
 }) {
@@ -58,6 +59,7 @@ export function PricingCards({ payerType = "user", why, usage, agent, setup, onS
   const { user } = useUser();
   const [period, setPeriod] = useState<"month" | "annual">("month");
   const [picked, setPicked] = useState<string | null>(null);
+  if (apple === "live") return <p dir="auto" className="py-2 text-sm leading-relaxed text-muted-foreground">{t("appleManaged")}</p>;
 
   if (isLoading) {
     return (
@@ -93,6 +95,7 @@ export function PricingCards({ payerType = "user", why, usage, agent, setup, onS
 
   return (
     <div className="grid gap-4">
+      {apple === "lapsed" && <p dir="auto" className="text-sm leading-relaxed text-muted-foreground">{t("appleRefresh")}</p>}
       <div className="grid gap-1.5">
         <h2 dir="auto" className="text-[22px] font-bold leading-tight text-foreground">
           {limited ? (agent ? t("usageThanks").replace("{agent}", agent) : t("usageThanksPlain")) : t("plansChoose")}

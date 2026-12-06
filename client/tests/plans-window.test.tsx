@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { PricingCards } from "../src/components/pricing-cards";
+import { UserMenu } from "../src/components/user-menu";
 import { setLang } from "../src/lib/i18n";
 import type { Part } from "../src/hooks/use-chat";
 
@@ -72,5 +73,25 @@ describe("the plans window", () => {
     expect(screen.getByText("الذاكرة")).toBeTruthy();
     expect(screen.getByRole("radio", { name: /برو/ })).toBeTruthy();
     expect(screen.getByRole("radio", { name: /Max/ })).toBeTruthy();   // no Arabic given: the plan's own name
+  });
+});
+
+describe("an iOS subscriber", () => {
+  it("is told Apple manages the plan, with no checkout, and the account reads the plan, marked iOS", () => {
+    render(<PricingCards setup={setup} apple="live" onSelect={() => {}} />);
+    expect(screen.getByText(/managed by Apple/)).toBeTruthy();
+    expect(screen.queryByRole("radio")).toBeNull();
+    cleanup();
+    render(<UserMenu user={{ name: "Sara", email: "sara@example.com" }} look="row" plan={{ name: "Max (iOS)", paid: true }} />);
+    expect(screen.getByText("Max (iOS)")).toBeTruthy();
+    cleanup();
+    render(<UserMenu user={{ name: "Sara", email: "sara@example.com" }} look="row" plan={{ name: "Starter", paid: false }} />);
+    expect(screen.getByText("Free")).toBeTruthy();   // a free plan, whatever billing calls it
+  });
+
+  it("past the purchase's end, is asked to open the app, and can still subscribe here", () => {
+    render(<PricingCards setup={setup} apple="lapsed" onSelect={() => {}} />);
+    expect(screen.getByText(/Open the app on your iPhone once/)).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Pro/ })).toBeTruthy();
   });
 });

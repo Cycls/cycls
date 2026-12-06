@@ -14,6 +14,13 @@ export function setActiveWorkspace(ws: string | null) {
   activeWorkspace = ws;
 }
 
+// The Apple purchase an iOS subscriber's app saved to their profile: sent as the app sends it, the server checks it.
+let appleEntitlement: string | null = null;
+
+export function setAppleEntitlement(jws: string | null) {
+  appleEntitlement = jws;
+}
+
 async function headersNow(fresh = false): Promise<Record<string, string>> {
   const h: Record<string, string> = {};
   if (getToken) {
@@ -21,6 +28,7 @@ async function headersNow(fresh = false): Promise<Record<string, string>> {
     if (token) h["Authorization"] = `Bearer ${token}`;
   }
   if (activeWorkspace) h["X-Workspace"] = activeWorkspace;
+  if (appleEntitlement) h["X-Apple-Entitlement"] = appleEntitlement;
   return h;
 }
 
