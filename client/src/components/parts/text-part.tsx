@@ -113,12 +113,13 @@ const remarkPaths = () => (tree: Node) => { linkifyPaths(tree); };
 const remarkPlugins = [[remarkGfm, { singleTilde: false }], remarkMath, remarkPaths] as const;
 
 const MemoizedMarkdownBlock = memo(
-  function MarkdownBlock({ content, onOpenFile, folder, sources, resolveMedia }: {
+  function MarkdownBlock({ content, onOpenFile, folder, sources, resolveMedia, chat }: {
     content: string;
     onOpenFile?: (path: string) => void;
     folder?: string;
     sources?: Map<string, Source>;
     resolveMedia?: (path: string) => Promise<string>;
+    chat?: boolean;
   }) {
     const closed = /\n\s*(```|~~~)\s*$/.test(content);   // a fence still streaming has no end yet
     const components = {
@@ -129,7 +130,7 @@ const MemoizedMarkdownBlock = memo(
           : lang === "flowchart" ? <FlowBlock code={code} done={closed} />
           : markdownComponents.code(props);
       },
-      img: ({ src, alt }: { src?: string; alt?: string }) => <Media src={src ?? ""} alt={alt} resolve={resolveMedia} />,
+      img: ({ src, alt }: { src?: string; alt?: string }) => <Media src={src ?? ""} alt={alt} resolve={resolveMedia} chat={chat} />,
       a({ href, children }: { href?: string; children?: React.ReactNode }) {
         const path = href && onOpenFile ? workspacePath(href, folder) : null;
         if (path) {
@@ -166,14 +167,15 @@ const MemoizedMarkdownBlock = memo(
     );
   },
   (prev, next) => prev.content === next.content && prev.onOpenFile === next.onOpenFile && prev.folder === next.folder
-    && prev.sources === next.sources && prev.resolveMedia === next.resolveMedia,
+    && prev.sources === next.sources && prev.resolveMedia === next.resolveMedia && prev.chat === next.chat,
 );
 
-export const TextPart = memo(function TextPart({ text, onOpenFile, folder, sources, resolveMedia }: {
+export const TextPart = memo(function TextPart({ text, onOpenFile, folder, sources, resolveMedia, chat }: {
   text: string;
   onOpenFile?: (path: string) => void;
   folder?: string;   // a document's own folder: its relative links are from there
   resolveMedia?: (path: string) => Promise<string>;   // workspace images and videos, fetched with credentials
+  chat?: boolean;   // a message's words: its scratch pictures and missing ones show nothing
   // Results the turn's searches returned, keyed by `urlKey`. Built once per
   // message so the identity stays stable across streamed tokens.
   sources?: Map<string, Source>;
@@ -184,7 +186,7 @@ export const TextPart = memo(function TextPart({ text, onOpenFile, folder, sourc
   return (
     <div dir={dirOf(escaped)} className="prose dark:prose-invert min-w-full">
       {blocks.map((block, index) => (
-        <MemoizedMarkdownBlock key={index} content={block} onOpenFile={onOpenFile} folder={folder} sources={sources} resolveMedia={resolveMedia} />
+        <MemoizedMarkdownBlock key={index} content={block} onOpenFile={onOpenFile} folder={folder} sources={sources} resolveMedia={resolveMedia} chat={chat} />
       ))}
     </div>
   );

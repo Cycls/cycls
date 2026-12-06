@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FilePart } from "./file-part";
+import { SCRATCH } from "./media";
 import { cn } from "../../lib/utils";
 import { t } from "../../lib/i18n";
 import type { Part } from "../../hooks/use-chat";
@@ -43,18 +44,21 @@ export function Making({ shape, label, one }: { shape?: string; label?: string; 
 }
 
 // The pictures of a message: one at its own size, several in a grid. A file opens in the canvas, as its card did.
+// The agent's scratch, and a picture whose file is gone, show nothing.
 export function Gallery({ items, resolve, onOpenFile }: {
   items: Part[];
   resolve?: (path: string) => Promise<string>;   // a workspace file → a URL this page can show
   onOpenFile?: (path: string) => void;
 }) {
-  const shots = items.map(shot);
+  const all = items.map(shot);
   const [urls, setUrls] = useState<Record<string, string>>({});
+  const [gone, setGone] = useState<string[]>([]);
   // Each file is fetched once, as it arrives — a picture made later doesn't refetch the ones before it.
   const fetched = useRef<Record<string, string>>({});
   const alive = useRef(true);
   useEffect(() => () => { alive.current = false; Object.values(fetched.current).forEach((u) => u && URL.revokeObjectURL(u)); }, []);
-  const paths = shots.flatMap((s) => (s.path ? [s.path] : [])).join("\n");
+  const drop = (key: string) => alive.current && setGone((g) => [...g, key]);
+  const paths = all.flatMap((s) => (s.path && !SCRATCH.test(s.path) ? [s.path] : [])).join("\n");
   useEffect(() => {
     if (!resolve || !paths) return;
     for (const p of paths.split("\n")) {
@@ -64,10 +68,12 @@ export function Gallery({ items, resolve, onOpenFile }: {
         if (!alive.current) return URL.revokeObjectURL(u);
         fetched.current[p] = u;
         setUrls((cur) => ({ ...cur, [p]: u }));
-      }).catch(() => {});
+      }).catch(() => drop(p));
     }
   }, [paths, resolve]);
 
+  const shots = all.filter((s) => !(s.path && SCRATCH.test(s.path)) && !gone.includes(s.path || s.src || ""));
+  if (!shots.length) return null;
   // A shared chat has no way into the workspace: its files stay cards.
   if (!resolve && shots.some((s) => s.path))
     return <>{shots.map((s, i) => (s.path ? <FilePart key={i} path={s.path} onOpen={onOpenFile} /> : null))}</>;
@@ -81,7 +87,7 @@ export function Gallery({ items, resolve, onOpenFile }: {
         const src = s.src || (s.path ? urls[s.path] : undefined);
         const look = cn("relative block overflow-hidden rounded-xl border border-border bg-secondary", one ? "w-fit max-w-full" : "aspect-square");
         const size = !one ? "size-full object-cover" : s.path ? "block max-h-80 max-w-[min(20rem,100vw_-_3rem)]" : "block max-h-[28rem] max-w-full";
-        const picture = src ? <img src={src} alt={s.caption || ""} className={size} />
+        const picture = src ? <img src={src} alt={s.caption || ""} className={size} onError={() => drop(s.path || src)} />
                             : <span className={cn("block max-w-full animate-pulse", one ? !s.shape && "h-60 w-80" : "size-full")}
                                     style={one && s.shape ? fit(s.shape) : undefined} />;
         if (s.path && onOpenFile)

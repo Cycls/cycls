@@ -56,6 +56,24 @@ describe("pictures", () => {
     expect([box().width, box().aspectRatio]).toEqual(["", "1 / 1"]);
   });
 
+  it("the agent's scratch, and a picture whose file is gone, show nothing", async () => {
+    const card = (path: string): Part => ({ type: "step", id: `${path}:file`, tool_name: "Canvas", step: path, ok: true });
+    const resolve = vi.fn(async (p: string) => { if (p.includes("gone")) throw new Error("404"); return `blob:${p}`; });
+    render(<Gallery items={[".tmp/check.png", "screenshots/gone.png", "screenshots/home.png"].map(card)} resolve={resolve} />);
+    await waitFor(() => expect(screen.getAllByRole("img").map((i) => i.getAttribute("src"))).toEqual(["blob:screenshots/home.png"]));
+    expect(document.querySelector(".animate-pulse")).toBeNull();
+    expect(resolve).not.toHaveBeenCalledWith(".tmp/check.png");
+  });
+
+  it("in a reply's words, a workspace picture is fetched; a scratch one and one that is gone show nothing", async () => {
+    const resolve = vi.fn(async (p: string) => { if (p.includes("gone")) throw new Error("404"); return `blob:${p}`; });
+    const text = "![home](screenshots/home.png)\n\n![check](.tmp/check.png)\n\n![shot](/tmp/shot.png)\n\n![old](screenshots/gone.png)";
+    render(<MessageBubble message={said([{ type: "text", text }])} resolveMedia={resolve} />);
+    await waitFor(() => expect(screen.getAllByRole("img").map((i) => i.getAttribute("src"))).toEqual(["blob:screenshots/home.png"]));
+    expect(screen.queryByText("old")).toBeNull();
+    expect(resolve.mock.calls.map(([p]) => p)).toEqual(["screenshots/home.png", "screenshots/gone.png"]);
+  });
+
   it("a shared chat, with no way into the workspace, keeps the file's card", () => {
     render(<MessageBubble message={said([{ type: "step", id: "t1:file", tool_name: "Canvas", step: "images/cat.png", ok: true }])} />);
     expect(screen.queryByRole("img")).toBeNull();

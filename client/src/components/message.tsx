@@ -30,10 +30,11 @@ import { useMemo } from "react";
 import { getLang, localStep, t } from "../lib/i18n";
 import { dirOf } from "../lib/bidi";
 
-function renderPart(part: Part, index: number, isStreaming?: boolean, onRetry?: () => void, onOpenFile?: (path: string) => void, sources?: Map<string, Source>) {
+function renderPart(part: Part, index: number, isStreaming?: boolean, onRetry?: () => void, onOpenFile?: (path: string) => void, sources?: Map<string, Source>,
+                    resolveMedia?: (path: string) => Promise<string>) {
   switch (part.type) {
     case "text":
-      return <TextPart key={index} text={part.text || ""} onOpenFile={onOpenFile} sources={sources} />;
+      return <TextPart key={index} text={part.text || ""} onOpenFile={onOpenFile} sources={sources} resolveMedia={resolveMedia} chat />;
     case "thinking":
       return (
         <div key={index} className="mb-2">
@@ -486,7 +487,7 @@ function Reply({ message, team, anchor, reactions, onReact, onReply, isStreaming
           if (group.kind === "agents") return <AgentsCard key={gi} items={group.items} />;
           return group.items.map((part, i) =>
             renderPart(part, group.startIndex + i,
-              isStreaming && group.startIndex + i === rendered.length - 1, onRetry, onOpenFile, sourceIndex));
+              isStreaming && group.startIndex + i === rendered.length - 1, onRetry, onOpenFile, sourceIndex, resolveMedia));
         })}
 
         {!isStreaming && allSources.length > 0 && <SourcesPart sources={allSources} />}
