@@ -126,10 +126,10 @@ describe("X-Apple-Entitlement header", () => {
     for (const v of [undefined, "pro", { plan: "pro" }, "a.!!!.b"]) expect(applePurchase(v)).toBeNull();
   });
 
-  test("names its plan as the iOS app does, and nothing for a product it doesn't sell", () => {
-    const end = Date.now() + 60_000;
-    expect(applePurchase(jws({ expiresDate: end, productId: "com.cycls.app.max.month" }))?.plan).toBe("Max");
-    expect(applePurchase(jws({ expiresDate: end, productId: "com.cycls.app.pro.month" }))?.plan).toBe("Pro");
-    expect(applePurchase(jws({ expiresDate: end, productId: "com.other.app.gold" }))?.plan).toBeUndefined();
+  test("names its plan as the agent names its product (Web.iap), and nothing for one it doesn't name", () => {
+    const end = Date.now() + 60_000, names = { "com.example.app.max": "Max (iOS)" };
+    expect(applePurchase(jws({ expiresDate: end, productId: "com.example.app.max" }), names)?.plan).toBe("Max (iOS)");
+    expect(applePurchase(jws({ expiresDate: end, productId: "com.example.app.gold" }), names)?.plan).toBeUndefined();
+    expect(applePurchase(jws({ expiresDate: end, productId: "com.example.app.max" }))?.plan).toBeUndefined();
   });
 });

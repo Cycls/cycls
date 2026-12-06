@@ -572,12 +572,15 @@ saves it to `unsafe_metadata.apple` whenever it holds a newer one, and the
 browser sends it in the same header while its end date is ahead, so the plan
 holds on the web too and the plans window says Apple manages it. The person can
 edit that field, which is fine: only Apple's signature counts, and each purchase
-is checked once per server.
+is checked once per server. `names` is how the web shows each product's plan, on
+the person's profile and in Billing; a product without one reads "Apple
+subscription".
 
 ```python
 iap = cycls.AppleIAP(
     bundle_id="com.example.app",
-    products={"com.example.app.pro.monthly"},
+    products={"com.example.app.pro.monthly": "u:pro"},   # each product grants its plan
+    names={"com.example.app.pro.monthly": "Pro (iOS)"},  # and the web shows it so
     namespace="<uuid the client also uses>",   # UUIDv5 namespace for appAccountToken
 )
 web = cycls.Web().auth(cycls.Clerk()).iap(iap)

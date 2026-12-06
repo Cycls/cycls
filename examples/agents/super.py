@@ -47,6 +47,8 @@ web = (
     #     bundle_id="com.cycls.app",
     #     products={"com.cycls.app.pro.month": "u:ios_pro",   # each SKU grants its own plan
     #               "com.cycls.app.max.month": "u:ios_max"},  # add/rename SKUs here, no SDK change
+    #     names={"com.cycls.app.pro.month": "Pro (iOS)",      # each plan as the web shows it
+    #            "com.cycls.app.max.month": "Max (iOS)"},
     #     namespace="<uuid the iOS client also uses>"))
     .cms(brand="https://cms.cycls.ai/agents/super", explore="https://cms.cycls.ai/agents",
          connectors="https://cms.cycls.ai/connectors")  # any CMS returning the contract JSON; token=... for private ones

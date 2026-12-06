@@ -96,12 +96,14 @@ def _b64(s: str) -> bytes:
 
 class AppleIAP:
     """Offline verification of a StoreKit 2 signed transaction (JWS) sent in a
-    header — proves the request comes from an active subscriber.
+    header — proves the request comes from an active subscriber. *names* is
+    each product's plan as the web shows it, e.g. {"<sku>": "Max (iOS)"}.
     """
     def __init__(self, bundle_id, products, namespace, plan="u:iap",
-                 header="x-apple-entitlement", root_cert: bytes | None = None):
+                 header="x-apple-entitlement", root_cert: bytes | None = None, names: dict | None = None):
         self.bundle_id = bundle_id
         self.products = dict(products) if isinstance(products, dict) else {p: plan for p in products}
+        self.names = dict(names or {})
         self.namespace = uuid.UUID(str(namespace))
         self.header = header
         self.root_der = root_cert or _APPLE_ROOT.read_bytes()

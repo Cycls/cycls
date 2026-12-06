@@ -137,8 +137,8 @@ function ChatApp({ config, workspace, view }: { config: AppConfig | null; worksp
 
   const subItem = planInForce(subscription?.subscriptionItems);
   // An iOS subscriber: the purchase their app saved to the profile goes with every request (render-time, like the
-  // token), and the plan reads as Apple's. A person's, never an organization's.
-  const apple = config?.iap && !organization ? applePurchase(user?.unsafeMetadata?.apple) : null;
+  // token), and the plan reads as the agent names its product (Web.iap). A person's, never an organization's.
+  const apple = config?.iap && !organization ? applePurchase(user?.unsafeMetadata?.apple, config.iap.names) : null;
   setAppleEntitlement(apple?.live ? apple.jws : null);
   const orgSummary = organization ? {
     id: organization.id,
@@ -245,7 +245,7 @@ function ChatApp({ config, workspace, view }: { config: AppConfig | null; worksp
       email: user?.primaryEmailAddress?.emailAddress || "",
       imageUrl: user?.imageUrl,
     },
-    plan: apple?.live ? { name: apple.plan ? `${apple.plan} (iOS)` : t("appleSub"), paid: true }
+    plan: apple?.live ? { name: apple.plan || t("appleSub"), paid: true }
       : subItem ? { name: subItem.plan.name, paid: subItem.plan.hasBaseFee } : undefined,
     freePlan: !!config?.plans && onFreePlan(subscription) && !apple?.live,   // an agent that sells plans, a payer on its free one
     apple: apple ? (apple.live ? "live" : "lapsed") : undefined,

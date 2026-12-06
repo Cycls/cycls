@@ -197,7 +197,7 @@ export interface AppConfig {
   plans?: { pay?: string[]; currency?: [string, number] | null;
             words?: Record<string, Record<string, { name?: string; description?: string }>> | null } | null;
   max_upload?: number;   // per-file upload cap in MB
-  iap?: boolean;         // Web.iap: an iOS subscriber's saved Apple purchase is sent, and their plan reads as Apple's
+  iap?: { names?: Record<string, string> } | null;   // Web.iap: an iOS subscriber's saved Apple purchase is sent, their plan named as the agent names its product
   explore_enabled?: boolean;
   explore?: { slug: string; title: string; title_ar?: string; description: string; description_ar?: string; icon_svg?: string; link: string }[] | null;
   examples_enabled?: boolean;   // curated example gallery on the empty screen (cards from GET /examples)

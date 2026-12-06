@@ -352,6 +352,22 @@ def test_config_keeps_secrets_server_side():
     assert "window.__CONFIG__" in html
 
 
+def test_config_names_apple_plans():
+    """Web.iap's names reach the browser, which says an iOS subscriber's plan as the agent names it."""
+    from fastapi.testclient import TestClient
+    from cycls._app.auth import AppleIAP
+
+    async def dummy_agent(context):
+        yield "test"
+
+    iap = AppleIAP(bundle_id="com.example.app", products={"com.example.app.max": "u:ios_max"},
+                   namespace="6ba7b810-9dad-11d1-80b4-00c04fd430c8", root_cert=b"unused",
+                   names={"com.example.app.max": "Max (iOS)"})
+    named = TestClient(web(dummy_agent, Config(public_path=THEME_PATH, auth=False), iap=iap)).get("/config").json()
+    assert named["iap"] == {"names": {"com.example.app.max": "Max (iOS)"}}
+    assert TestClient(web(dummy_agent, Config(public_path=THEME_PATH, auth=False))).get("/config").json()["iap"] is None
+
+
 def test_embedded_json_cannot_close_script_tag(tmp_path):
     """CMS/SEO text containing </script> must not break out of the inline JSON."""
     from fastapi.testclient import TestClient

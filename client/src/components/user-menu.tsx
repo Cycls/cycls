@@ -11,7 +11,7 @@ export interface UserInfo {
   imageUrl?: string;
 }
 
-// The plan in force: one with a fee by its name (an iOS subscription's ends in "(iOS)"), a free one as Free
+// The plan in force: one with a fee by its name (an iOS subscription's as the agent names it), a free one as Free
 export interface PlanInfo {
   name: string;
   paid: boolean;
