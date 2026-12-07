@@ -33,6 +33,8 @@ const ICONS = {
   folder:          "M2.25 12.75V12A2.25 2.25 0 014.5 9.75h15A2.25 2.25 0 0121.75 12v.75m-8.69-6.44l-2.12-2.12a1.5 1.5 0 00-1.06-.44H4.5A2.25 2.25 0 002.25 6v12a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9a2.25 2.25 0 00-2.25-2.25h-5.379a1.5 1.5 0 01-1.06-.44z",
   link:            "M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1",
   expand:          "M15 3.75h5.25V9m0-5.25L13.5 10.5M9 20.25H3.75V15m0 5.25L10.5 13.5",
+  favorite:        "M11.48 3.499a.562.562 0 011.04 0l2.125 5.111a.563.563 0 00.475.345l5.518.442c.499.04.701.663.321.988l-4.204 3.602a.563.563 0 00-.182.557l1.285 5.385a.562.562 0 01-.84.61l-4.725-2.885a.563.563 0 00-.586 0L6.982 20.54a.562.562 0 01-.84-.61l1.285-5.386a.562.562 0 00-.182-.557l-4.204-3.602a.563.563 0 01.321-.988l5.518-.442a.563.563 0 00.475-.345L11.48 3.5z",
+  minimize:        "M5 12h14",
   grid:            "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   collapse:        "M9.75 14.25H4.5m5.25 0v5.25m0-5.25L3.75 20.25M14.25 9.75h5.25m-5.25 0V4.5m0 5.25l6-6",
   audio:           "M2 10v3 M6 6v11 M10 3v18 M14 8v7 M18 5v13 M22 10v3",
@@ -71,6 +73,10 @@ export function Spinner({ className = "size-4" }: { className?: string }) {
 }
 
 const ICON_BTN = "text-muted-foreground hover:text-foreground hover:bg-secondary/80 rounded-lg p-2 transition-colors cursor-pointer";
+// The corner's controls (the side panel's toggle, the canvas's pill and the chip it leaves): filled as a hover fills a
+// button, glowing under the pointer
+export const FILLED = "bg-secondary/80 text-foreground transition-[background-color,box-shadow,color] duration-200 hover:bg-secondary " +
+  "hover:shadow-[0_0_16px_rgb(0_0_0/0.18)] dark:hover:shadow-[0_0_18px_rgb(255_255_255/0.2)]";
 
 export function IconButton({ name, onClick, label, className, strokeWidth }: { name: IconName; onClick: () => void; label: string; className?: string; strokeWidth?: number }) {
   return (

@@ -7,6 +7,7 @@ import { webSearchEnabled, autoApprove } from "../lib/utils";
 import { useToast } from "../lib/toast";
 import { fetchAuthed } from "./use-auth-headers";
 import { reference, calloutText } from "../lib/errors";
+import { someoneHere } from "../lib/here";
 
 // The connection as the composer's banner shows it. `held` is what waits on it: a send that never left (it
 // goes again) or a run that kept going without us (it is read back). `tries` widens the wait between attempts.
@@ -565,6 +566,7 @@ export function useChat(baseUrl: string = "") {
           body: JSON.stringify({ messages: [requestMessage],
                                  ...(webSearchEnabled() ? {} : { disabled_tools: ["WebSearch"] }),
                                  detach: true,   // we poll, and we stop through the endpoint
+                                 marks_read: true,   // a reply that ends in view is said read here (markRead), one left working is not
                                  ...(autoApprove() ? {} : { auto: false }),
                                  ...(extra?.approvals?.length ? { approvals: extra.approvals } : {}),
                                  ...(extra?.declined?.length ? { declined: extra.declined } : {}),
@@ -844,7 +846,7 @@ export function useChat(baseUrl: string = "") {
   useEffect(() => {
     if (!isTeamChat(chatId) || attached) return;
     const id = setInterval(() => {
-      if (document.visibilityState === "visible" && connRef.current.phase === "online") void pollRun(chatId!, false, true);
+      if (someoneHere() && connRef.current.phase === "online") void pollRun(chatId!, false, true);
     }, 3000);
     return () => clearInterval(id);
   }, [chatId, attached, pollRun]);
@@ -1132,6 +1134,10 @@ export function useChat(baseUrl: string = "") {
     const id = chatIdRef.current;
     if (isTeamChat(id)) api(`/chats/${encodeURIComponent(id!)}/typing`, { method: "POST", silent: true }).catch(() => {});
   }, [api]);
+  // The reply the open chat ended with, read: the list's dot goes on every device.
+  const markRead = useCallback((id: string) => {
+    api(`/chats/${encodeURIComponent(id)}/read`, { method: "POST", silent: true }).catch(() => {});
+  }, [api]);
 
   const deleteChat = useCallback(async (id: string) => {
     // Stop first: a detached run would otherwise keep working, and keep
@@ -1209,6 +1215,7 @@ export function useChat(baseUrl: string = "") {
     react,
     rewrite,
     typing,
+    markRead,
     renameChat,
     setFavorite,
     setGetToken,

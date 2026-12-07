@@ -5,7 +5,7 @@ import { track } from "../lib/analytics";
 import { viewer, workspacePeople } from "../lib/people";
 import { createPortal } from "react-dom";
 import { motion, AnimatePresence, Reorder } from "framer-motion";
-import { Icon, type IconName } from "./icon";
+import { FILLED, Icon, type IconName } from "./icon";
 import { AppIcon } from "./app-icon";
 import { LoadingBar } from "./loading-bar";
 import { DropdownMenu } from "./files";
@@ -585,7 +585,18 @@ model-viewer{width:100vw;height:100vh;background:radial-gradient(ellipse at cent
 }
 
 // Open files as tabs, docked (desktop split pane) or as the overlay drawer.
-export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand, onCloseAll, onSelectTab, onCloseTab, onReorder, onHide, onAddFile, searchFiles, apps, onAddApp, readFile, openFile, writeFile, uploadFile, deckOp, pollsFor, listFolders, fetchConnector, appData, org, onShareFile, shareLinks, railWidth = 0, reloadKey, working, designEditorUrl, designHost, videoEditor, officeEditor, onNewDesign, renderPage }: {
+// A tab's mark, as its tab shows it: its own glyph, an app's icon, an office file's, else its kind's tint. `big`: as large
+// as the icons of the bar it sits in (the top bar's).
+export function TabGlyph({ file: f, big }: { file: CanvasFile; big?: boolean }) {
+  const tint = extTint(f.name), size = big ? "size-4.5" : "size-3.5";
+  return f.glyph ? <Icon name={f.glyph} className={`${size} shrink-0`} />
+    : f.icon || f.iconSrc || f.letter ? <AppIcon app={f} className={`${size} rounded-[3px]`} textClassName="text-[13px]" />
+    : officeGlyphFor(f.name, `${size} shrink-0`) ?? (tint && <span className={`${big ? "size-2" : "size-1.5"} shrink-0 rounded-full`} style={{ backgroundColor: tint }} />);
+}
+
+const PILL = "flex h-full w-8 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-foreground/[0.08]";   // a button in the pill
+
+export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand, onSelectTab, toggleRoom, onCloseTab, onReorder, onHide, onAddFile, searchFiles, apps, onAddApp, readFile, openFile, writeFile, uploadFile, deckOp, pollsFor, listFolders, fetchConnector, appData, org, onShareFile, shareLinks, railWidth = 0, reloadKey, working, designEditorUrl, designHost, videoEditor, officeEditor, onNewDesign, renderPage }: {
   tabs: CanvasFile[];
   active: string | null;
   docked: boolean;
@@ -593,11 +604,11 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
   expanded: boolean;
   working?: string[];   // paths being written — skeleton instead of content
   onToggleExpand: () => void;
-  onCloseAll?: () => void;
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
   onReorder?: (tabs: CanvasFile[]) => void;
   onHide: () => void;
+  toggleRoom?: boolean;   // the folded side panel's toggle sits over the head's end
   onAddFile?: (path: string) => void;
   apps?: AppInfo[];
   onAddApp?: (app: AppInfo) => void;
@@ -680,11 +691,10 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
 
   const inner = file && (
     <>
-      <div className="flex h-13.5 shrink-0 items-center gap-1 border-b border-border px-2">
+      <div className={cn("flex h-13.5 shrink-0 items-center gap-1 border-b border-border ps-2", toggleRoom ? "pe-12" : "pe-2")}>
         <Reorder.Group as="div" axis="x" values={tabs} onReorder={(t) => onReorder?.(t)} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
           {tabs.map((f) => {
             const on = f.path === file.path;
-            const tint = extTint(f.name);
             return (
               <Reorder.Item
                 as="div"
@@ -697,10 +707,7 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
                   on ? "bg-secondary text-foreground font-medium" : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
                 )}
               >
-                {f.glyph ? <Icon name={f.glyph} className="size-3.5 shrink-0" />
-                  : f.icon || f.iconSrc || f.letter
-                  ? <AppIcon app={f} className="size-3.5 rounded-[3px]" textClassName="text-[13px]" />
-                  : officeGlyphFor(f.name, "size-3.5 shrink-0") ?? (tint && <span className="size-1.5 rounded-full" style={{ backgroundColor: tint }} />)}
+                <TabGlyph file={f} />
                 <span className="min-w-0 flex-1 truncate">{f.name}</span>
                 <button
                   onClick={(e) => { e.stopPropagation(); closeTab(f.path); }}
@@ -717,24 +724,18 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
                     onNewDesign={designEditorUrl ? onNewDesign : undefined} />
           )}
         </Reorder.Group>
-        <button
-          onClick={onToggleExpand}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground cursor-pointer"
-          aria-label={expanded ? t("collapse") : t("expand")}
-          title={expanded ? t("collapse") : t("expand")}
-        >
-          <Icon name={expanded ? "collapse" : "expand"} className="size-4" />
-        </button>
-        {onCloseAll && (
-          <button
-            onClick={onCloseAll}
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground cursor-pointer"
-            aria-label={t("close")}
-            title={t("close")}
-          >
-            <Icon name="x" className="size-4" />
+        {/* The canvas's own controls, in a pill filled as the side panel's toggle beside it and the chip it becomes in the top
+            bar once minimized, every tab kept as it was (a phone's comes back from its panel button). A tab's × closes that
+            tab: the canvas itself has no ×, so × always means gone */}
+        <div className={cn("flex h-8.5 shrink-0 items-center gap-0.5 rounded-lg p-0.5", FILLED)}>
+          <button onClick={onHide} className={PILL} aria-label={t("minimize")} title={t("minimize")}>
+            <Icon name="minimize" className="size-4.5" />
           </button>
-        )}
+          <button onClick={onToggleExpand} className={PILL}
+                  aria-label={expanded ? t("collapse") : t("expand")} title={expanded ? t("collapse") : t("expand")}>
+            <Icon name={expanded ? "collapse" : "expand"} className="size-4.5" />
+          </button>
+        </div>
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         {/* Every open tab stays mounted, hidden, so going back to one finds it as it was. In path order,

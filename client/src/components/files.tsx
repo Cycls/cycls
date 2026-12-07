@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { t, useLang, getLang } from "../lib/i18n";
 import { LoadingBar } from "./loading-bar";
-import { Icon, Spinner } from "./icon";
+import { Icon, Spinner, type IconName } from "./icon";
 import { ShareDialog } from "./share-dialog";
 import { Face, FileDetails } from "./file-details";
 import { FileTile } from "./parts/file-part";
@@ -38,14 +38,16 @@ function formatDate(iso: string) {
     : d.toLocaleDateString(getLang(), { month: "short", day: "numeric", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
 }
 
-type MenuItem = { label: string; hint?: string; danger?: boolean; divider?: boolean; onClick: () => void };   // hint: its setting now, at the end
+// hint: its setting now, at the end; heading: the name over a set of choices; checked: whether this is the choice made
+export type MenuItem = { label: string; icon?: IconName; hint?: string; danger?: boolean; divider?: boolean; heading?: boolean; checked?: boolean; onClick?: () => void };
 
 // Dropdown menu (anchored under a trigger).
 // Measured against its trigger and drawn in a portal: every pane it opens from clips its own overflow,
 // which used to cut the menu off at the bottom of a list and — in Arabic, where `end-0` flips — hide the
 // labels past the pane's edge. Fixed coordinates escape that, flipping above the trigger when the
 // bottom is tight and staying inside the viewport on both sides.
-export function DropdownMenu({ items, onClose }: { items: MenuItem[]; onClose: () => void }) {
+// Under what opened it, its end lined up with the opener's (start: its start, for an opener on the left)
+export function DropdownMenu({ items, onClose, align = "end" }: { items: MenuItem[]; onClose: () => void; align?: "start" | "end" }) {
   const here = useRef<HTMLSpanElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const [at, setAt] = useState<{ top: number; left: number } | null>(null);
@@ -58,7 +60,7 @@ export function DropdownMenu({ items, onClose }: { items: MenuItem[]; onClose: (
     const below = a.bottom + gap;
     setAt({
       top: below + m.height > window.innerHeight - 8 ? Math.max(8, a.top - m.height - gap) : below,
-      left: Math.min(Math.max(8, a.right - m.width), window.innerWidth - m.width - 8),
+      left: Math.min(Math.max(8, align === "start" ? a.left : a.right - m.width), window.innerWidth - m.width - 8),
     });
   }, []);
 
@@ -74,18 +76,24 @@ export function DropdownMenu({ items, onClose }: { items: MenuItem[]; onClose: (
             style={{ top: at?.top ?? 0, left: at?.left ?? 0, visibility: at ? undefined : "hidden" }}
             className="fixed z-50 min-w-[140px] rounded-lg border border-border bg-background shadow-lg py-1"
           >
-            {items.map((item) => (
+            {items.map((item, i) => item.heading ? (
+              <p key={i} className={`px-3 pb-1 pt-1.5 text-xs text-muted-foreground ${item.divider ? "mt-1 border-t border-border pt-2.5" : ""}`}>{item.label}</p>
+            ) : (
               <button
-                key={item.label}
-                onClick={(e) => { e.stopPropagation(); item.onClick(); onClose(); }}
+                key={i}
+                role={item.checked === undefined ? undefined : "menuitemradio"}
+                aria-checked={item.checked}
+                onClick={(e) => { e.stopPropagation(); item.onClick?.(); onClose(); }}
                 className={`flex w-full items-center px-3 py-1.5 text-sm transition-colors cursor-pointer ${
                   item.divider ? "mt-1 border-t border-border pt-2" : ""
                 } ${
                   item.danger ? "text-red-500 hover:bg-red-50 dark:hover:bg-red-950/20" : "text-foreground hover:bg-secondary/80"
                 }`}
               >
+                {item.icon && <Icon name={item.icon} className="me-2.5 size-4 shrink-0" strokeWidth={1.75} />}
                 {item.label}
                 {item.hint && <span className="ms-auto ps-6 text-muted-foreground">{item.hint}</span>}
+                {item.checked && <span className="ms-auto ps-6"><Icon name="check" className="size-3.5" /></span>}
               </button>
             ))}
           </div>
@@ -109,7 +117,7 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
         {items.map((item) => (
           <button
             key={item.label}
-            onClick={(e) => { e.stopPropagation(); item.onClick(); onClose(); }}
+            onClick={(e) => { e.stopPropagation(); item.onClick?.(); onClose(); }}
             className={`flex w-full items-center px-3 py-1.5 text-sm transition-colors cursor-pointer ${
               item.divider ? "mt-1 border-t border-border pt-2" : ""
             } ${

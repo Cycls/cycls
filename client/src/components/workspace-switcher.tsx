@@ -136,7 +136,8 @@ function WorkspacePanel({ workspaces, onClose }: { workspaces: WorkspacesMenu; o
 // visible without opening anything, and switching is one click instead of
 // three (avatar → Workspaces → pick).
 // Beside the agent's name, Super / Research, its list opening under it; on a phone the workspace's icon alone.
-export function WorkspaceMenu({ workspaces }: { workspaces: WorkspacesMenu }) {
+// A team workspace's people head the list, folded to their faces and how many: not in the top bar, where they were noise.
+export function WorkspaceMenu({ workspaces, people }: { workspaces: WorkspacesMenu; people?: People }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="relative">
@@ -154,7 +155,8 @@ export function WorkspaceMenu({ workspaces }: { workspaces: WorkspacesMenu }) {
           {/* Anchored to this button, not the viewport — `Popover` portals to
               document.body, which put the panel at the far edge of the page. */}
           <div className="fixed inset-0 z-[70]" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 top-full z-[80] mt-1 w-56 rounded-lg border border-border bg-background shadow-lg">
+          <div className={`absolute left-0 top-full z-[80] mt-1 rounded-lg border border-border bg-background shadow-lg ${people ? "w-64" : "w-56"}`}>
+            {people && <PeopleSection {...people} onClose={() => setOpen(false)} />}
             <WorkspacePanel workspaces={workspaces} onClose={() => setOpen(false)} />
           </div>
         </>
@@ -163,7 +165,7 @@ export function WorkspaceMenu({ workspaces }: { workspaces: WorkspacesMenu }) {
   );
 }
 
-// A team workspace's people: beside its name on a computer (`TeamPeople`), never on a phone.
+// A team workspace's people, at the top of its menu (`PeopleSection`).
 export type People = {
   members: { id: string; name: string; image?: string; you?: boolean }[];
   ws: WorkspaceInfo; onManage?: () => void;
@@ -181,15 +183,11 @@ export function Faces({ members, size = 22 }: { members: People["members"]; size
 }
 
 // The workspace's people, you first; Manage people for its admins.
-export function PeopleList({ members, ws, onManage, onClose }: People & { onClose: () => void }) {
+function PeopleList({ members, ws, onManage, onClose }: People & { onClose: () => void }) {
   return (
     <>
-      <div className="flex items-baseline justify-between gap-2 px-3 pb-1.5 pt-3">
-        <span className="truncate text-sm font-medium text-foreground">{ws.name}</span>
-        <span className="text-xs text-muted-foreground">{members.length}</span>
-      </div>
-      {ws.builtin && <div className="-mt-1 px-3 pb-1.5 text-xs text-muted-foreground">{t("everyoneInOrg")}</div>}
-      <div className="max-h-80 overflow-y-auto py-1">
+      {ws.builtin && <div className="px-3 pt-1 text-xs text-muted-foreground">{t("everyoneInOrg")}</div>}
+      <div className="max-h-60 overflow-y-auto py-1">
         {[...members.filter((m) => m.you), ...members.filter((m) => !m.you)].map((m) => (
           <div key={m.id} className="flex items-center gap-2.5 px-3 py-1.5">
             <Face c={{ by: m, at: "" }} size={26} />
@@ -208,23 +206,18 @@ export function PeopleList({ members, ws, onManage, onClose }: People & { onClos
   );
 }
 
-export function TeamPeople(people: People) {
+function PeopleSection(people: People & { onClose: () => void }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="relative max-sm:hidden">
-      <button onClick={() => setOpen((o) => !o)} aria-label={t("members")}
-              className="flex h-9 items-center gap-1.5 text-[13px] transition-opacity hover:opacity-70 cursor-pointer">
-        <Faces members={people.members} size={25} />
-        <span className="text-foreground">{people.members.length}</span>
+    <div className="overflow-hidden rounded-t-lg border-b border-border">
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open}
+              className="flex w-full cursor-pointer items-center gap-2.5 px-3 py-2 text-sm text-foreground transition-colors hover:bg-secondary/60">
+        <Faces members={people.members} size={22} />
+        <span className="flex-1 text-start">{t("members")}</span>
+        <span className="tabular-nums text-muted-foreground">{people.members.length}</span>
+        <Icon name={open ? "chevron-down" : "chevron-right"} className={`size-3.5 shrink-0 text-muted-foreground ${open ? "" : "rtl:-scale-x-100"}`} />
       </button>
-      {open && (
-        <>
-          <div className="fixed inset-0 z-[70]" onClick={() => setOpen(false)} />
-          <div className="absolute left-0 top-full z-[80] mt-1 w-72 overflow-hidden rounded-xl border border-border bg-background shadow-lg">
-            <PeopleList {...people} onClose={() => setOpen(false)} />
-          </div>
-        </>
-      )}
+      {open && <PeopleList {...people} />}
     </div>
   );
 }
