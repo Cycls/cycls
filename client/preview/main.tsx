@@ -1,0 +1,149 @@
+// A local look at the side panel: the real <Chat>, its server answered here. Not shipped; deleted once approved.
+// ?lang=en, ?space=personal (no Team), ?plan=free|pro (default: an iOS subscriber). Serve it with preview/vite.config.ts.
+import { StrictMode, useEffect, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import "../src/index.css";
+import { ToastProvider } from "../src/lib/toast";
+import { applyTheme } from "../src/lib/utils";
+import { setLang } from "../src/lib/i18n";
+import { useChat } from "../src/hooks/use-chat";
+import { useFiles } from "../src/hooks/use-files";
+import { Chat } from "../src/components/chat";
+import { account as billed, setup } from "./billing";
+
+const q = new URLSearchParams(location.search);
+const ar = q.get("lang") !== "en";
+setLang(ar ? "ar" : "en");
+applyTheme();
+const say = (a: string, e: string) => (ar ? a : e);
+const ago = (h: number) => new Date(Date.now() - h * 36e5).toISOString();
+let teamWs = q.get("space") !== "personal";
+
+let chats: { id: string; title: string; updatedAt: string; favoritedAt?: string | null; team?: boolean; unread?: boolean; mention?: boolean; waiting?: boolean }[] = [
+  { id: "c1", title: say("خطة إطلاق المنتج الجديد", "New product launch plan"), updatedAt: ago(0.3), favoritedAt: ago(1) },
+  { id: "c2", title: say("تحليل مبيعات الربع الثالث", "Q3 sales analysis"), updatedAt: ago(2), unread: true },
+  { id: "c3", title: say("عرض تقديمي للمستثمرين", "Investor pitch deck"), updatedAt: ago(5), favoritedAt: ago(30) },
+  { id: "c4", title: say("مراجعة عقد التوريد", "Supply contract review"), updatedAt: ago(26), waiting: true },
+  { id: "c5", title: say("ملخص اجتماع مجلس الإدارة", "Board meeting summary"), updatedAt: ago(30) },
+  { id: "c6", title: say("رسالة للعملاء عن التحديث الجديد", "Customer email about the update"), updatedAt: ago(50), unread: true },
+  { id: "c7", title: say("مهام الأسبوع القادم", "Next week's tasks"), updatedAt: ago(75), favoritedAt: ago(80) },
+  { id: "c8", title: say("أفكار لحملة رمضان", "Ramadan campaign ideas"), updatedAt: ago(100) },
+  { id: "c9", title: say("مقارنة عروض الموردين", "Supplier quotes compared"), updatedAt: ago(150) },
+  { id: "c10", title: say("ترجمة دليل المستخدم", "User guide translation"), updatedAt: ago(200) },
+  { id: "c11", title: say("خطة توظيف فريق المبيعات", "Sales hiring plan"), updatedAt: ago(300) },
+  { id: "c12", title: say("تقرير الأداء الشهري", "Monthly performance report"), updatedAt: ago(400) },
+  { id: "c13", title: say("ميزانية العام القادم", "Next year's budget"), updatedAt: ago(1000) },
+  { id: "c14", title: say("دراسة السوق في الرياض", "Riyadh market study"), updatedAt: ago(1100) },
+  { id: "c15", title: say("خطة المحتوى لوسائل التواصل", "Social media content plan"), updatedAt: ago(2600) },
+  { id: "team-1", title: say("اجتماع الفريق الأسبوعي", "Weekly team sync"), updatedAt: ago(1), team: true, unread: true },
+  { id: "team-2", title: say("خطة التسويق للربع القادم", "Next quarter marketing"), updatedAt: ago(20), team: true, mention: true },
+  { id: "team-3", title: say("متابعة المشاريع", "Project follow-ups"), updatedAt: ago(60), team: true },
+];
+const entries = [
+  { name: say("التقارير", "Reports"), type: "directory", size: 0, modified: ago(5),
+    edited: { by: { id: "u_khalid", name: say("خالد", "Khalid") }, at: ago(5), action: "uploaded" } },
+  { name: say("العروض التقديمية", "Decks"), type: "directory", size: 0, modified: ago(30) },
+  { name: say("خطة الإطلاق.pdf", "Launch plan.pdf"), type: "file", size: 482113, modified: ago(1),   // the agent, asked by you
+    edited: { by: { id: "u_me", name: say("محمد", "Mohammed"), you: true }, at: ago(1), agent: "Super", action: "created",
+              chat: { id: "c1", title: say("خطة إطلاق المنتج الجديد", "New product launch plan") } } },
+  { name: say("المبيعات.xlsx", "Sales.xlsx"), type: "file", size: 91234, modified: ago(3),   // a teammate, by hand
+    edited: { by: { id: "u_sara", name: say("سارة", "Sara") }, at: ago(3), action: "edited" } },
+];
+const connector = (name: string, title: string, connected: boolean) => ({
+  name, scope: "user", kind: "oauth", hint: null, connected, connected_as: connected ? "user" : null, admin: false, allowed: true, on: true,
+  org_admin: false, team: null, title: { en: title, ar: title }, description: { en: "", ar: "" }, category: { en: "", ar: "" }, story: null,
+  about: null, icon: null, prompts: [], showcase: "prompts", gallery: [], gradient: null, links: [], use_cases: [], skills: [],
+  developer: null, website: null, privacy: null, terms: null, docs: null,
+});
+
+// The server, answered here
+const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+const stream = (events: object[], done: () => void) => {
+  const enc = new TextEncoder();
+  let i = 0;
+  return new Response(new ReadableStream({ async pull(c) {
+    await new Promise((r) => setTimeout(r, 400));
+    if (i < events.length) c.enqueue(enc.encode(`data: ${JSON.stringify(events[i++])}\n\n`));
+    else { done(); c.enqueue(enc.encode("data: [DONE]\n\n")); c.close(); }
+  } }), { headers: { "Content-Type": "text/event-stream" } });
+};
+let made = 0;
+const real = window.fetch.bind(window);
+window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+  const p = url.pathname, method = init?.method ?? "GET";
+  if (url.origin !== location.origin || /^\/(@|node_modules|src|preview|__)/.test(p)) return real(input, init);
+  await new Promise((r) => setTimeout(r, 40));   // a network's round trip: the page renders its loading states, as it does live
+  if (p === "/chats") return json(chats.filter((c) => teamWs || !c.team));
+  const one = p.match(/^\/chats\/([^/]+)$/)?.[1];
+  if (one && method === "PUT") { const patch = JSON.parse(String(init?.body ?? "{}")); chats = chats.map((c) => (c.id === one ? { ...c, ...patch } : c)); return json({}); }
+  if (one && method === "DELETE") { chats = chats.filter((c) => c.id !== one); return json({}); }
+  if (one && url.searchParams.has("since")) return new Response(null, { status: 204 });   // a catch-up: nothing new, as the server says
+  if (one) {
+    const c = chats.find((x) => x.id === one);
+    return json({ title: c?.title ?? "", start: 0, next: 2, run: null, messages: c?.team
+      ? [{ role: "user", id: "m1", content: say("صباح الخير، أين وصلنا في خطة التسويق؟", "Morning! Where are we on the marketing plan?"), by: { id: "u_sara", name: say("سارة", "Sara") } }]
+      : [{ role: "user", content: c?.title ?? "" },
+         { role: "assistant", content: "", parts: [{ type: "text", text: say("هذه مسودة أولى، ويمكنني تفصيل أي جزء منها.", "Here is a first draft. I can expand any part of it.") }] }] });
+  }
+  if (p === "/chat" && method === "POST") {
+    const id = `p${++made}`, body = JSON.parse(String(init?.body ?? "{}"));
+    const last = body.messages?.at?.(-1)?.content;
+    const title = (typeof last === "string" ? last : say("محادثة جديدة", "New chat")).split(/\s+/).slice(0, 5).join(" ");
+    return stream([{ type: "chat_id", chat_id: id }, { type: "text", text: say("حاضر، ", "On it, ") }, { type: "text", text: say("هذه البداية.", "here is a start.") }],
+                  () => { chats = [{ id, title, updatedAt: new Date().toISOString() }, ...chats]; });
+  }
+  if (p === "/connectors") return json([connector("gmail", "Gmail", true), connector("github", "GitHub", false), connector("notion", "Notion", false)]);
+  if (p === "/files") return json(url.searchParams.get("path") ? [] : entries);
+  if (p.startsWith("/files-info/")) {   // a file's record: who made it and who changed it since
+    const e = entries.find((x) => x.name === decodeURIComponent(p).split("/").pop()) as { edited?: { action?: string } } | undefined;
+    const made = { by: { id: "u_me", name: say("محمد", "Mohammed"), you: true }, at: ago(50), action: "uploaded" };
+    return json(!e?.edited ? { activity: [] } : e.edited.action === "created" ? { created: e.edited, activity: [e.edited] }
+      : { created: made, edited: e.edited, activity: [e.edited, made] });
+  }
+  if (p.startsWith("/inbox")) return json({ items: [], unread: 0 });
+  return json([]);
+};
+
+const general = { id: "t-shared", name: say("عام", "General"), type: "team" as const, role: "admin", builtin: "general" };
+const people = [{ id: "u_me", name: say("محمد", "Mohammed") }, { id: "u_sara", name: say("سارة", "Sara") }, { id: "u_khalid", name: say("خالد", "Khalid") }];
+
+function Workspace({ ws, onSwitch }: { ws: string | null; onSwitch: (id: string | null) => void }) {
+  const chat = useChat("");
+  const restored = useRef(false);   // App.tsx's restore, once
+  useEffect(() => { const id = new URLSearchParams(location.search).get("id"); if (id && !restored.current) { restored.current = true; chat.loadChat(id).catch(() => {}); } }, []);
+  const f = useFiles("");
+  const files = {
+    entries: f.entries, path: f.path, loading: f.loading, onNavigate: f.list, onReload: f.reload, onUpload: f.upload, onUploadBatch: f.uploadBatch,
+    onMkdir: f.mkdir, onRename: f.rename, onDelete: f.remove, onOpenFile: f.openFile, readFile: f.readFile, writeFile: f.writeFile,
+    writeNew: f.writeNew, newDesign: f.newDesign, exportDesign: f.exportDesign, brand: f.brand, fetchVersioned: f.fetchVersioned,
+    videoEditor: f.videoEditor, officeEditor: f.officeEditor, designLive: f.designLive, listVersions: f.listVersions, versionBlob: f.versionBlob,
+    versionPreview: f.versionPreview, restoreVersion: f.restoreVersion, deckOp: f.deckOp, comments: f.comments, fetchConnector: f.fetchConnector,
+    appData: f.appData, searchFiles: f.searchFiles, recentFiles: f.recentFiles, listFolders: f.listFolders, fileInfo: f.fileInfo,
+    onListTrash: f.listTrash, onRestoreTrash: f.restoreTrash, onPurgeTrash: f.purgeTrash, onEmptyTrash: f.emptyTrash, org: null,
+  };
+  const account = {
+    user: { id: "u_me", name: people[0].name, email: "you@example.com" }, ...billed, org: null,
+    onSignOut() {}, onManageAccount() {}, onCreateOrg() {}, onManageOrg() {}, onSwitchOrg() {},
+    workspaces: { active: ws ? general : null, items: [general], canCreate: true, isOrgAdmin: true, orgMembers: people, orgMembersComplete: true,
+      onSwitch, onCreate: async () => general, onUpdate: async () => general, onDelete: async () => {}, fetchMembers: async () => [],
+      onSetMember: async () => {}, onRemoveMember: async () => {} },
+  };
+  return <Chat chat={chat} onShare={async () => `${location.origin}/s/preview`} files={files as never} account={account as never} config={{ name: "super", routines: [], plans: setup } as never} view={`u_me:${ws}`} />;
+}
+
+function Preview() {
+  const [ws, setWs] = useState<string | null>(teamWs ? general.id : null);
+  return <Workspace key={ws ?? "personal"} ws={ws} onSwitch={(id) => { teamWs = !!id; setWs(id); }} />;
+}
+
+createRoot(document.getElementById("root")!).render(<StrictMode><ToastProvider><Preview /></ToastProvider></StrictMode>);
+
+// ?tap=<label>,…: buttons pressed once the page settles, for screenshots
+const taps = q.get("tap")?.split(",") ?? [];
+setTimeout(function next() {
+  const label = taps.shift();
+  if (!label) return;
+  [...document.querySelectorAll("button")].find((b) => [b.getAttribute("aria-label"), b.textContent?.trim(), b.firstChild?.textContent].includes(label))?.click();
+  setTimeout(next, 400);
+}, 1500);
