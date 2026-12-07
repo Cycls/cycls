@@ -2,7 +2,7 @@
 API shape (`type` / `name` / `description` / `input_schema`) and registered in
 `_BUILTINS`; `build_tools` emits them as-is. User-supplied custom tools come
 through `_normalize_tool` (accepts the camelCase `inputSchema` form too)."""
-import asyncio, base64, inspect, ipaddress, json, os, pathlib, posixpath, re, socket, time, uuid
+import asyncio, base64, html, inspect, ipaddress, json, os, pathlib, posixpath, re, socket, time, uuid
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from html.parser import HTMLParser
@@ -534,6 +534,12 @@ async def _exec_bash(command, cwd, timeout=120, network=False, catalog=None):
                 f"Split the work or make it faster. What it printed:\n{out}")
     return f"{out}\n[exit {result.code} · {time.monotonic() - started:.1f}s]"
 
+def _brave_text(s):
+    """Brave's words as they read: the ones a search matched (it marks them <strong>) in bold, any other tag dropped,
+    entities as their characters. The model reads them so, and the chat's source cards draw the bold."""
+    return html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"</?strong>", "**", s or "")))
+
+
 async def _exec_web_search(inp):
     """Brave web search — one call, native-parity. Each result carries its
     clean passages (description + extra_snippets), so no second fetch is needed
@@ -565,9 +571,9 @@ async def _exec_web_search(inp):
         url = (x.get("url") or "").strip()
         if not url: continue
         rows.append({
-            "title": (x.get("title") or "").strip()[:200],
+            "title": _brave_text(x.get("title")).strip()[:200],
             "url": url,
-            "snippet": " ".join([x.get("description", ""), *x.get("extra_snippets", [])]).strip()[:400],
+            "snippet": _brave_text(" ".join([x.get("description", ""), *x.get("extra_snippets", [])])).strip()[:400],
         })
     if not rows: return f"No results for {query!r}."
     # Two channels: the model reads JSON, the client gets the same rows as a

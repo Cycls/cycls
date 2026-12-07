@@ -2067,7 +2067,7 @@ def test_mobile_app_links_reach_the_page(tmp_path):
 
 def test_the_plans_window_setup_reaches_the_page():
     """Web.plans: the ways checkout takes payment (only marks the SDK ships), a local currency at a fixed rate,
-    and plan words by slug, all in the browser's config."""
+    plan words by slug, and whether one subscription covers every agent, all in the browser's config."""
     import cycls
 
     @cycls.agent(web=cycls.Web().plans(pay=("apple_pay", "visa"), currency=("SAR", 3.75), words={"pro": {"ar": {"name": "برو"}}}),
@@ -2075,7 +2075,8 @@ def test_the_plans_window_setup_reaches_the_page():
     async def my_agent(context):
         yield "hi"
     assert my_agent.config.public()["plans"] == {"pay": ["apple_pay", "visa"], "currency": ["SAR", 3.75],
-                                                 "words": {"pro": {"ar": {"name": "برو"}}}}
+                                                 "words": {"pro": {"ar": {"name": "برو"}}}, "agents": False}
+    assert cycls.Web().plans(agents=True)._plans["agents"] is True
     with pytest.raises(ValueError, match="no mark for"):
         cycls.Web().plans(pay=("mada",))
     with pytest.raises(ValueError, match="currency"):

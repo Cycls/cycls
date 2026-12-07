@@ -17,9 +17,10 @@ const PLANS = [
     fee: usd(10000), annualFee: usd(102000), annualMonthlyFee: usd(8500), freeTrialEnabled: false,
     features: [{ id: "f2", slug: "priority_support", name: "Priority support" }] },
 ];
+let plansNow = PLANS;
 vi.mock("@clerk/react", () => ({ Show: ({ children }: { children: unknown }) => children, useUser: () => ({ user: { id: "u1" } }) }));
 vi.mock("@clerk/react/experimental", () => ({
-  usePlans: () => ({ data: PLANS, isLoading: false }),
+  usePlans: () => ({ data: plansNow, isLoading: false }),
   useSubscription: () => ({ data: null }),
   CheckoutButton: ({ children }: { children: unknown }) => children,
   SubscriptionDetailsButton: ({ children }: { children: unknown }) => children,
@@ -32,9 +33,11 @@ const setup = {
 };
 const usage: Part = { type: "usage", used: 14, limit: 14, per: "month", resets: "2026-11-01" };
 
-afterEach(() => { cleanup(); setLang("en"); });
+afterEach(() => { cleanup(); setLang("en"); plansNow = PLANS; });
 
 const plain = (s: string) => s.replace(/[\u2066-\u2069]/g, "");   // the line's parts are bidi-isolated
+// The line under the button, whole: riyals are their sign (a picture) and the word a screen reader says
+const line = (re: RegExp) => screen.getByText((_, el) => el?.tagName === "P" && re.test(plain(el.textContent || "")));
 
 describe("the plans window", () => {
   it("opened by the limit, thanks the person, and its button leads with the plan on offer", () => {
@@ -43,7 +46,7 @@ describe("the plans window", () => {
     expect(screen.getByText("Thanks for trying Super")).toBeTruthy();
     expect(screen.getByText("You've used this month's 14 free messages, and we'd love to keep going with you.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Subscribe and keep going" })).toBeTruthy();
-    expect(screen.getByText((s) => /^Pro · SAR\s?75 a month · \$20 at checkout · cancel anytime$/.test(plain(s)))).toBeTruthy();   // riyals first
+    expect(line(/^Pro · 75 riyals a month · \$20 at checkout · cancel anytime$/).querySelector("svg")).toBeTruthy();   // riyals first, by their sign
     expect(screen.getByRole("radio", { name: /Pro.*Recommended/ }).getAttribute("aria-checked")).toBe("true");
     fireEvent.click(screen.getByText("Not now"));
     expect(later).toHaveBeenCalled();
@@ -59,10 +62,25 @@ describe("the plans window", () => {
     render(<PricingCards setup={setup} onSelect={() => {}} />);
     expect(screen.getByText("Choose your plan")).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /Max/ }));
-    expect(screen.getByRole("button", { name: "Upgrade to Max" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Subscribe" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Annual/ }));
     expect(screen.getByText("Save 15%")).toBeTruthy();
-    expect(screen.getByText((s) => /^Max · SAR\s?3,825 a year · \$1,020 at checkout · cancel anytime$/.test(plain(s)))).toBeTruthy();
+    expect(line(/^Max · 3,825 riyals a year · \$1,020 at checkout · cancel anytime$/)).toBeTruthy();
+  });
+
+  it("given the agents, says beside the choice that one subscription covers them: their marks, a place for the ones to come, the plan's first three", () => {
+    plansNow = [{ ...PLANS[0], features: ["Memory", "Projects", "Connectors", "Routines"].map((name, i) => ({ id: `f${i}`, slug: name.toLowerCase(), name })) }, PLANS[1]];
+    const { rerender } = render(<PricingCards setup={setup} agents={[]} onSelect={() => {}} />);
+    expect(screen.getByText("One subscription, every agent")).toBeTruthy();   // there before the marks arrive
+    expect(screen.getByRole("img", { name: "More to come" })).toBeTruthy();
+    rerender(<PricingCards setup={setup} agents={[{ slug: "a", title: "Alpha", icon_svg: "<svg></svg>" }, { slug: "b", title: "Beta" }]} onSelect={() => {}} />);
+    expect(screen.getByRole("img", { name: "Alpha" })).toBeTruthy();   // its name shown on hover
+    expect(screen.getByText("Pro includes")).toBeTruthy();
+    expect(screen.getByText("Connectors")).toBeTruthy();
+    expect(screen.queryByText("Routines")).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: /Max/ }));
+    expect(screen.getByText("Max includes")).toBeTruthy();
+    expect(screen.getByText("Priority support")).toBeTruthy();
   });
 
   it("reads its plans in Arabic from the words it was given, and falls back to the billing provider's", () => {

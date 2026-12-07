@@ -73,7 +73,8 @@ describe("Settings' billing", () => {
     billing.items = [item("Free", 0)];
     await openBilling(person({ plan: { name: "Free", paid: false } }), { currency: ["SAR", 3.75] });
     fireEvent.click(screen.getByText("Switch plan"));
-    expect(screen.getAllByText(/SAR\s?75/).length).toBeGreaterThan(0);
+    // riyals by their sign (a picture), and the word a screen reader says
+    expect(screen.getAllByText((_, el) => el?.tagName === "BDI" && el.textContent === "75 riyals" && !!el.querySelector("svg")).length).toBeGreaterThan(0);
   });
 
   it("reads a plan's status in the person's language", async () => {

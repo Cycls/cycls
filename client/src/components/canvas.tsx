@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from "react";
-import type { OfficeEditorApi, VideoEditorApi, WriteFile } from "../hooks/use-files";
+import type { FileCheck, OfficeEditorApi, VideoEditorApi, WriteFile } from "../hooks/use-files";
+import type { TrashRow } from "./trash-view";
 import { useEscape } from "../hooks/use-escape";
 import { track } from "../lib/analytics";
 import { viewer, workspacePeople } from "../lib/people";
@@ -85,12 +86,13 @@ export function useFileContent(
 ) {
   const [content, setContent] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  const [gone, setGone] = useState(false);   // not there: deleted before it opened, or since (a 404, unlike a failure)
   const shown = useRef<string | null>(null);
   const loaded = useRef(false);   // this file has shown content — a failed refetch keeps it
 
   useEffect(() => {
-    if (!file) { setContent(null); setError(false); shown.current = null; return; }
-    if (file.content !== undefined) { setContent(file.content); setError(false); shown.current = file.path; return; }
+    if (!file) { setContent(null); setError(false); setGone(false); shown.current = null; return; }
+    if (file.content !== undefined) { setContent(file.content); setError(false); setGone(false); shown.current = file.path; return; }
     const fresh = shown.current !== file.path;
     shown.current = file.path;
     let cancelled = false;
@@ -99,7 +101,7 @@ export function useFileContent(
     // agent turn destroyed an open app, taking its scroll, its form state and any write
     // still inside the shim's debounce. Unchanged content now re-renders to the same
     // srcDoc and the frame is never touched.
-    if (fresh) { setContent(null); setError(false); loaded.current = false; }
+    if (fresh) { setContent(null); setError(false); setGone(false); loaded.current = false; }
     // Only formats we render from source fetch as text. Everything else — pdf,
     // media, spreadsheets — fetches bytes, so a binary is never handed to a
     // text renderer. Office docs fetch the server's on-demand PDF render of
@@ -121,18 +123,24 @@ export function useFileContent(
       : isComposition(kind)
       ? readFile(`${file.path}?as=player`, true)
       : isMd(kind) || isHtml(kind) || codeLang(kind) != null
-      ? readFile(file.path, file.writable)
+      ? readFile(file.path, true)
       : isPresentation(kind)
       ? readFile(`${file.path}?as=slides`, true)
-      : (isOffice(kind) ? openFile(`${file.path}?as=pdf`, true) : openFile(file.path))
+      : (isOffice(kind) ? openFile(`${file.path}?as=pdf`, true) : openFile(file.path, true))
           .then((url) => { blobUrl = url; return url; });
-    // A success clears an earlier failure; a failed refetch keeps what's shown.
-    load.then((v) => { if (!cancelled) { setContent(v); setError(false); loaded.current = true; } })
-        .catch((e) => { if (!cancelled) { if (file.writable && e?.status === 404) setContent(""); else if (!loaded.current) setError(true); } });
+    // A success clears an earlier failure; a failed refetch keeps what's shown, but a file deleted since is gone. The
+    // canvas says either in its own words, so the server's are not toasted.
+    load.then((v) => { if (!cancelled) { setContent(v); setError(false); setGone(false); loaded.current = true; } })
+        .catch((e) => {
+          if (cancelled) return;
+          const missing = e?.status === 404;
+          if (file.writable && missing) setContent("");
+          else { setGone(missing); if (missing || !loaded.current) setError(true); }
+        });
     return () => { cancelled = true; if (blobUrl) URL.revokeObjectURL(blobUrl); };
   }, [file?.path, file?.name, file?.writable, readFile, openFile, reloadKey, designAsPictures, designByEditor]);
 
-  return { content, setContent, error };
+  return { content, setContent, error, gone };
 }
 
 // Read-only body — renders a loaded file by type. `shared` tightens the html
@@ -241,6 +249,15 @@ function HtmlDoc({ file, content, shared, readFile, writeFile, listFolders, fetc
 
 // Extension tile + download/share — shown for a file with no in-browser
 // renderer, and when an Office file's PDF conversion is unavailable.
+const fileTile = (file: CanvasFile) => (
+  <>
+    <div className="flex size-16 items-center justify-center rounded-2xl bg-secondary text-xs font-bold text-muted-foreground" style={tintTile(fileKind(file))}>
+      <span style={tintLabel(fileKind(file))}>{(tileExt(fileKind(file)) || "file").slice(0, 4).toUpperCase()}</span>
+    </div>
+    <p className="text-sm font-medium text-foreground">{shownName(file.name)}</p>
+  </>
+);
+
 function NoPreviewCard({ file, onDownload, onShare, open }: {
   file: CanvasFile;
   onDownload?: () => void;
@@ -249,10 +266,7 @@ function NoPreviewCard({ file, onDownload, onShare, open }: {
 }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
-      <div className="flex size-16 items-center justify-center rounded-2xl bg-secondary text-xs font-bold text-muted-foreground" style={tintTile(fileKind(file))}>
-        <span style={tintLabel(fileKind(file))}>{(tileExt(fileKind(file)) || "file").slice(0, 4).toUpperCase()}</span>
-      </div>
-      <p className="text-sm font-medium text-foreground">{shownName(file.name)}</p>
+      {fileTile(file)}
       {!open && <p className="text-xs text-muted-foreground">{t("noPreview")}</p>}
       {(open || onDownload || onShare) && (
         <div className="mt-1 flex gap-2">
@@ -276,6 +290,34 @@ function NoPreviewCard({ file, onDownload, onShare, open }: {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+// A file deleted before its tab opened, or while it was open: said in our words, with Restore while the trash keeps it
+// (its own entry, or its folder's) and Close
+function FileGone({ file, check, onRestore, onClose }: {
+  file: CanvasFile;
+  check?: (path: string) => Promise<FileCheck>;
+  onRestore?: (row: TrashRow) => void;
+  onClose: () => void;
+}) {
+  const [row, setRow] = useState<TrashRow | null>(null);
+  useEffect(() => { check?.(file.path).then((r) => setRow(r.trash ?? null), () => {}); }, [file.path, check]);
+  return (
+    <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+      {fileTile(file)}
+      <p className="text-xs text-muted-foreground">{t("fileGone")}</p>
+      <div className="mt-1 flex gap-2">
+        {row && onRestore && (
+          <button onClick={() => onRestore(row)} className="rounded-lg bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-90 transition-opacity cursor-pointer">
+            {t("restore")}
+          </button>
+        )}
+        <button onClick={onClose} className="rounded-lg border border-border px-4 py-2 text-sm font-medium text-foreground hover:bg-secondary/80 transition-colors cursor-pointer">
+          {t("close")}
+        </button>
+      </div>
     </div>
   );
 }
@@ -466,7 +508,7 @@ export function CanvasDoc({ file, content, error, shared = false, readFile, open
     // unrenderable file.
     if (isOffice(fileKind(file)) || isDocx(fileKind(file)) || isPresentation(fileKind(file)) || isDesignEditor(fileKind(file)) || isComposition(fileKind(file)))
       return <NoPreviewCard file={file} onDownload={onDownload} onShare={onShare} />;
-    return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">Couldn't load this file.</div>;
+    return <div className="flex h-full items-center justify-center text-sm text-muted-foreground">{t("fileLoadFailed")}</div>;
   }
   // A Video composition → the sandboxed player (composition-view.tsx), never the page itself. On a
   // shared page it is a download: the share route will not serve it to be played.
@@ -596,7 +638,7 @@ export function TabGlyph({ file: f, big }: { file: CanvasFile; big?: boolean }) 
 
 const PILL = "flex h-full w-8 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-foreground/[0.08]";   // a button in the pill
 
-export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand, onSelectTab, toggleRoom, onCloseTab, onReorder, onHide, onAddFile, searchFiles, apps, onAddApp, readFile, openFile, writeFile, uploadFile, deckOp, pollsFor, listFolders, fetchConnector, appData, org, onShareFile, shareLinks, railWidth = 0, reloadKey, working, designEditorUrl, designHost, videoEditor, officeEditor, onNewDesign, renderPage }: {
+export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand, onSelectTab, toggleRoom, onCloseTab, onReorder, onHide, onAddFile, searchFiles, apps, onAddApp, checkFile, onRestoreFile, readFile, openFile, writeFile, uploadFile, deckOp, pollsFor, listFolders, fetchConnector, appData, org, onShareFile, shareLinks, railWidth = 0, reloadKey, working, designEditorUrl, designHost, videoEditor, officeEditor, onNewDesign, renderPage }: {
   tabs: CanvasFile[];
   active: string | null;
   docked: boolean;
@@ -613,6 +655,8 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
   apps?: AppInfo[];
   onAddApp?: (app: AppInfo) => void;
   searchFiles?: (q: string) => Promise<{ name: string; path: string }[]>;
+  checkFile?: (path: string) => Promise<FileCheck>;   // a tab whose file is gone: can the trash bring it back?
+  onRestoreFile?: (path: string, row: TrashRow) => Promise<string | null>;   // brought back and opened: where it is now
   readFile: (path: string) => Promise<string>;   // authed text fetch (md/html/code source)
   openFile: (path: string, silent?: boolean) => Promise<string>;    // authed blob URL (pdf / download / media)
   writeFile: WriteFile;  // overwrite (editor); binary for the .fig editor
@@ -753,6 +797,9 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
               ) : (
                 <CanvasFileView
                   file={f}
+                  checkFile={checkFile}
+                  onRestoreFile={onRestoreFile}
+                  onClose={() => onCloseTab(f.path)}
                   readFile={readFile}
                   openFile={openFile}
                   writeFile={writeFile}
@@ -1015,8 +1062,11 @@ function AddTab({ onAdd, searchFiles, apps = [], onAddApp, onNewDesign }: {
 }
 
 // Keyed by path from the parent: each open file keeps its own state.
-function CanvasFileView({ file, readFile, openFile, writeFile, uploadFile, deckOp, pollsFor, listFolders, fetchConnector, appData, org, onShareFile, shareLinks, reloadKey, designEditorUrl, designHost, videoEditor, officeEditor, onOpenFile }: {
+function CanvasFileView({ file, checkFile, onRestoreFile, onClose, readFile, openFile, writeFile, uploadFile, deckOp, pollsFor, listFolders, fetchConnector, appData, org, onShareFile, shareLinks, reloadKey, designEditorUrl, designHost, videoEditor, officeEditor, onOpenFile }: {
   file: CanvasFile;
+  checkFile?: (path: string) => Promise<FileCheck>;
+  onRestoreFile?: (path: string, row: TrashRow) => Promise<string | null>;
+  onClose: () => void;
   onOpenFile?: (path: string) => void;   // a link in a document to another workspace file
   uploadFile?: (dir: string, file: File) => Promise<void>;
   readFile: (path: string, silent?: boolean) => Promise<string>;
@@ -1041,7 +1091,7 @@ function CanvasFileView({ file, readFile, openFile, writeFile, uploadFile, deckO
   const [slotStart, setSlotStart] = useState<HTMLElement | null>(null);
   const [slotEnd, setSlotEnd] = useState<HTMLElement | null>(null);
   const headerSlots = useMemo(() => ({ start: slotStart, end: slotEnd }), [slotStart, slotEnd]);
-  const { content, setContent, error } = useFileContent(file, readFile, openFile, (reloadKey ?? 0) + bump, !designEditorUrl,
+  const { content, setContent, error, gone } = useFileContent(file, readFile, openFile, (reloadKey ?? 0) + bump, !designEditorUrl,
                                                        !!designEditorUrl && !!designHost?.fetchVersioned);
   const onReload = useCallback(() => setBump((n) => n + 1), []);
   // The agent changed this file mid-turn (a Video edit): fetch it again now, not when the turn ends.
@@ -1383,7 +1433,11 @@ function CanvasFileView({ file, readFile, openFile, writeFile, uploadFile, deckO
         {historyOpen && designHost && (
           <VersionHistory path={file.path} host={designHost} onClose={() => setHistoryOpen(false)} />
         )}
-        {editing && md && content != null && !PLAIN_MD.test(content) ? (
+        {gone ? (
+          // back where it was, it loads again here; anywhere else it opens in a tab of its own
+          <FileGone file={file} check={checkFile} onClose={onClose}
+                    onRestore={onRestoreFile && ((row) => void onRestoreFile(file.path, row).then((now) => { if (now === file.path) setBump((n) => n + 1); }))} />
+        ) : editing && md && content != null && !PLAIN_MD.test(content) ? (
           <Suspense fallback={<LoadingBar />}>
             <MdEditor value={draft} onChange={setDraft} placeholder={file.writable ? t("instructionsPlaceholder") : undefined}
                       resolveMedia={resolveMedia} upload={uploadFile && (async (f) => {

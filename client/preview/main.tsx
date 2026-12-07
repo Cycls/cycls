@@ -1,5 +1,6 @@
 // A local look at the side panel: the real <Chat>, its server answered here. Not shipped; deleted once approved.
-// ?lang=en, ?space=personal (no Team), ?plan=free|pro (default: an iOS subscriber). Serve it with preview/vite.config.ts.
+// ?lang=en, ?space=personal (no Team), ?plan=free|pro (default: an iOS subscriber), ?limit (a reply uses the last free
+// message), ?org=none (in no organization; else in two, the first in use). Serve it with preview/vite.config.ts.
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../src/index.css";
@@ -18,6 +19,13 @@ applyTheme();
 const say = (a: string, e: string) => (ar ? a : e);
 const ago = (h: number) => new Date(Date.now() - h * 36e5).toISOString();
 let teamWs = q.get("space") !== "personal";
+// A search's results as Brave sends them (the words it matched in <strong>, characters escaped), in "Riyadh market study"
+const SOURCES = [
+  { title: say("سوق التجزئة في الرياض &amp; توقعات 2027", "Riyadh&#x27;s retail market &amp; the 2027 outlook"), url: "https://www.knightfrank.com/research",
+    snippet: say("نمت مساحات <strong>التجزئة</strong> في <strong>الرياض</strong> بنسبة 8٪ خلال 2026، مع طلب متزايد على المراكز المجتمعية &quot;الصغيرة&quot;.",
+                 "<strong>Riyadh</strong> retail space grew 8% in 2026, with rising demand for &quot;community&quot; centres and a <strong>market</strong> that favours mixed use.") },
+  { title: "Saudi Vision 2030", url: "https://www.vision2030.gov.sa/en", snippet: "The <strong>Riyadh</strong> region leads non-oil growth." },
+];
 
 let chats: { id: string; title: string; updatedAt: string; favoritedAt?: string | null; team?: boolean; unread?: boolean; mention?: boolean; waiting?: boolean }[] = [
   { id: "c1", title: say("خطة إطلاق المنتج الجديد", "New product launch plan"), updatedAt: ago(0.3), favoritedAt: ago(1) },
@@ -67,7 +75,7 @@ const stream = (events: object[], done: () => void) => {
     else { done(); c.enqueue(enc.encode("data: [DONE]\n\n")); c.close(); }
   } }), { headers: { "Content-Type": "text/event-stream" } });
 };
-let made = 0;
+let made = 0, goneBack = false;
 const real = window.fetch.bind(window);
 window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = new URL(input instanceof Request ? input.url : String(input), location.href);
@@ -84,13 +92,16 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     return json({ title: c?.title ?? "", start: 0, next: 2, run: null, messages: c?.team
       ? [{ role: "user", id: "m1", content: say("صباح الخير، أين وصلنا في خطة التسويق؟", "Morning! Where are we on the marketing plan?"), by: { id: "u_sara", name: say("سارة", "Sara") } }]
       : [{ role: "user", content: c?.title ?? "" },
-         { role: "assistant", content: "", parts: [{ type: "text", text: say("هذه مسودة أولى، ويمكنني تفصيل أي جزء منها.", "Here is a first draft. I can expand any part of it.") }] }] });
+         { role: "assistant", content: "", parts: [{ type: "text", text: say("هذه مسودة أولى، ويمكنني تفصيل أي جزء منها.", "Here is a first draft. I can expand any part of it.")
+             + (one === "c14" ? say(" وهذه [المسودة القديمة](gone.md).", " Here's [the old draft](gone.md).") : "") },
+           ...(one === "c14" ? [{ type: "sources", sources: SOURCES }] : [])] }] });
   }
   if (p === "/chat" && method === "POST") {
     const id = `p${++made}`, body = JSON.parse(String(init?.body ?? "{}"));
     const last = body.messages?.at?.(-1)?.content;
     const title = (typeof last === "string" ? last : say("محادثة جديدة", "New chat")).split(/\s+/).slice(0, 5).join(" ");
-    return stream([{ type: "chat_id", chat_id: id }, { type: "text", text: say("حاضر، ", "On it, ") }, { type: "text", text: say("هذه البداية.", "here is a start.") }],
+    return stream([{ type: "chat_id", chat_id: id }, { type: "text", text: say("حاضر، ", "On it, ") }, { type: "text", text: say("هذه البداية.", "here is a start.") },
+                   ...(q.has("limit") ? [{ type: "usage", used: 14, limit: 14, per: "month", resets: "2027-01-01" }] : [])],   // ?limit: the free messages run out
                   () => { chats = [{ id, title, updatedAt: new Date().toISOString() }, ...chats]; });
   }
   if (p === "/connectors") return json([connector("gmail", "Gmail", true), connector("github", "GitHub", false), connector("notion", "Notion", false)]);
@@ -101,14 +112,23 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     return json(!e?.edited ? { activity: [] } : e.edited.action === "created" ? { created: e.edited, activity: [e.edited] }
       : { created: made, edited: e.edited, activity: [e.edited, made] });
   }
+  // gone.md: deleted since "Riyadh market study" named it, in the trash until restored (?file=gone.md opens its tab)
+  if (p.startsWith("/files-check/")) return json(decodeURIComponent(p.slice(13)) !== "gone.md" || goneBack ? { exists: true }
+    : { exists: false, trash: { id: "t1", path: "gone.md", kind: "file", by: "user", deleted_at: ago(2) } });
+  if (p === "/trash/t1/restore") { goneBack = true; return json({ ok: true, path: "gone.md" }); }
+  if (p === "/files/gone.md") return goneBack ? new Response(say("# المسودة القديمة\n\nعادت من سلة المحذوفات.", "# The old draft\n\nBack from the trash."))
+    : new Response(JSON.stringify({ detail: "File not found" }), { status: 404 });
   if (p.startsWith("/inbox")) return json({ items: [], unread: 0 });
+  if (p === "/explore") return real("https://cms.cycls.ai/agents");   // the real list: one subscription covers them
   return json([]);
 };
 
 const general = { id: "t-shared", name: say("عام", "General"), type: "team" as const, role: "admin", builtin: "general" };
 const people = [{ id: "u_me", name: say("محمد", "Mohammed") }, { id: "u_sara", name: say("سارة", "Sara") }, { id: "u_khalid", name: say("خالد", "Khalid") }];
 
-function Workspace({ ws, onSwitch }: { ws: string | null; onSwitch: (id: string | null) => void }) {
+const ORGS = q.get("org") === "none" ? [] : [{ id: "org_1", name: say("شركة الريادة", "Acme Inc"), imageUrl: "" }, { id: "org_2", name: say("مؤسسة النخبة", "Northwind"), imageUrl: "" }];
+
+function Workspace({ ws, onSwitch, org, onSwitchOrg }: { ws: string | null; onSwitch: (id: string | null) => void; org: string | null; onSwitchOrg: (id: string | null) => void }) {
   const chat = useChat("");
   const restored = useRef(false);   // App.tsx's restore, once
   useEffect(() => { const id = new URLSearchParams(location.search).get("id"); if (id && !restored.current) { restored.current = true; chat.loadChat(id).catch(() => {}); } }, []);
@@ -119,22 +139,25 @@ function Workspace({ ws, onSwitch }: { ws: string | null; onSwitch: (id: string 
     writeNew: f.writeNew, newDesign: f.newDesign, exportDesign: f.exportDesign, brand: f.brand, fetchVersioned: f.fetchVersioned,
     videoEditor: f.videoEditor, officeEditor: f.officeEditor, designLive: f.designLive, listVersions: f.listVersions, versionBlob: f.versionBlob,
     versionPreview: f.versionPreview, restoreVersion: f.restoreVersion, deckOp: f.deckOp, comments: f.comments, fetchConnector: f.fetchConnector,
-    appData: f.appData, searchFiles: f.searchFiles, recentFiles: f.recentFiles, listFolders: f.listFolders, fileInfo: f.fileInfo,
+    appData: f.appData, searchFiles: f.searchFiles, recentFiles: f.recentFiles, listFolders: f.listFolders, fileInfo: f.fileInfo, checkFile: f.checkFile,
     onListTrash: f.listTrash, onRestoreTrash: f.restoreTrash, onPurgeTrash: f.purgeTrash, onEmptyTrash: f.emptyTrash, org: null,
   };
   const account = {
     user: { id: "u_me", name: people[0].name, email: "you@example.com" }, ...billed, org: null,
-    onSignOut() {}, onManageAccount() {}, onCreateOrg() {}, onManageOrg() {}, onSwitchOrg() {},
-    workspaces: { active: ws ? general : null, items: [general], canCreate: true, isOrgAdmin: true, orgMembers: people, orgMembersComplete: true,
+    onSignOut() {}, onManageAccount() {}, onCreateOrg() {}, onManageOrg() {}, onSwitchOrg,
+    activeOrg: org ? { ...ORGS.find((o) => o.id === org)!, role: "org:admin" } : undefined, orgs: ORGS,
+    workspaces: org ? { active: ws ? general : null, items: [general], canCreate: true, isOrgAdmin: true, orgMembers: people, orgMembersComplete: true,
       onSwitch, onCreate: async () => general, onUpdate: async () => general, onDelete: async () => {}, fetchMembers: async () => [],
-      onSetMember: async () => {}, onRemoveMember: async () => {} },
+      onSetMember: async () => {}, onRemoveMember: async () => {} } : undefined,
   };
   return <Chat chat={chat} onShare={async () => `${location.origin}/s/preview`} files={files as never} account={account as never} config={{ name: "super", routines: [], plans: setup } as never} view={`u_me:${ws}`} />;
 }
 
 function Preview() {
-  const [ws, setWs] = useState<string | null>(teamWs ? general.id : null);
-  return <Workspace key={ws ?? "personal"} ws={ws} onSwitch={(id) => { teamWs = !!id; setWs(id); }} />;
+  const [org, setOrg] = useState<string | null>(ORGS[0]?.id ?? null);
+  const [ws, setWs] = useState<string | null>(teamWs && org ? general.id : null);
+  const onSwitch = (id: string | null) => { teamWs = !!id; setWs(id); };
+  return <Workspace key={`${org}:${ws ?? "personal"}`} ws={ws} onSwitch={onSwitch} org={org} onSwitchOrg={(id) => { setOrg(id); if (!id) onSwitch(null); }} />;
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><ToastProvider><Preview /></ToastProvider></StrictMode>);

@@ -346,18 +346,22 @@ class Web:
                 raise ValueError(f"not a store link: {v!r}")
         return self._copy(_mobile_app=links or None)
 
-    def plans(self, *, pay=(), currency=None, words=None):
+    def plans(self, *, pay=(), currency=None, words=None, agents=False):
         """How the plans window shows what checkout sells. `pay`: the ways checkout takes payment, shown
         under its button as each brand's official mark, in this order: "apple_pay", "google_pay", "visa",
         "mastercard". List only what it takes. `currency`: ("SAR", 3.75) shows each price also in a local
         currency, at that fixed rate. `words`: names, one-liners and features in other languages, by the
-        billing provider's slug for each plan and feature: {"pro": {"ar": {"name": "برو", "description": ...}}}."""
+        billing provider's slug for each plan and feature: {"pro": {"ar": {"name": "برو", "description": ...}}}.
+        `agents`: True when one subscription covers every agent in the explore menu (they share one billing
+        account): beside the choice the window shows their marks, each named on hover, a place for the ones
+        to come, and the first three features of the plan chosen."""
         unknown = set(pay) - PAY_MARKS
         if unknown:
             raise ValueError(f"no mark for {sorted(unknown)}; known: {sorted(PAY_MARKS)}")
         if currency is not None and not (isinstance(currency[0], str) and len(currency[0]) == 3 and currency[1] > 0):
             raise ValueError(f'currency is ("SAR", 3.75): a code and a positive rate; got {currency!r}')
-        return self._copy(_plans={"pay": list(pay), "currency": list(currency) if currency else None, "words": words or None})
+        return self._copy(_plans={"pay": list(pay), "currency": list(currency) if currency else None, "words": words or None,
+                                  "agents": bool(agents)})
 
     def voice(self, model, *, base_url: Optional[str] = None, api_key: Optional[str] = None,
               headers: Optional[dict] = None):

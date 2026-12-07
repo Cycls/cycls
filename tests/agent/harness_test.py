@@ -511,6 +511,20 @@ def test_web_search_formats_passages(monkeypatch):
     assert out["_ui"] == {"type": "sources", "sources": model["results"]}
 
 
+def test_web_search_reads_brave_marks_as_markdown(monkeypatch):
+    """Brave marks the words a search matched <strong> and escapes characters: the model and the source card get
+    the words in bold, entities as their characters."""
+    import httpx
+    from cycls._agent.tools import _exec_web_search
+    monkeypatch.setenv("BRAVE_API_KEY", "x")
+    _FakeClient.resp = _FakeResp(data={"web": {"results": [
+        {"title": "Riyal &amp; co", "url": "http://a", "description": "The <strong>Saudi</strong> riyal&#x27;s <em>new</em> sign"}]}})
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeClient)
+    row = asyncio.run(_exec_web_search({"query": "saudi"}))["_ui"]["sources"][0]
+    assert row["title"] == "Riyal & co"
+    assert row["snippet"] == "The **Saudi** riyal's new sign"
+
+
 def test_web_search_drops_rows_without_a_url(monkeypatch):
     """A citation chip is a link; a row with no URL can't become one. If none
     of them can, that's 'no results', not an empty chip row."""

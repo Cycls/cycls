@@ -76,6 +76,7 @@ function filesPanelProps(f: ReturnType<typeof useFiles>, withShare: boolean, org
     recentFiles: f.recentFiles,
     listFolders: f.listFolders,
     fileInfo: f.fileInfo,
+    checkFile: f.checkFile,
     onShareFile: withShare ? (p: string, audience: string) => f.shareFile(p, audience, author) : undefined,
     onListTrash: f.listTrash,
     onRestoreTrash: f.restoreTrash,
@@ -250,7 +251,7 @@ function ChatApp({ config, workspace, view }: { config: AppConfig | null; worksp
     freePlan: !!config?.plans && onFreePlan(subscription) && !apple?.live,   // an agent that sells plans, a payer on its free one
     apple: apple ? (apple.live ? "live" : "lapsed") : undefined,
     org: organization ? { id: organization.id, name: organization.name } : null,
-    activeOrg: organization ? { id: organization.id, name: organization.name, imageUrl: organization.imageUrl } : undefined,
+    activeOrg: organization ? { id: organization.id, name: organization.name, imageUrl: organization.imageUrl, role: membership?.role } : undefined,
     orgs: (userMemberships?.data || []).map((m) => ({ id: m.organization.id, name: m.organization.name, imageUrl: m.organization.imageUrl })),
     onSignOut: () => signOut(),
     onManageAccount: () => clerk.openUserProfile(),

@@ -2,6 +2,7 @@ import { render, screen, act, cleanup, waitFor, fireEvent, within } from "@testi
 import { test, expect, afterEach, vi } from "vitest";
 import { useChat, type ChatApi } from "../src/hooks/use-chat";
 import { Chat } from "../src/components/chat";
+import { ToastProvider } from "../src/lib/toast";
 
 // The chat view, rendered whole. A long chat opens on its newest page: it shows before its pictures arrive, and reaching
 // the top reads the page before. A team workspace's people sit at the top of every chat on a computer, and who is
@@ -392,4 +393,29 @@ test("the open chat's reply is said read for every device, and a run begun in it
   expect(screen.queryByRole("img", { name: "Waiting for you" })).toBeNull();
   expect(screen.getAllByRole("img", { name: "Unread" })).toHaveLength(1);   // Hiring's: the open chat's was read
   expect(posts.find(([u]) => /\/chat(\?|$)/.test(u))?.[1]).toMatchObject({ marks_read: true });
+});
+
+test("a chat's link to a file deleted since opens no canvas but says so, and Restore brings the file back and opens it", async () => {
+  browser(true);
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+  global.fetch = vi.fn(async (url: string) => json(String(url).includes("/chats/c1") ? { title: "Plan", start: 0, next: 2, run: null, messages: [
+    { role: "user", content: "the plan" }, { role: "assistant", content: "", parts: [{ type: "text", text: "Here's [the old draft](gone.md)." }] }] } : [])) as unknown as typeof fetch;
+  const row = { id: "t1", path: "gone.md", kind: "file", by: "user", deleted_at: "2026-12-01T00:00:00Z" };
+  let back = false;
+  const files = { entries: [], path: "", onNavigate() {}, onReload() {}, onListTrash: async () => [], readFile: async () => "# Back", onOpenFile: async () => "",
+                  checkFile: vi.fn(async () => (back ? { exists: true } : { exists: false, trash: row })),
+                  onRestoreTrash: vi.fn(async () => { back = true; return "gone.md"; }) };
+  let chat!: ChatApi;
+  const Harness = () => { chat = useChat(""); return (
+    <ToastProvider><Chat chat={chat} config={{ name: "super", routines: [] } as never} files={files as never} account={{ user: { id: "u_me" } } as never} /></ToastProvider>); };
+  render(<Harness />);
+  act(() => { void chat.loadChat("c1"); });
+  fireEvent.click(await screen.findByText("the old draft"));
+  expect(await screen.findByText("This file no longer exists")).toBeTruthy();
+  expect(files.checkFile).toHaveBeenCalledWith("gone.md");
+  expect(screen.queryByText("gone.md")).toBeNull();   // no canvas tab for it
+  fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+  expect((await screen.findAllByText("gone.md")).length).toBeGreaterThan(0);   // back, and open
+  expect(files.onRestoreTrash).toHaveBeenCalledWith("t1", "file", "gone_file");
 });

@@ -135,6 +135,21 @@ describe("a source's chip", () => {
     for (const words of ["In force", "Unless the contract specifies compensation…", "As amended by M/46"]) expect(screen.getByText(words)).toBeTruthy();
   });
 
+  it("draws what a search or a tool said as the chat's markdown: matched words bold, entities their characters, a link its words", () => {
+    render(<SourceChip source={{ title: "Riyal &amp; co", url: "https://a.sa/x", snippet: "The <strong>Saudi</strong> riyal&#x27;s **new** sign" }} />);
+    fireEvent.mouseEnter(screen.getByRole("link"));
+    const card = () => document.querySelector("[data-source-card]")!;
+    expect(screen.getByText("Riyal & co")).toBeTruthy();
+    expect([...card().querySelectorAll("strong")].map((b) => b.textContent)).toEqual(["Saudi", "new"]);
+    expect(card().textContent).not.toMatch(/<|\*\*|&#/);
+    cleanup();
+    render(<SourceChip source={{ ...law, quote: "See [the law](https://x.sa) ![seal](https://x.sa/s.png)\n\n- one\n- two" }} />);
+    fireEvent.mouseEnter(screen.getByRole("link"));
+    expect(card().querySelector("blockquote")!.textContent!.trim()).toMatch(/^See the law\s*one\s*two$/);
+    expect(card().querySelectorAll("blockquote a, blockquote img").length).toBe(0);
+    expect(card().querySelectorAll("blockquote li").length).toBe(2);
+  });
+
   it("without a label it is the site's name, as before", () => {
     render(<SourceChip source={{ title: "GDP", url: "https://www.reuters.com/a" }} />);
     expect(screen.getByRole("link").textContent).toBe("reuters.com");

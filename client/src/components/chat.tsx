@@ -37,7 +37,7 @@ import { SettingsDialog } from "./settings-dialog";
 import { WorkspaceMenu, type People, type WorkspacesMenu } from "./workspace-switcher";
 import { isTeamChat, type Attachment, type ChatApi, type Message, type AppConfig, type SendExtra, type Part, type Connection, type Quote } from "../hooks/use-chat";
 import { UpgradeContext, UsageLine, nearLimit, usedUp, firstTime, useLimitOpensPlans } from "./usage";
-import type { BrandKit, DesignVersion, FetchVersioned, FileChange, FileEntry, FileInfo, OfficeEditorApi, VideoEditorApi, WriteFile } from "../hooks/use-files";
+import type { BrandKit, DesignVersion, FetchVersioned, FileChange, FileCheck, FileEntry, FileInfo, OfficeEditorApi, VideoEditorApi, WriteFile } from "../hooks/use-files";
 import { designCommandDetail, designSelection, detachDesignEditorsUnder, flushAllDesignEditors, flushDesignEditor, flushDesignEditorsUnder, type DesignHost, type DesignLive, type DesignSelection } from "./design-editor-view";
 import { docsCommandDetail, flushAllSheetsEditors, sheetsCommandDetail, sheetsEditorsOpen } from "./sheets-editor-view";
 import { detachVideoEditorsUnder, flushAllVideoEditors, flushVideoEditorsUnder, refreshVideoEditors, reloadVideoEditors } from "./video-editor-view";
@@ -82,7 +82,7 @@ export interface AccountInfo {
   freePlan?: boolean;   // the top bar's Subscribe: billing on for this agent, the payer on a free plan
   apple?: "live" | "lapsed";   // an iOS subscriber's Apple purchase, as their profile keeps it: in force, or past its end
   org?: { id: string; name: string } | null;
-  activeOrg?: { id: string; name: string; imageUrl?: string };
+  activeOrg?: { id: string; name: string; imageUrl?: string; role?: string };   // role: the person's in it (org:admin, org:member)
   orgs?: { id: string; name: string; imageUrl: string }[];
   onSignOut: () => void;
   onManageAccount: () => void;
@@ -142,6 +142,7 @@ export interface FilesPanelProps {
   recentFiles?: (limit?: number) => Promise<FileHit[]>;   // the workspace's newest files, for Files' Recent
   listFolders: () => Promise<{ name: string; path: string }[]>;
   fileInfo?: (path: string) => Promise<FileInfo>;
+  checkFile?: (path: string) => Promise<FileCheck>;   // still there, or the trash entry it can come back from
   onOpenChat?: (id: string) => void;
   onShareFile?: (path: string, audience: string) => Promise<string>;
   shareLinks?: ShareLinks;   // what's already shared, for the Share popover
@@ -484,7 +485,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
       wsNav.onSwitch(at.startsWith("u-") ? null : at);
       window.history.replaceState({}, "", `?${{ chats: "id", files: "file", apps: "app" }[kind]}=${encodeURIComponent(key)}`);
     } else if (kind === "chats") onLoadChat?.(key);
-    else if (kind === "files") openFileInCanvas(key);
+    else if (kind === "files") void openNamed(key);
     else { const app = apps.find((a) => a.slug === key); if (app) openApp(app); }
   };
   const inbox = useInbox(api, !!account, chatId);
@@ -1031,6 +1032,11 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
     return data.agents || [];
   }, [config]);
 
+  // The agents one subscription covers, the explore menu's, for the plans window
+  useEffect(() => {
+    if (pricingFor && config?.plans?.agents && !exploreAgents.length) loadExplore().then(setExploreAgents).catch(() => {});
+  }, [pricingFor, config, exploreAgents.length, loadExplore]);
+
   const openExplore = async () => {
     setExploreOpen(true);
     track("explore_opened", { cached: exploreAgents.length > 0 });
@@ -1116,6 +1122,27 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
     else if (files) { files.onReload(files.path); if (kind === "app") void refreshApps(); }
     loadTrash();
   }, [files, onListChats, refreshApps, loadTrash]);
+  // A deleted file brought back from the trash and opened: from its own entry, or with the folder it went in. Its new
+  // path when the old one was taken since; null when it could not come back.
+  const restoreFile = useCallback(async (path: string, row: TrashRow) => {
+    try {
+      const back = await files!.onRestoreTrash!(row.id, row.kind, "gone_file");
+      const now = row.path === path ? back : back + path.slice(row.path.length);
+      afterRestore(row.kind);
+      if (now !== path) closeCanvasTab(path);
+      openFileInCanvas(now);
+      return now;
+    } catch { toastError(t("restoreFailed")); return null; }
+  }, [files, afterRestore, closeCanvasTab, openFileInCanvas, toastError]);
+  // A file a chat or a search names may have been deleted since: asked first, a gone one opens no canvas but says so,
+  // with Restore while the trash keeps it. When the asking fails, it opens as before.
+  const openNamed = useCallback(async (path: string) => {
+    const there = await files?.checkFile?.(path).catch(() => null);
+    if (!there || there.exists) return openFileInCanvas(path);
+    const row = there.trash;
+    if (row && files?.onRestoreTrash) toastAction(t("fileGone"), t("restore"), () => void restoreFile(path, row));
+    else toastInfo(t("fileGone"));
+  }, [files, openFileInCanvas, restoreFile, toastAction, toastInfo]);
   const undoLast = useCallback((method: string) => {
     const last = undoRef.current.pop();
     if (!last || !files?.onRestoreTrash) return;
@@ -1425,7 +1452,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
     <span className="pointer-events-none absolute -end-[3px] top-[7px] size-2 rounded-full bg-[#3171F6] ring-2 ring-background" />;
   const bell = account && <InboxBell inbox={inbox} workspaces={wsNav?.items} here={here} onOpen={(i) => i.chat && openHit("chats", i.chat, i.ws)} />;
   const searchButton = (files || account) && <IconButton name="search" onClick={() => setSearchOpen(true)} label={t("search")} className="[&>svg]:size-4.5" />;
-  const avatarAt = (at?: string, look?: "row") => user && <UserMenu user={user} onSignOut={onSignOut} onManageAccount={onManageAccount} onOpenSettings={account ? () => setSettingsOpen(true) : undefined} onCreateOrg={onCreateOrg} onManageOrg={onManageOrg} onSwitchOrg={onSwitchOrg} activeOrg={activeOrg} orgs={orgs} plan={plan} onOpenPlans={() => openPricing(activeOrg ? "organization" : "user", "user_menu")} at={at} look={look} />;
+  const avatarAt = (look?: "row") => user && <UserMenu user={user} onSignOut={onSignOut} onManageAccount={onManageAccount} onOpenSettings={account ? () => setSettingsOpen(true) : undefined} onCreateOrg={onCreateOrg} onManageOrg={onManageOrg} onSwitchOrg={onSwitchOrg} activeOrg={activeOrg} orgs={orgs} plan={plan} onOpenPlans={() => openPricing(activeOrg ? "organization" : "user", "user_menu")} look={look} />;
   const avatar = avatarAt();
   // What both lists of chats do, the panel's and the Team page's: a chat opened, shared beside its row, moved to the team,
   // deleted with an undo, renamed, starred.
@@ -1507,6 +1534,20 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
       onEmpty={() => { files.onEmptyTrash?.().then(loadTrash).catch(() => {}); }}
     />
   ) : null;
+
+  // The plans window: whose plans they are (an org's, by name); given the agents, why one subscription, beside the choice
+  const plansStory = !!config?.plans?.agents;
+  const whosePlans = pricingFor === "organization" && (activeOrg ? (
+    <>
+      <span>{t("orgPlansFor")}</span>
+      <span className="inline-flex min-w-0 items-center gap-1.5 rounded-lg bg-secondary px-2.5 py-1 font-medium text-foreground">
+        {activeOrg.imageUrl && (
+          <div className="size-4 shrink-0 rounded-full bg-secondary" style={{ backgroundImage: `url(${activeOrg.imageUrl})`, backgroundSize: "cover" }} />
+        )}
+        <span className="truncate">{activeOrg.name}</span>
+      </span>
+    </>
+  ) : t("orgPlans"));
 
   return (
     <div className="h-dvh flex overflow-hidden rtl:flex-row-reverse">
@@ -1787,7 +1828,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
                         isLast && msg.role === "assistant" && !hasError && !isStreaming && !chatLoading
                           ? onRegenerate : undefined
                       }
-                      onOpenFile={openFileInCanvas}
+                      onOpenFile={openNamed}
                       resolveMedia={resolveMedia}
                     />
                     </Fragment>
@@ -1884,28 +1925,18 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
 
       {pricingFor && (
         <Popover open onClose={() => closePricing("backdrop")} dim className="inset-0 flex items-end justify-center pointer-events-none sm:items-center">
-          <div className="pointer-events-auto flex max-h-[92vh] w-full flex-col rounded-t-2xl border border-border bg-background pb-[env(safe-area-inset-bottom)] shadow-xl sm:w-[440px] sm:rounded-2xl sm:pb-0">
-            <div className="flex items-center justify-between gap-3 px-5 pt-4">
-              <h2 className="flex min-w-0 items-center gap-2 text-sm font-medium text-muted-foreground">
-                {pricingFor === "organization" && (activeOrg ? (
-                  <>
-                    <span>{t("orgPlansFor")}</span>
-                    <span className="inline-flex min-w-0 items-center gap-1.5 rounded-lg bg-secondary px-2.5 py-1 font-medium text-foreground">
-                      {activeOrg.imageUrl && (
-                        <div className="size-4 shrink-0 rounded-full bg-secondary" style={{ backgroundImage: `url(${activeOrg.imageUrl})`, backgroundSize: "cover" }} />
-                      )}
-                      <span className="truncate">{activeOrg.name}</span>
-                    </span>
-                  </>
-                ) : t("orgPlans"))}
-              </h2>
+          <div className={cn("pointer-events-auto relative flex max-h-[92vh] w-full flex-col rounded-t-2xl border border-border bg-background pb-[env(safe-area-inset-bottom)] shadow-xl sm:w-[440px] sm:rounded-2xl sm:pb-0",
+                             plansStory && "overflow-hidden lg:w-[780px]")}>
+            <div className={cn("flex items-center justify-between gap-3", plansStory ? "absolute end-3 top-3 z-10 lg:end-4 lg:top-4" : "px-5 pt-4")}>
+              {!plansStory && <h2 className="flex min-w-0 items-center gap-2 text-sm font-medium text-muted-foreground">{whosePlans}</h2>}
               <button onClick={() => closePricing("dismiss")} aria-label={t("close")}
-                      className="shrink-0 cursor-pointer text-muted-foreground transition-colors hover:text-foreground">
+                      className={cn("shrink-0 cursor-pointer text-muted-foreground transition-colors hover:text-foreground", plansStory && "grid size-8 place-items-center rounded-lg hover:bg-secondary")}>
                 <Icon name="x" className="size-4" />
               </button>
             </div>
-            <div className="overflow-y-auto px-5 pb-5 pt-1">
+            <div className={cn("overflow-y-auto", !plansStory && "px-5 pb-5 pt-1")}>
               <PricingCards payerType={pricingFor} why={pricingWhy} usage={usage} agent={meta?.name || name} setup={config?.plans}
+                            agents={plansStory ? exploreAgents : undefined} head={plansStory ? whosePlans : undefined}
                             apple={pricingFor === "user" ? apple : undefined} planName={plan?.name}
                             onSelect={() => closePricing("select")} onLater={() => closePricing("not_now")} />
             </div>
@@ -1975,6 +2006,8 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
           apps={apps}
           onAddApp={openApp}
           searchFiles={files.searchFiles}
+          checkFile={files.checkFile}
+          onRestoreFile={files.onRestoreTrash ? restoreFile : undefined}
           readFile={files.readFile}
           openFile={files.onOpenFile}
           writeFile={files.writeFile}
@@ -2053,7 +2086,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
             </div>
             <ChatsPanel chats={account ? chats : undefined} places={<Places items={places} />} {...chatList}
                         onLoad={(id) => { onLoadChat?.(id); if (!isDesktop) setFilesOpen(false); }} />
-            {inPanel && avatar && <div dir={uiDir()} className="shrink-0 p-2">{avatarAt("bottom-16", "row")}</div>}
+            {inPanel && avatar && <div dir={uiDir()} className="shrink-0 border-t border-border/60 p-2">{avatarAt("row")}</div>}
           </motion.div>
           {isDesktop && !filesOpen && (
             <div className="absolute right-1.5 top-0 flex h-13.5 items-center"
@@ -2387,7 +2420,7 @@ function RunIndicator({ step, startedAt, onStop, label }: {
 function SubscribeButton({ onClick }: { onClick: () => void }) {
   const id = useId().replace(/\W/g, "");   // a url(#…) reference doesn't take useId's colons
   return (
-    <button type="button" onClick={onClick} dir="auto" aria-label={t("upgrade")}
+    <button type="button" onClick={onClick} dir="auto" aria-label={t("subscribe")}
             className="me-1 inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border border-border ps-3 pe-3.5 text-[13px] font-medium text-foreground transition-colors hover:bg-secondary max-sm:px-2.5">
       <svg viewBox="0 0 24 24" className="size-3.5 shrink-0" aria-hidden>
         <defs>
@@ -2397,7 +2430,7 @@ function SubscribeButton({ onClick }: { onClick: () => void }) {
         </defs>
         <path fill={`url(#${id})`} d="M12 0l1.11 3.78c.98 3.43 3.68 6.12 7.11 7.12L24 11.98l-3.78 1.09c-3.43 1-6.13 3.69-7.11 7.12L12 24l-1.11-3.78c-.98-3.43-3.68-6.12-7.11-7.11L0 12.02l3.78-1.09c3.43-1 6.13-3.69 7.11-7.12L12 0z" />
       </svg>
-      <span className="max-sm:hidden">{t("upgrade")}</span>   {/* a phone's top has room for its star alone */}
+      <span className="max-sm:hidden">{t("subscribe")}</span>   {/* a phone's top has room for its star alone */}
     </button>
   );
 }

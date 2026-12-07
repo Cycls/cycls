@@ -40,7 +40,7 @@ class Config(BaseModel):
     one_tap: bool = False             # Google One Tap on the signed-out page
     affiliate: Optional[str] = None   # affiliate/referral provider key (e.g. Rewardful)
     mobile_app: Optional[dict] = None # {ios, android} store links — the phone banner
-    plans: Optional[dict] = None      # the plans window: {pay, currency, words} (Web.plans)
+    plans: Optional[dict] = None      # the plans window: {pay, currency, words, agents} (Web.plans)
     iap: Optional[dict] = None        # Web.iap: {names}: the browser sends the Apple purchase the iOS app saved to the profile, and names its plan
     max_upload: int = 512             # per-file upload cap in MB
     workspaces: Optional[str] = None  # multi-workspace mode: None off, else team-create policy ("member"|"admin")

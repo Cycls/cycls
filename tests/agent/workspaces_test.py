@@ -625,6 +625,29 @@ def test_file_delete_goes_to_trash_and_restores(tmp_path):
     assert client.get("/trash").json() == []
 
 
+def test_a_files_check_says_where_a_deleted_file_can_come_back_from(tmp_path):
+    """A chat's link asks before the canvas opens it: there, or the trash entry it can be restored from (its own, or
+    its folder's), or gone for good."""
+    client = _client(tmp_path)
+    from cycls._app.db import workspace as _workspace
+    root = _workspace("org_1:user_1", tmp_path, base=f"file://{tmp_path}", ws="u-user_1").root
+    (root / "q3").mkdir(parents=True, exist_ok=True)
+    (root / "report.md").write_text("hello")
+    (root / "q3" / "sales.md").write_text("numbers")
+
+    assert client.get("/files-check/report.md").json() == {"exists": True}
+    tid = client.delete("/files/report.md").json()["trash_id"]
+    gone = client.get("/files-check/report.md").json()
+    assert gone["exists"] is False and gone["trash"]["id"] == tid and gone["trash"]["kind"] == "file"
+
+    folder = client.delete("/files/q3").json()["trash_id"]
+    assert client.get("/files-check/q3/sales.md").json()["trash"]["id"] == folder   # deleted with its folder
+    assert client.post(f"/trash/{folder}/restore").json()["path"] == "q3"
+    assert client.get("/files-check/q3/sales.md").json() == {"exists": True}
+
+    assert client.get("/files-check/never.md").json() == {"exists": False, "trash": None}
+
+
 def test_an_app_row_the_agent_deletes_waits_in_the_trash(tmp_path):
     """So that delete asks no one: the row comes back from the trash, but never over something saved since."""
     from cycls._agent.tools import _exec_database, risk

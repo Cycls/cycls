@@ -13,7 +13,7 @@ export const PLANS = [
     features: [{ id: "f2", slug: "priority_support", name: "Priority support" }] },
 ];
 export const setup = {
-  pay: ["apple_pay", "google_pay", "visa", "mastercard"], currency: ["SAR", 3.75],
+  pay: ["apple_pay", "google_pay", "visa", "mastercard"], currency: ["SAR", 3.75], agents: true,
   words: { pro: { ar: { name: "برو" } }, max: { ar: { name: "ماكس" } }, memory: { ar: { name: "الذاكرة" } }, priority_support: { ar: { name: "دعم أولوية" } } },
 };
 

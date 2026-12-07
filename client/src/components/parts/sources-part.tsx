@@ -1,5 +1,8 @@
 import { useState, useRef, useLayoutEffect, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { Icon } from "../icon";
 import { cn } from "../../lib/utils";
 import { t } from "../../lib/i18n";
@@ -35,6 +38,20 @@ export function Favicon({ url, className }: { url: string; className: string }) 
       onError={() => setFailed(true)}
       className={`${className} rounded-full`}
     />
+  );
+}
+
+// What a search or a tool said about a source, drawn as the chat draws markdown. A search marks the words it matched
+// <strong> (Brave; a chat kept from before still carries them), so those are bold, any other tag is dropped and an
+// entity is its character; a link, heading or picture shows as its words.
+const decode = (s: string) => { const t = document.createElement("textarea"); t.innerHTML = s; return t.value; };
+const tidy = (s: string) => decode(s.replace(/<\/?(strong|b)>/gi, "**").replace(/<[^>]+>/g, ""));
+const RICH = ["p", "strong", "em", "del", "code", "ul", "ol", "li", "br"];
+function Rich({ text, className }: { text: string; className?: string }) {
+  return (
+    <div className={cn("[&_ol]:list-decimal [&_ol]:ps-4 [&_p+p]:mt-1.5 [&_strong]:font-semibold [&_strong]:text-foreground [&_ul]:list-disc [&_ul]:ps-4", className)}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} allowedElements={RICH} unwrapDisallowed>{tidy(text)}</ReactMarkdown>
+    </div>
   );
 }
 
@@ -80,16 +97,13 @@ function Card({ source, anchor, tapped, onOpen }: { source: Source; anchor: DOMR
           <span dir="auto" className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-[11px] font-medium text-foreground">{source.status}</span>
         )}
       </div>
-      {source.title && (
-        <p className="mt-1.5 line-clamp-2 text-sm font-medium leading-snug text-foreground">{source.title}</p>
-      )}
+      {source.title && <Rich text={source.title} className="mt-1.5 line-clamp-2 text-sm font-medium leading-snug text-foreground" />}
       {source.quote ? (
-        <blockquote dir="auto" className={cn("mt-2 whitespace-pre-line rounded-lg bg-secondary/60 px-3 py-2 text-sm leading-relaxed text-foreground",
-                                             tapped ? "max-h-[45vh] overflow-y-auto" : "line-clamp-[12]")}>
-          {source.quote}
+        <blockquote dir="auto" className="mt-2 rounded-lg bg-secondary/60 px-3 py-2 text-sm leading-relaxed text-foreground">
+          <Rich text={source.quote} className={cn("[&_p]:whitespace-pre-line", tapped ? "max-h-[45vh] overflow-y-auto" : "line-clamp-[12]")} />
         </blockquote>
       ) : source.snippet && (
-        <p className="mt-1 line-clamp-3 text-sm leading-snug text-muted-foreground">{source.snippet}</p>
+        <Rich text={source.snippet} className="mt-1 line-clamp-3 text-sm leading-snug text-muted-foreground" />
       )}
       {source.note && <p className="mt-1.5 text-xs leading-snug text-muted-foreground">{source.note}</p>}
       {tapped && (
@@ -154,7 +168,8 @@ export function SourceChip({ source, onOpen }: { source: Source; onOpen?: () => 
         <Favicon url={source.url} className="size-3.5 shrink-0" />
         <span className="truncate">{source.label || domainOf(source.url)}</span>
       </a>
-      <AnimatePresence>{anchor && <Card source={source} anchor={anchor} tapped={tapped} onOpen={onOpen} />}</AnimatePresence>
+      {/* over the page itself, so the top bar can't cover a card that opens up from a chip near it */}
+      {createPortal(<AnimatePresence>{anchor && <Card source={source} anchor={anchor} tapped={tapped} onOpen={onOpen} />}</AnimatePresence>, document.body)}
     </>
   );
 }

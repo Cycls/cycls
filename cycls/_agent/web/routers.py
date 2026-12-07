@@ -1338,6 +1338,18 @@ def files_router(cycls_app, ws_dep, user_dep, volume, base):
         target = _safe_path(ws.root, path)
         return await activity.info(ws, target.relative_to(Path(ws.root).resolve()).as_posix())
 
+    @r.get("/files-check/{path:path}")
+    async def file_check(path: str, ws: Workspace = ws_dep):
+        """Is the file still there? A chat's link asks before the canvas opens it. One deleted since names the trash
+        entry it can come back from while the trash keeps it: its own, or a folder deleted with it inside."""
+        target = _safe_path(ws.root, path)
+        if await asyncio.to_thread(target.exists):
+            return {"exists": True}
+        rel = target.relative_to(Path(ws.root).resolve()).as_posix()
+        rows = await asyncio.to_thread(trash.list_trash, ws.root)
+        return {"exists": False, "trash": next((m for m in rows if m.get("kind") in ("file", "dir")
+                                                and (rel == m["path"] or rel.startswith(m["path"] + "/"))), None)}
+
     @r.put("/people/me")
     async def put_me(request: Request, ws: Workspace = ws_dep, user: Any = user_dep):
         data = await request.json()

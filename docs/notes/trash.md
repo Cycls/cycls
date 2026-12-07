@@ -72,7 +72,14 @@ file content; the rest are rare and documented, not covered.
 
 `DELETE /files/{path}` → `{trash_id, kind}` · `DELETE /chats/{id}` →
 `{trash_id: "chat:<id>"}` · `GET /trash` · `POST /trash/{id}/restore` →
-`{path}` · `DELETE /trash/{id}` (admin) · `DELETE /trash` (admin).
+`{path}` · `DELETE /trash/{id}` (admin) · `DELETE /trash` (admin) ·
+`GET /files-check/{path}` → `{exists}`, or `{exists: false, trash}`: the newest trash row that can bring the path
+back (its own, or a folder deleted with it inside), else `null`.
+
+A link in a chat, or a search hit, asks `/files-check` before the canvas opens it. A file deleted since opens no
+canvas: a toast says it no longer exists, with Restore while the trash keeps it (`method: "gone_file"`), which brings
+it back and opens it. A canvas tab whose file is gone (404, deleted before it opened or since) says the same in place,
+with Restore and Close.
 
 ## Events
 

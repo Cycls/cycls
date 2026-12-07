@@ -6,6 +6,8 @@ import { useApi } from "./use-api";
 import { track } from "../lib/analytics";
 import type { TrashRow } from "../components/trash-view";
 
+export type FileCheck = { exists: boolean; trash?: TrashRow | null };
+
 export interface FileEntry {
   name: string;
   type: "file" | "directory";
@@ -488,6 +490,11 @@ export function useFiles(baseUrl: string = "") {
   const fileInfo = useCallback(async (filePath: string) =>
     (await (await api(`/files-info/${encPath(filePath)}`, { silent: true })).json()) as FileInfo, [api]);
 
+  // Is it still there? A chat's link asks before the canvas opens it; one deleted since names the trash entry that
+  // can bring it back (its own, or its folder's), while the trash keeps it.
+  const checkFile = useCallback(async (filePath: string) =>
+    (await (await api(`/files-check/${encPath(filePath)}`, { silent: true })).json()) as FileCheck, [api]);
+
   // All folders in the workspace — backs the "Move to…" destination picker.
   const listFolders = useCallback(async () => {
     try {
@@ -521,7 +528,7 @@ export function useFiles(baseUrl: string = "") {
     makeLink: async () => voteUrl(await shareFile(deck, "public")),
   }), [api, shareFile]);
 
-  return { listTrash, restoreTrash, purgeTrash, emptyTrash, entries, path, loading, list, reload, upload, uploadBatch, mkdir, rename, remove, openFile, readFile, writeFile, fetchVersioned, videoEditor, officeEditor, designLive, listVersions, versionBlob, versionPreview, restoreVersion, writeNew, newDesign, exportDesign, brand, deckOp, comments, fetchConnector, appData, searchFiles, recentFiles, listFolders, fileInfo, putMe, shareFile, pollsFor, setGetToken };
+  return { checkFile, listTrash, restoreTrash, purgeTrash, emptyTrash, entries, path, loading, list, reload, upload, uploadBatch, mkdir, rename, remove, openFile, readFile, writeFile, fetchVersioned, videoEditor, officeEditor, designLive, listVersions, versionBlob, versionPreview, restoreVersion, writeNew, newDesign, exportDesign, brand, deckOp, comments, fetchConnector, appData, searchFiles, recentFiles, listFolders, fileInfo, putMe, shareFile, pollsFor, setGetToken };
 }
 
 // The agent writes through its sandbox, not these routes, so nothing invalidates

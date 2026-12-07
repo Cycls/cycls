@@ -196,7 +196,8 @@ export interface AppConfig {
   // Web.plans: the ways checkout takes payment (official marks), a local currency at a fixed rate, and plan and
   // feature words in other languages by their billing slug.
   plans?: { pay?: string[]; currency?: [string, number] | null;
-            words?: Record<string, Record<string, { name?: string; description?: string }>> | null } | null;
+            words?: Record<string, Record<string, { name?: string; description?: string }>> | null;
+            agents?: boolean } | null;   // one subscription covers every agent in the explore menu: the window shows them
   max_upload?: number;   // per-file upload cap in MB
   iap?: { names?: Record<string, string> } | null;   // Web.iap: an iOS subscriber's saved Apple purchase is sent, their plan named as the agent names its product
   explore_enabled?: boolean;
