@@ -160,6 +160,11 @@ class LLM:
         return self._copy(_subagents=(*getattr(self, "_subagents", ()), *kinds),
                           _at_once=at_once or getattr(self, "_at_once", None))
 
+    def agents(self, *refs):
+        """Other Cycls agents this one may consult (`cycls.AgentRef`), all through one `consult` tool, the agent's face
+        on its card in the chat. Each must name this agent in its `Web.delegation(callers=)`."""
+        return self._copy(_agents=(*getattr(self, "_agents", ()), *refs))
+
     def connectors(self, *os):
         """Connectors whose tools the loop should offer. A cycls.Key with `api=` and no MCP
         server becomes one `{name}_request` tool; declare the same objects on cycls.Web."""
@@ -216,8 +221,10 @@ class LLM:
         """
         if self._model is None:
             raise ValueError("LLM.model(...) is required before .run()")
+        import asyncio
         from .main import _run
         from ..tools import register_labels
+        from ..delegation import READ_ONLY, asker, face, tool
         register_labels(self._labels, icons=self._icons, details=self._details,   # also read by the refetch projection
                         pictures=getattr(self, "_pictures", {}), titles=getattr(self, "_titles", {}))
         loop = self._loop or _run
@@ -252,6 +259,17 @@ class LLM:
             extra_body=self._extra_body,
         )
         deferred = getattr(self, "_deferred", {})   # only when set: a custom loop written before it still runs
+        if consult := getattr(context, "delegation", None):   # another agent asks: read-only, nothing needing the person
+            keep = set(consult.get("tools") or ())
+            kw.update(allowed_tools=[t for t in kw["allowed_tools"] if t in READ_ONLY or t in keep],
+                      tools=[t for t in kw["tools"] if t.get("name") in keep],
+                      handlers={k: v for k, v in kw["handlers"].items() if k in keep},
+                      mcp_servers=None, api_connectors=(), skills=None, approvals=(), declined=(), mentions=())
+            deferred = {}
+        elif refs := getattr(self, "_agents", ()):   # depth one: a consulted agent never consults
+            faces = await asyncio.gather(*(face(r) for r in refs))
+            kw.update(tools=[*kw["tools"], tool(refs, faces)],
+                      handlers={**kw["handlers"], "consult": asker(refs, getattr(context, "user", None))})
         team = None
         if loop is _run and "Agent" in kw["allowed_tools"]:
             from types import SimpleNamespace
@@ -299,12 +317,14 @@ async def _warm():
     import asyncio, importlib
     from . import providers
     from .. import connectors
+    from ..delegation import face
     from ..logs import log
     servers = [s for llm in _booted for s in llm._mcp if not s._server_side]
     if servers:   # off the event loop: importing the MCP client is the slow part of a first discovery
         await asyncio.to_thread(importlib.import_module, "mcp.client.streamable_http")
     for r in await asyncio.gather(*(providers.warm(l._model, base_url=l._base_url, api_key=l._api_key, headers=l._headers)
                                     for l in _booted if l._model),
-                                  *(connectors.warm(s) for s in servers), return_exceptions=True):
+                                  *(connectors.warm(s) for s in servers),
+                                  *(face(r) for l in _booted for r in getattr(l, "_agents", ())), return_exceptions=True):
         if isinstance(r, Exception):
             log("warn", message=f"warm-up: {type(r).__name__}: {r}")

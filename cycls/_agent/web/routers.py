@@ -118,7 +118,10 @@ def to_ui_messages(raw):
                                 continue
                             if rows := _search_rows(b.get("content")):
                                 out[-1]["parts"].append({"type": "sources", "sources": rows, "id": b.get("tool_use_id")})
-                        out[-1]["parts"] += kept
+                        steps = {p.get("id"): p for p in out[-1]["parts"] if p.get("type") == "step"}
+                        for p in kept:   # a consult's card is its call's step, finished
+                            if p.get("type") == "step" and p.get("id") in steps: steps[p["id"]].update(p)
+                            else: out[-1]["parts"].append(p)
                     # A run that ended waiting on the person: the card is stored
                     # on the batch, because `ui` events never reach the
                     # transcript. Without this a reload shows a finished-looking

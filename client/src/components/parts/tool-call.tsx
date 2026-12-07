@@ -6,7 +6,7 @@ import { track } from "../../lib/analytics";
 import type { Part, Source } from "../../hooks/use-chat";
 import { ConnectorIcon, PLATE, type Connector } from "../connectors-dialog";
 import { StepDot, stepWords } from "./step-part";
-import { Favicon, domainOf } from "./sources-part";
+import { Favicon, decode, domainOf } from "./sources-part";
 
 // The connectors the chat knows, for the logo on a call's step. Empty where nobody is signed in (a share).
 export const ConnectorsContext = createContext<Connector[]>([]);
@@ -62,7 +62,7 @@ export const ToolCall = memo(function ToolCall({ p, live }: { p: Part; live?: bo
 });
 
 // What the search returned, in the order it returned them.
-function Results({ sources }: { sources: Source[] }) {
+export function Results({ sources }: { sources: Source[] }) {
   return (
     <div className="min-w-0 divide-y divide-border overflow-hidden rounded-xl border border-border">
       {sources.map((s, i) => (
@@ -75,7 +75,7 @@ function Results({ sources }: { sources: Source[] }) {
           className="flex items-center gap-2.5 px-3 py-2 no-underline transition-colors hover:bg-secondary/50"
         >
           <Favicon url={s.url} className="size-4 shrink-0" />
-          <span dir="auto" className="min-w-0 flex-1 truncate text-[13px] text-foreground">{s.title || domainOf(s.url)}</span>
+          <span dir="auto" className="min-w-0 flex-1 truncate text-[13px] text-foreground">{decode(s.title || "") || domainOf(s.url)}</span>
           <span dir="ltr" className="hidden max-w-[40%] shrink-0 truncate text-xs text-muted-foreground sm:block">{domainOf(s.url)}</span>
         </a>
       ))}

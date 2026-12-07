@@ -93,6 +93,7 @@ export interface Part {
   i18n?: Record<string, { tool_name?: string; step?: string }>;   // those words in each UI language
   result?: string;   // a connector call's outcome, bounded — the block's Response
   agent?: AgentState;
+  delegate?: { agent: string; names?: Record<string, string>; icon?: string; task?: string; ms?: number; report?: string };   // another agent asked: its face, the question, its answer
   delta?: string;    // a step_arg chunk on the wire (not stored)
   status?: string;
   callout?: string;

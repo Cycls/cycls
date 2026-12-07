@@ -116,6 +116,7 @@ class Web:
         self._colors: Optional[dict] = None
         self._connectors: list = []
         self._apps: Optional[str] = None
+        self._delegation: Optional[dict] = None
 
     def _copy(self, **updates):
         new = Web.__new__(Web)
@@ -274,6 +275,15 @@ class Web:
     def connectors(self, *oauths):
         """Connectors the directory offers and the connect routes serve (cycls.OAuth2)."""
         return self._copy(_connectors=[*self._connectors, *oauths])
+
+    def delegation(self, callers, *, tools=(), timeout=300):
+        """Other Cycls agents that may consult this one, by deployment name (required: no list, no consults), and
+        which of its own tools such a run may use besides web search: read-only ones. A consult stops at `timeout`
+        seconds, or sooner when its caller waits less or hangs up. The callers hold the same Cycls key; see
+        `cycls.AgentRef` for their side."""
+        if isinstance(callers, str) or not callers:
+            raise ValueError("Web.delegation needs the agents allowed to consult this one, e.g. callers=['super']")
+        return self._copy(_delegation={"callers": list(callers), "tools": list(tools), "timeout": timeout})
 
     def apps(self, folder: str):
         """Ready-made apps a workspace admin installs from the Apps panel (docs/notes/apps.md, "Ready-made apps"): a

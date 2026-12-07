@@ -64,6 +64,7 @@ cycls/
     ├── inbox.py            # a person's notifications across their workspaces (.inbox): `notify`, a team message's mentions and replies, the bell's read, each person's browsers (docs/rfc-notifications.md)
     ├── webpush.py          # Web Push from our own server: RFC 8291 encryption, a VAPID signature, sent straight to each browser's push service
     ├── routines.py         # routines: the record (each person's, per workspace), the clock (.clock, a key per routine by its next run), a run as its owner's chat message, `routine` and `tell` (docs/rfc-routines.md)
+    ├── delegation.py       # one agent consulting another: cycls.AgentRef (an `ask_<name>` tool, the agent's face on its card), Web.delegation's POST /consult (callers named, the Cycls key, read-only) (docs/rfc-delegation.md)
     ├── mcp.py              # cycls.MCP — remote MCP servers via the Anthropic connector
     ├── browser/            # cycls Browser tool — thin CDP client to a shared real-Chrome service (Steel); docs/notes/browser.md
     ├── video/              # cycls Video tool, over a thin client to the cycls-video service on Modal GPUs (HyperFrames compositions → MP4); docs/notes/video.md
@@ -174,6 +175,7 @@ tests/
 │   ├── sheets_test.py           # Sheets tool: schema, gating, the service wire, edit/create, the stale-file retry
 │   ├── transcribe_test.py       # Transcribe tool: client, executor (files beside the recording, kept, collected later), attachment hint, the mic + its fallback
 │   ├── skills_test.py           # skill discovery, catalog text, the `skill` tool
+│   ├── delegation_test.py       # agents consulting agents: the key and the callers list, read-only, depth one, the wait, the card and its reload
 │   ├── subagents_test.py        # agents in the background, reports waking the parent, four at once or the developer's number, their own agents with fixed instructions, file holds, cost
 │   ├── app_catalog_test.py      # ready-made apps: install as build_app lands one, an update keeping data/name/icon, a changed or a person's own app never touched, the CMS's list, admins only, the look
 │   ├── activity_test.py         # file records and their faces, the walk after a run, the audit log and its routes, a chat's files

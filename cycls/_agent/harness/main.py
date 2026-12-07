@@ -353,7 +353,7 @@ def _kept(ev):
         return {"type": "sources", "id": ev.get("id"), "sources": rows[:20]} if rows else None
     if ev.get("type") == "chart":
         return _chart(ev)
-    if ev.get("type") == "step" and str(ev.get("id", "")).endswith(":file"):
+    if ev.get("type") == "step" and (ev.get("delegate") or str(ev.get("id", "")).endswith(":file")):
         return ev
 
 
@@ -745,6 +745,8 @@ async def _run(*, context, system="", tools=None, allowed_tools=[],
     prelude.mark("tools built")
     if skill_catalog is not None and not any(t.get("name") == "skill" for t in tools_list):   # even with none yet: it is how the first is made
         tools_list.append(skills_mod.SKILL_TOOL)
+    if getattr(context, "delegation", None):   # another agent's question: only what it was offered runs
+        ctx = replace(ctx, only=frozenset(t.get("name") for t in tools_list))
     owners = {}   # tool name -> the OAuth2 it acts with, for the audit line
     mcp_names = set()   # a server's results are the model's, never the chat's
     handlers = dict(handlers or {})

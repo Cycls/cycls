@@ -8,7 +8,7 @@ from typing import Optional, Any
 from cycls._app.auth import User, validator
 from cycls._app.db import Workspace, workspace
 from cycls._agent.logs import log
-from cycls._agent import activity, inbox, prelude, routines, state, webpush
+from cycls._agent import activity, delegation, inbox, prelude, routines, state, webpush
 from cycls._agent.harness.llm import warm_up
 from cycls._agent.web import voice
 
@@ -55,6 +55,7 @@ class Config(BaseModel):
     examples: Optional[list] = None   # [{label, label_ar, urls}] — resolved at GET /examples
     examples_enabled: bool = False    # FE shows the example gallery on the empty screen
     apps_catalog: bool = False        # Web.apps(): the Apps panel offers ready-made apps, and the gallery has them
+    delegation: Optional[dict] = None # Web.delegation: {callers, tools, timeout}, the agents that may consult this one; server-side
     colors: Optional[dict] = None     # {primary, secondary, primary_dark, secondary_dark}
     _og_image: Optional[bytes] = PrivateAttr(default=None)  # custom og card, served at /og.png
     _fonts: list = PrivateAttr(default_factory=list)        # .brand(fonts=)'s files, for the cards it draws
@@ -67,7 +68,7 @@ class Config(BaseModel):
         (internal mount path), the raw examples mapping (the FE reads the
         resolved cards from /examples) and the voice model and its key stay
         server-side."""
-        data = self.model_dump(exclude={"cms", "volume", "examples", "transcription"})
+        data = self.model_dump(exclude={"cms", "volume", "examples", "transcription", "delegation"})
         # the .fig editor, a static app on its own origin; unset → .fig shows the download card
         if url := os.environ.get("DESIGN_EDITOR_URL"):
             data["design_editor_url"] = url
@@ -494,6 +495,7 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
         routine: Optional[dict] = None   # a routine's run: {id, name, at} — `tell` instead of `routine`
         routines: bool = False     # Web.routines is on: the agent may offer one
         tz: str = ""               # the person's time zone, as their browser says
+        delegation: Optional[dict] = None   # another agent's question: {caller, tools}, the run read-only (delegation.py)
 
         model_config = {"arbitrary_types_allowed": True}
 
@@ -752,6 +754,36 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
         if record is None: raise HTTPException(404, "No such routine")
         await _start(_app_url(request), ws, record, chat)
         return {"chat": chat}
+
+    # ---- Another agent's question (delegation.py): answered read-only, for a person it serves, nothing kept ----
+
+    delegation.ME = config.name or ""
+    if config.delegation:
+        @app.post(delegation.PATH)
+        async def consult(request: Request):
+            d = config.delegation
+            if not delegation.allowed(request.headers, config.name, d["callers"]):
+                raise HTTPException(403, "This agent does not take questions from that caller")
+            body, caller = await request.json(), request.headers["x-cycls-caller"]
+            person = re.sub(r"[^0-9a-f]", "", str(body.get("person") or ""))[:16] or "anyone"
+            try: wait = min(d["timeout"], float(request.headers.get("x-cycls-wait") or d["timeout"]))
+            except ValueError: wait = d["timeout"]
+            task, more = (str(body.get(k) or "")[:delegation.MAX_TASK] for k in ("task", "context"))
+            context = Context(messages=Messages([{"role": "user", "content": delegation.framed(task, more, caller)}]),
+                              user=User(id=f"a2a-{caller}-{person}", plan=body["plan"] if isinstance(body.get("plan"), str) else None),
+                              prod=config.prod, agent_name=_agent_name(), delegation={"caller": caller, "tools": d["tools"]})
+            said, sources = [], []
+
+            async def answer():
+                stream = await func(context) if inspect.iscoroutinefunction(func) else func(context)
+                async for ev in _aiter(stream):
+                    kind = ev.get("type") if isinstance(ev, dict) else "text"
+                    if kind == "step": said.clear()   # what it says after its last step is the answer
+                    elif kind == "text": said.append(ev if isinstance(ev, str) else str(ev.get("text") or ""))
+                    elif kind == "sources": sources.extend(ev.get("sources") or ())
+            try: await delegation.within(answer(), wait, request.is_disconnected)
+            except TimeoutError: raise HTTPException(504, "The answer took too long")   # or the caller went, and hears nothing
+            return {"report": "".join(said).strip()[:delegation.MAX_REPORT], "sources": sources[:20]}
 
     @app.get("/config")
     async def get_config():

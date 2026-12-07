@@ -44,7 +44,7 @@ export function Favicon({ url, className }: { url: string; className: string }) 
 // What a search or a tool said about a source, drawn as the chat draws markdown. A search marks the words it matched
 // <strong> (Brave; a chat kept from before still carries them), so those are bold, any other tag is dropped and an
 // entity is its character; a link, heading or picture shows as its words.
-const decode = (s: string) => { const t = document.createElement("textarea"); t.innerHTML = s; return t.value; };
+export const decode = (s: string) => { const t = document.createElement("textarea"); t.innerHTML = s; return t.value; };
 const tidy = (s: string) => decode(s.replace(/<\/?(strong|b)>/gi, "**").replace(/<[^>]+>/g, ""));
 const RICH = ["p", "strong", "em", "del", "code", "ul", "ol", "li", "br"];
 function Rich({ text, className }: { text: string; className?: string }) {

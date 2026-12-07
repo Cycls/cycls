@@ -12,7 +12,7 @@ from .agent import TOOL as _AGENT_TOOL
 from ..connectors import approval_key
 from ..logs import log
 from ..state import _exec_database, app_shelf, apps_db
-from .. import credentials, spill, trash
+from .. import credentials, delegation, spill, trash
 from ..paths import _TMP_ERROR, MANAGED, _resolve_path, _safe_filename
 # the Design tool lives in cycls/_agent/design; its names are re-exported here
 from ..design.tool import (DESIGN_LOADED, _DESIGN_SHORT, _DESIGN_TOOL, _DESIGN_TOOL_SHORT, _DESIGN_WORDS,
@@ -1499,6 +1499,8 @@ def _langs(v):
 
 def tool_head(name):
     """A step before its input has streamed in: the tool's name, or what it does in plain words when it has a title."""
+    if name == delegation.TOOL and delegation._faces:   # the card, its face once the agent named has streamed in
+        return {"tool_name": "Consult", "delegate": {"agent": ""}}
     if name not in _custom_titles:
         return {"tool_name": tool_step(name, {})["tool_name"]}
     title, titles = _langs(_custom_titles[name])
@@ -1523,6 +1525,9 @@ def tool_step(name, input):
     entry = _TOOLS.get(name)
     if entry:
         return entry.step(inp)
+    if name == delegation.TOOL and (face := delegation.known(str(inp.get("agent") or ""))):
+        task = str(inp.get("task") or "")
+        return {"tool_name": face["names"].get("en", face["agent"]), "step": task[:200], "delegate": {**face, "task": task}}
     if name in _custom_titles:
         return _plain_step(name, inp)
     shown = _custom_names.get(name, name)
@@ -1629,6 +1634,7 @@ class ToolContext:
     routine: dict = None                 # a routine's run: {id, name, at} — what `tell` tells about
     tz: str = ""                         # the person's time zone: a routine's when, unless they say otherwise
     look: object = None                  # a picture's words, read by the run's model (a scanned page); None: no vision
+    only: frozenset = None               # a consult's run (delegation.py): the tools it was offered, and no others
 
     async def secret(self, name):
         return await credentials.get(self.workspace, name)
@@ -1649,6 +1655,8 @@ def dispatch(block, workspace, timeout, handlers=None, network=False, seen=None,
     to handlers that take one."""
     bid, name, inp = block["id"], block["name"], block.get("input") or {}
     entry = _TOOLS.get(name)
+    if ctx is not None and ctx.only is not None and name not in ctx.only:
+        return {"type": "step", "id": bid, **tool_step(name, inp), "ok": False}, asyncio.sleep(0, result=f"Error: `{name}` is not available here.")
     if ctx is not None and ctx.team and (refused := ctx.team.refuse(name, inp, ctx.me)):
         return {"type": "step", "id": bid, **tool_step(name, inp), "ok": False}, asyncio.sleep(0, result=refused)
     if entry and entry.once and seen is not None:

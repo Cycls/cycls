@@ -11,6 +11,8 @@ import { useChat } from "../src/hooks/use-chat";
 import { useFiles } from "../src/hooks/use-files";
 import { Chat } from "../src/components/chat";
 import { account as billed, setup } from "./billing";
+import namaaLogo from "./namaa.svg";
+import haseefLogo from "./haseef.svg";
 
 const q = new URLSearchParams(location.search);
 const ar = q.get("lang") !== "en";
@@ -26,6 +28,16 @@ const SOURCES = [
                  "<strong>Riyadh</strong> retail space grew 8% in 2026, with rising demand for &quot;community&quot; centres and a <strong>market</strong> that favours mixed use.") },
   { title: "Saudi Vision 2030", url: "https://www.vision2030.gov.sa/en", snippet: "The <strong>Riyadh</strong> region leads non-oil growth." },
 ];
+
+// Another agent asked (?id=c16, or a message naming Namaa): the faces their /config publishes
+const NAMAA = { agent: "namaa", names: { en: "Namaa", ar: "نماء" }, icon: namaaLogo };
+const HASEEF = { agent: "haseef", names: { en: "Haseef", ar: "حصيف" }, icon: haseefLogo };
+const ASK_NAMAA = say("ما وضع أرامكو للتوزيعات مقارنة بنظيراتها في تاسي؟", "How does Aramco's dividend compare with its TASI peers?");
+const NAMAA_SAYS = say("**عائد التوزيع ٦٫٢٪**، الأعلى بين شركات الطاقة المدرجة.\n\n| الشركة | العائد |\n|---|---|\n| أرامكو | ٦٫٢٪ |\n| سابك | ٤٫١٪ |\n| بترو رابغ | — |\n\nالتوزيع الأساسي ثابت منذ ٢٠٢٣، وتوزيع الأداء خُفّض في الربع الثاني.",
+  "**Dividend yield 6.2%**, the highest among listed energy companies.\n\n| Company | Yield |\n|---|---|\n| Aramco | 6.2% |\n| SABIC | 4.1% |\n| Petro Rabigh | — |\n\nThe base dividend has held since 2023; the performance dividend was cut in Q2.");
+const ASK_HASEEF = say("ما المخاطر النظامية في بند الإنهاء من عقد التوريد؟", "What are the legal risks in the supply contract's termination clause?");
+const HASEEF_SAYS = say("البند ١٤ يتيح الإنهاء **دون إشعار** للمورّد وحده، وهذا لا يتوافق مع نظام المعاملات المدنية (المادة ١٠٧). يُقترح إشعار مدته ٦٠ يومًا للطرفين.",
+  "Clause 14 lets the supplier alone terminate **without notice**, which conflicts with the Civil Transactions Law (Article 107). Suggest 60 days' notice for both sides.");
 
 let chats: { id: string; title: string; updatedAt: string; favoritedAt?: string | null; team?: boolean; unread?: boolean; mention?: boolean; waiting?: boolean }[] = [
   { id: "c1", title: say("خطة إطلاق المنتج الجديد", "New product launch plan"), updatedAt: ago(0.3), favoritedAt: ago(1) },
@@ -43,6 +55,7 @@ let chats: { id: string; title: string; updatedAt: string; favoritedAt?: string 
   { id: "c13", title: say("ميزانية العام القادم", "Next year's budget"), updatedAt: ago(1000) },
   { id: "c14", title: say("دراسة السوق في الرياض", "Riyadh market study"), updatedAt: ago(1100) },
   { id: "c15", title: say("خطة المحتوى لوسائل التواصل", "Social media content plan"), updatedAt: ago(2600) },
+  { id: "c16", title: say("قرار عقد التوريد مع أرامكو", "Aramco supply contract decision"), updatedAt: ago(0.1) },
   { id: "team-1", title: say("اجتماع الفريق الأسبوعي", "Weekly team sync"), updatedAt: ago(1), team: true, unread: true },
   { id: "team-2", title: say("خطة التسويق للربع القادم", "Next quarter marketing"), updatedAt: ago(20), team: true, mention: true },
   { id: "team-3", title: say("متابعة المشاريع", "Project follow-ups"), updatedAt: ago(60), team: true },
@@ -89,6 +102,14 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   if (one && url.searchParams.has("since")) return new Response(null, { status: 204 });   // a catch-up: nothing new, as the server says
   if (one) {
     const c = chats.find((x) => x.id === one);
+    if (one === "c16") return json({ title: c?.title ?? "", start: 0, next: 2, run: null, messages: [
+      { role: "user", content: say("هل نوقّع عقد التوريد؟ راجع وضع أرامكو في السوق ومخاطر العقد.", "Should we sign the supply contract? Check Aramco's market position and the contract's risks.") },
+      { role: "assistant", content: "", parts: [
+        { type: "step", id: "w1", tool_name: "Web Search", step: "Aramco supply contract 2026" },
+        { type: "step", id: "d1", tool_name: "Namaa", step: ASK_NAMAA, ok: true, delegate: { ...NAMAA, task: ASK_NAMAA, ms: 18400, report: NAMAA_SAYS } },
+        { type: "step", id: "d2", tool_name: "Haseef", step: ASK_HASEEF, ok: false, delegate: { ...HASEEF, task: ASK_HASEEF, ms: 90000 } },
+        { type: "sources", id: "d1", sources: SOURCES },
+        { type: "text", text: say("وضع أرامكو المالي قوي، لكن بند الإنهاء يحتاج تعديلًا قبل التوقيع.", "Aramco's finances are strong, but the termination clause needs changing before you sign.") }] }] });
     return json({ title: c?.title ?? "", start: 0, next: 2, run: null, messages: c?.team
       ? [{ role: "user", id: "m1", content: say("صباح الخير، أين وصلنا في خطة التسويق؟", "Morning! Where are we on the marketing plan?"), by: { id: "u_sara", name: say("سارة", "Sara") } }]
       : [{ role: "user", content: c?.title ?? "" },
@@ -100,6 +121,16 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const id = `p${++made}`, body = JSON.parse(String(init?.body ?? "{}"));
     const last = body.messages?.at?.(-1)?.content;
     const title = (typeof last === "string" ? last : say("محادثة جديدة", "New chat")).split(/\s+/).slice(0, 5).join(" ");
+    if (typeof last === "string" && /namaa|haseef|نماء|حصيف/i.test(last)) {   // a live consult: asking, then the answers
+      const ask = (f: object, task: string) => ({ type: "step", tool_name: "", step: task, delegate: { ...f, task } });
+      return stream([{ type: "chat_id", chat_id: id }, { ...ask(NAMAA, ASK_NAMAA), id: "d1" }, { ...ask(HASEEF, ASK_HASEEF), id: "d2" },
+                     ...Array(8).fill({ type: "ping" }),
+                     { type: "step", id: "d1", ok: true, delegate: { ...NAMAA, task: ASK_NAMAA, ms: 4100, report: NAMAA_SAYS } },
+                     ...Array(4).fill({ type: "ping" }),
+                     { type: "step", id: "d2", ok: true, delegate: { ...HASEEF, task: ASK_HASEEF, ms: 5800, report: HASEEF_SAYS } },
+                     { type: "text", text: say("وضع أرامكو المالي قوي، لكن بند الإنهاء يحتاج تعديلًا.", "Aramco's finances are strong, but the termination clause needs changing.") }],
+                    () => { chats = [{ id, title, updatedAt: new Date().toISOString() }, ...chats]; });
+    }
     return stream([{ type: "chat_id", chat_id: id }, { type: "text", text: say("حاضر، ", "On it, ") }, { type: "text", text: say("هذه البداية.", "here is a start.") },
                    ...(q.has("limit") ? [{ type: "usage", used: 14, limit: 14, per: "month", resets: "2027-01-01" }] : [])],   // ?limit: the free messages run out
                   () => { chats = [{ id, title, updatedAt: new Date().toISOString() }, ...chats]; });

@@ -12,6 +12,7 @@ import { QuickConnect } from "./connect-card";
 import { RoutineCard, type Routine } from "./routine-card";
 import { GlowStar, Star } from "./cycls-star";
 import { StepGroup } from "./parts/step-group";
+import { DelegateCard } from "./parts/delegate-card";
 import { AgentsCard } from "./parts/agents-card";
 import { FilePart } from "./parts/file-part";
 import { Gallery, IMAGE_FILE } from "./parts/gallery";
@@ -108,6 +109,7 @@ function groupKind(p: Part, live?: boolean) {
   if (p.type === "step" && p.picture && live) return "media";
   if (p.type === "thinking") return "step";
   if (p.type === "step" && p.tool_name === "Agent") return "agents";
+  if (p.type === "step" && p.delegate) return "delegate";
   return p.type;
 }
 
@@ -116,7 +118,7 @@ function groupParts(parts: Part[], live?: boolean) {
   for (let i = 0; i < parts.length; i++) {
     const kind = groupKind(parts[i], live);
     const last = groups[groups.length - 1];
-    if ((kind === "step" || kind === "media" || kind === "agents") && last?.kind === kind) {
+    if ((kind === "step" || kind === "media" || kind === "agents" || kind === "delegate") && last?.kind === kind) {
       last.items.push(parts[i]);
     } else {
       groups.push({ kind, items: [parts[i]], startIndex: i });
@@ -485,6 +487,8 @@ function Reply({ message, team, anchor, reactions, onReact, onReply, isStreaming
           if (group.kind === "file")
             return <FilePart key={gi} path={group.items[0].step || ""} onOpen={onOpenFile} />;
           if (group.kind === "agents") return <AgentsCard key={gi} items={group.items} />;
+          if (group.kind === "delegate")
+            return <div key={gi} className="my-3 grid gap-2">{group.items.map((p, i) => <DelegateCard key={p.id || i} p={p} live={isStreaming && gi === all.length - 1} />)}</div>;
           return group.items.map((part, i) =>
             renderPart(part, group.startIndex + i,
               isStreaming && group.startIndex + i === rendered.length - 1, onRetry, onOpenFile, sourceIndex, resolveMedia));

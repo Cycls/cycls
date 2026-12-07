@@ -618,6 +618,7 @@ async for ev in llm.run(context=context):
 | `.on(name, fn, label=)` | Register async handler for a custom tool; `label` (input → str) renders the step line in the UI, like `Bash(command)`; the default is the input's first string value |
 | `.allowed_tools(names)` | Enable Cycls-provided builtins (`Bash`, `Editor`, `WebSearch`, `Browser`, `Design`, `Video`, `Transcribe`, `DataBase`, `Canvas`, `Apps`, `Suggest`, `Ask`, `Agent`). A tool brings its own prompt guidance, so enabling it is the only switch; `Ask` (up to 3 questions on one card) ends the turn once the card reaches the user. `Browser`, `Design`, `Video` and `Transcribe` are offered only when their service is configured (see below) |
 | `.subagents(*kinds, at_once=)` | The agents `Agent` hands work to in the background: how many work at once (default 4), and `cycls.Subagent`s with fixed instructions the main agent picks by name, next to the general one (see *Subagents* below) |
+| `.agents(*refs)` | Other Cycls agents this one may consult (`cycls.AgentRef`), all through one `consult` tool (see *Consulting other agents* below) |
 | `.instructions(path)` | Workspace instructions file auto-loaded into the system prompt (default `AGENT.md`; `None` disables) |
 | `.skills(*dirs)` | Ship skills with the agent (dirs of `<name>/SKILL.md` folders; `None` disables skills) |
 | `.context(n)` | Model context window in tokens; sets when compaction kicks in (default 1M; set it for smaller models) |
@@ -657,6 +658,33 @@ llm = (cycls.LLM().model(...).allowed_tools(["Bash", "Editor", "WebSearch", "Age
 A subagent's instructions take the place of the main agent's system prompt; the workspace's `AGENT.md` and skills
 still apply. With `loop=True` (the default) it works step by step with the main agent's tools, except starting agents
 or asking the person. `at_once` caps how many work at the same time; a call over it is refused until a report arrives.
+
+### Consulting other agents
+
+One agent can ask another deployed agent a question and wait for its report, as Super asks Namaa about the Saudi
+market. Both hold the same Cycls key, which signs the call the way `cycls.remote` signs a function's. The chat shows
+the other agent's logo and name on a card, then its answer.
+
+```python
+# super: whom it may ask, and when
+llm = cycls.LLM().model(...).agents(
+    cycls.AgentRef("namaa", "Saudi stock market: prices, financials, news."),
+    cycls.AgentRef("haseef", "Saudi law: regulations, contracts, legal risk."))
+
+# namaa: who may ask it (required), and which of its own tools such a run may use besides web search
+web = cycls.Web()...delegation(callers=["super"], tools=["market", "news"])
+```
+
+The asked agent finds things out; the asking one makes the deliverable. A consulted run gets web search and the tools
+it lists (list only tools that return data, never ones that make files or charts), no files kept, no approvals,
+connectors or skills, and it never consults another agent itself. It is told to reply with its findings and their
+sources, and to make nothing. It runs as its own account for the person the caller serves, with that person's plan
+(`context.delegation` is set, so the agent's code can tell).
+
+The model picks how long to wait, from 30 seconds to the agent's `AgentRef(timeout=)` (300 by default; 90 when it does
+not say), and the asked agent stops at the smaller of that and its own `Web.delegation(timeout=)`. It also stops the
+moment the caller hangs up, as when the person stops the run. A failed or refused consult reaches the model as an
+error. See [rfc-delegation.md](rfc-delegation.md).
 
 The Bash tool runs inside a `bubblewrap` sandbox with the workspace bound at `/workspace` and a sanitized environ. Network is on by default so `curl`/`pip`/`git` just work, but a prompt-injected bash could exfiltrate anything it can read, so pass `.sandbox(network=False)` when the agent doesn't need it. See [sandbox-security.md](notes/sandbox-security.md) for the full threat model.
 

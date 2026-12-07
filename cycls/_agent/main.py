@@ -84,7 +84,7 @@ class Agent(App):
             colors=web._colors, explore=web._explore,
             explore_enabled=bool(web._explore or (web._cms or {}).get("explore")),
             examples=web._examples, examples_enabled=bool(web._examples or (web._cms or {}).get("examples")),
-            apps_catalog=bool(web._apps),
+            apps_catalog=bool(web._apps), delegation=web._delegation,
         )
         self.config._og_image = web._og_bytes
         self.config._fonts = web._fonts

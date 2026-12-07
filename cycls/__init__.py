@@ -12,6 +12,7 @@ _EXPORTS = {
     "._agent": ("LLM", "Subagent", "MCP", "OAuth2", "Key", "Endpoint", "env", "agent", "Agent", "events", "to_ui"),
     "._agent.web": ("Web", "PostHog", "GTM", "OneSignal", "WebPush"),
     "._agent.logs": ("log",),
+    "._agent.delegation": ("AgentRef",),
 }
 
 __all__ = [n for names in _EXPORTS.values() for n in names]
