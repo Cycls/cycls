@@ -126,6 +126,7 @@ RUN_BEAT = 10          # heartbeat interval; state.RUN_STALE is the reader's pat
 RUN_FILES = 5          # how long the run's end waits on recording what it changed (the rest finishes after)
 QUEUE_MAX = 512        # events buffered for a reader; a view, not a log
 _DONE, _LAGGED = object(), object()
+_CARDS = ("ask", "confirm", "connect")   # what a run ends on to wait for the person: a question, an OK, a connector
 _OWNER = f"{os.environ.get('K_REVISION', 'local')}/{uuid.uuid4().hex[:8]}"
 
 
@@ -135,9 +136,10 @@ class Run:
     `inner` drives the loop and is the only thing stop, budget, disconnect and
     shutdown cancel."""
 
-    def __init__(self, *, detach, workspace=None, chat_id=None, user=None, agent=None, origin=None):
+    def __init__(self, *, detach, workspace=None, chat_id=None, user=None, agent=None, origin=None, marks_read=False):
         self.queue = asyncio.Queue(QUEUE_MAX)
         self.detach, self.attached, self.reason = detach, True, None
+        self.marks_read = marks_read   # its client says itself when the person read the reply (POST /chats/{id}/read)
         self.failed = False   # the encoder handles the error itself
         self.error_id = None  # the reference the person was shown, and the key to the error log
         # Stop's `take_back`: the sha256 of the prompt the person has back in their composer, which
@@ -152,13 +154,18 @@ class Run:
         self.routine = None   # a routine's run: its end goes on the routine's record, not to its owner's bell
 
     def row(self, status):
+        now, ended = datetime.now(timezone.utc).isoformat(), status != "running"
         return {"run": self.id, "status": status, "owner": _OWNER,
                 "started": self.started_at,
-                "heartbeat": datetime.now(timezone.utc).isoformat(),
+                "heartbeat": now,
                 "user": getattr(self.user, "id", None), "reason": self.reason,
                 "ms": int((time.monotonic() - self.started) * 1000),
                 **({"error_id": self.error_id} if self.error_id else {}),
-                **({"taken_back": "1"} if self.taken_back else {})}
+                **({"taken_back": "1"} if self.taken_back else {}),
+                # Ended: a reply its asker may not have seen (no reader here saw its end, or the client says itself when
+                # they read one), until they look at the chat; the card it waits on them with, until the next run.
+                **({"unseen": now} if ended and status != "stopped" and (self.marks_read or not self.attached) else {}),
+                **({"waiting": self.waiting} if ended and self.waiting in _CARDS else {})}
 
     def outcome(self):
         if self.inner.cancelled():
@@ -286,18 +293,22 @@ async def _files_changed(run):
 
 async def _forward(run):
     """The response: drains the run's queue. Ending this does not end the run —
-    unless the client never opted into detachment, which is today's behaviour."""
+    unless the client never opted into detachment, which is today's behaviour.
+    A reader that saw the run end stays attached: its end, recorded after, was watched."""
+    end = False
     try:
         while True:
             try:
                 item = await asyncio.wait_for(run.queue.get(), 1.0)
             except asyncio.TimeoutError:
-                if run.inner is not None and run.inner.done() and run.queue.empty(): return
+                if run.inner is not None and run.inner.done() and run.queue.empty():
+                    end = True
+                    return
                 continue
             if item is _DONE or item is _LAGGED: return
             yield item
     finally:
-        run.attached = False
+        run.attached = run.attached and end
         if not run.detach and run.inner is not None and not run.inner.done():
             run.reason = run.reason or "disconnected"
             run.inner.cancel()
@@ -351,7 +362,7 @@ async def encoder(stream, *, chat_id=None, user=None, first=False, run=None):
         async for item in _aiter(stream):
             if run is not None and isinstance(item, dict) and item.get("type") == "step":
                 run.stepped = True   # it called tools: the files it may have changed are recorded as it ends
-            if run is not None and isinstance(item, dict) and item.get("type") == "ui" and item.get("action") in ("ask", "confirm", "connect"):
+            if run is not None and isinstance(item, dict) and item.get("type") == "ui" and item.get("action") in _CARDS:
                 run.waiting = item["action"]   # it ends on a card: a question, an OK, a connector
             if run is not None and isinstance(item, dict) and item.get("action") == "open_plan_modal":
                 run.waiting = "plan"   # the deployment's limit refused it
@@ -596,7 +607,8 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
         # whose caller is given no chat id to come back to.
         run = Run(detach=data.get("detach") is True and not api,
                   workspace=context.workspace if user is not None else None,
-                  chat_id=chat_id, user=user, agent=config.name, origin=_app_url(request))
+                  chat_id=chat_id, user=user, agent=config.name, origin=_app_url(request),
+                  marks_read=data.get("marks_read") is True)
         run.routine = routine
         busy = JSONResponse(status_code=409, headers={"Retry-After": "2"},
                             content={"error": "run_in_progress", "chat_id": chat_id,

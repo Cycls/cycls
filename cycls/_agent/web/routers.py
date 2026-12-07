@@ -281,8 +281,9 @@ def chats_router(ws_dep):
 
     @r.get("/chats")
     async def list_chats(ws: Workspace = ws_dep):
-        """Yours, then in a team workspace its team chats, marked `team`, each with your own favorite, and
-        `unread` and `mention` since you last read it."""
+        """Yours, then in a team workspace its team chats, marked `team`, each with your own favorite. `unread`: a
+        reply you asked for and have not seen, and in a team chat what was written since you last read it, with `mention`
+        if it named you; `waiting`: a card the reply you asked for waits on you with."""
         items, me = [], state.actor_of(ws.subject)
         read = await state.seen(ws) if state.team_chats(ws) else {}
         for w in filter(None, (ws, state.team_chats(ws))):
@@ -290,16 +291,20 @@ def chats_router(ws_dep):
             async for cid, data in state.list_chats(w):
                 if data.get("deletedAt") or data.get("routine"):   # in the trash; a routine's run, on its page
                     continue
+                row, team = runs.get(cid) or {}, w is not ws
+                asked = not team or row.get("user") == me   # the run's reply and its card are its asker's
                 items.append({
                     "id": data.get("id", cid),
                     "title": data.get("title", ""),
                     "updatedAt": data.get("updatedAt", ""),
-                    "favoritedAt": state.pairs(data.get("favoritedBy")).get(me, "") if w is not ws else data.get("favoritedAt", ""),
+                    "favoritedAt": state.pairs(data.get("favoritedBy")).get(me, "") if team else data.get("favoritedAt", ""),
                     "cost": data.get("cost", "0"),
                     "run": state.run_status(runs.get(cid)),
-                    **({"team": True, "unread": data.get("updatedAt", "") > read.get(cid, ""),
+                    "unread": bool(asked and row.get("unseen")) or (team and data.get("updatedAt", "") > read.get(cid, "")),
+                    "waiting": bool(asked and row.get("waiting")),
+                    **({"team": True,
                         "mention": max((m := state.pairs(data.get("mentions"))).get(me, ""), m.get("all", "")) > read.get(cid, "")}
-                       if w is not ws else {}),
+                       if team else {}),
                 })
         items.sort(key=lambda s: s.get("updatedAt", ""), reverse=True)
         return items
@@ -323,6 +328,8 @@ def chats_router(ws_dep):
             return Response(status_code=204)
         if since is None and before is None:   # opened: what the bell has about it is read
             await inbox.opened(mine, chat_id)
+        if row and row.get("unseen") and (not state.is_team(chat_id) or row.get("user") == me):   # looked at by its asker
+            await state.seen_reply(ws, chat_id, me)
         # `run` tells the client whether to keep polling: a run outlives the
         # request that started it, so a finished stream is not a finished run.
         run = state.run_status(row)
@@ -471,6 +478,12 @@ def chats_router(ws_dep):
     async def typing(chat_id: str, ws: Workspace = ws_dep):
         """A keystroke's ping: you are typing in this team chat, for a few seconds."""
         await state.typing(await _team(ws, chat_id), chat_id, state.actor_of(ws.subject))
+        return Response(status_code=204)
+
+    @r.post("/chats/{chat_id}/read")
+    async def read_chat(chat_id: str, ws: Workspace = ws_dep):
+        """The reply you asked for, seen where it ended in view: said by a client that says so itself (`marks_read`)."""
+        await state.seen_reply(_chats(ws, chat_id), chat_id, state.actor_of(ws.subject))
         return Response(status_code=204)
 
     @r.post("/chats/{chat_id}/team")

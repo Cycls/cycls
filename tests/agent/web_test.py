@@ -52,6 +52,73 @@ def test_stopping_a_finished_run_answers_202_not_404(tmp_path, monkeypatch):
     assert client.post("/chats/never-ran/stop").status_code == 404
 
 
+def test_a_reply_unseen_and_a_card_waiting_mark_a_chat_until_it_is_read_and_answered(tmp_path):
+    """A run that ends with no one reading it leaves its reply unread; one read to its end does not, unless its client
+    says itself when a reply is read (the web, whose chat left working in the same tab is still read). A look, or that
+    client's word, reads it. A card it ends on waits on the person until the next run; a stop and the limit leave neither."""
+    from cycls._agent import state
+    from cycls._agent.web.server import Run, _finish, _record
+    from cycls._app.auth import User
+    from cycls._app.db import workspace
+    client, me = _ws_routers_client(tmp_path), User(id="user_1", org_id="org_1")
+    ws = workspace(me, tmp_path, base=f"file://{tmp_path}", ws="u-user_1")
+
+    def run(chat, status="done", attached=False, waiting=None, marks_read=False):
+        asyncio.run(state.touch_meta(ws, chat, "Plan the launch"))
+        r = Run(detach=True, workspace=ws, chat_id=chat, user=me, marks_read=marks_read)
+        r.attached, r.waiting = attached, waiting
+        asyncio.run(_record(r, status) if status == "running" else _finish(r, status, None))
+
+    marks = lambda: {c["id"]: (c["unread"], c["waiting"]) for c in client.get("/chats").json()}
+    run("away"), run("watched", attached=True), run("web", attached=True, marks_read=True), run("stopped", "stopped")
+    run("asks", attached=True, waiting="ask"), run("limit", attached=True, waiting="plan")
+    assert marks() == {"away": (True, False), "watched": (False, False), "web": (True, False), "stopped": (False, False),
+                       "asks": (False, True), "limit": (False, False)}
+    client.get("/chats/away?last=20")                          # opened
+    assert client.post("/chats/web/read").status_code == 204   # its client: read where it ended in view
+    run("asks", "running")                                     # answered, in the next run
+    assert set(marks().values()) == {(False, False)}
+
+
+def test_reading_a_reply_leaves_alone_a_record_a_run_wrote_meanwhile(tmp_path, monkeypatch):
+    from cycls._agent import state
+    from cycls._app.auth import User
+    from cycls._app.db import DB, workspace
+    ws = workspace(User(id="user_1", org_id="org_1"), tmp_path, base=f"file://{tmp_path}", ws="u-user_1")
+    asyncio.run(state.put_run(ws, "c1", {"run": "r1", "status": "done", "user": "user_1", "unseen": "2026-12-07T09:00:00+00:00"}))
+    get_gen = DB.get_gen
+
+    async def racing(self, key, default=None):
+        got = await get_gen(self, key, default)
+        await state.put_run(ws, "c1", {"run": "r2", "status": "running", "user": "user_1"})   # a run begins in between
+        return got
+    monkeypatch.setattr(DB, "get_gen", racing)
+    asyncio.run(state.seen_reply(ws, "c1", "user_1"))
+    monkeypatch.undo()
+    assert asyncio.run(state.get_run(ws, "c1"))["run"] == "r2"
+
+
+def test_a_reader_that_saw_the_run_end_is_still_attached_as_its_end_is_recorded():
+    """The record is written after the response has everything: that reader watched the end, one that left did not."""
+    from cycls._agent.web.server import Run, _forward
+
+    async def go():
+        done = Run(detach=True)
+        done.inner = asyncio.ensure_future(asyncio.sleep(0))
+        await done.inner
+        done.emit("data: x\n\n")
+        read = [item async for item in _forward(done)]
+        left = Run(detach=True)
+        left.inner = asyncio.ensure_future(asyncio.sleep(10))
+        left.emit("data: y\n\n")
+        reader = _forward(left)
+        await reader.__anext__()
+        await reader.aclose()   # the tab closed mid-run
+        left.inner.cancel()
+        return read, done.attached, left.attached
+    assert asyncio.run(go()) == (["data: x\n\n"], True, False)
+
+
 def test_a_handled_stream_error_is_a_failed_run():
     """The encoder turns an exception into a callout so the stream stays
     well-formed. Without a flag the task then ends clean and the run records

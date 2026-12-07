@@ -679,6 +679,19 @@ async def see(workspace, chat_id, updated):
         await DB(workspace).put("chat-seen", {**was, chat_id: datetime.now(timezone.utc).isoformat()})
 
 
+async def seen_reply(workspace, chat_id, me):
+    """The reply its asker had not seen (the run record's `unseen`) is seen by *me*, if they asked. A record a run
+    wrote meanwhile is that run's, and stays as it is."""
+    _validate(chat_id)
+    db, key = DB(workspace), f"chat/{chat_id}/run"
+    row, gen = await db.get_gen(key)
+    if not row or not row.get("unseen") or (is_team(chat_id) and row.get("user") != me):
+        return
+    row = {k: v for k, v in row.items() if k != "unseen"}
+    try: await db.put(key, row, meta=row, gen=gen)
+    except Conflict: pass
+
+
 async def truncate_last_exchange(workspace, chat_id, expect=None, keep=False, alone=False):
     """Drop the last user turn and everything after it — with `keep`, only what came after
     it. Returns that turn, or None when there is none, it is not `expect` (the sha256 of

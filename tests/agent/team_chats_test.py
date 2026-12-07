@@ -56,6 +56,27 @@ def test_a_team_chat_is_the_workspaces_and_no_one_elses(tmp_path):
     assert "team-1" in {c["id"] for c in client.get("/chats", headers=omar).json()}
 
 
+def test_a_reply_unseen_and_its_card_are_the_askers_alone(tmp_path):
+    """In a team chat the reply a run ended with, unseen, and the card it waits with are its asker's: the list marks
+    them for the asker alone, and only the asker's look reads the reply."""
+    from cycls._agent.web.server import Run, _finish
+    ws_id = _team(tmp_path)
+    client = _routers(tmp_path)
+    sara, omar = {"X-Workspace": ws_id}, {"X-Workspace": ws_id, "X-Test-User": "omar"}
+    team = state.chats_of(workspace(SARA, tmp_path, base=f"file://{tmp_path}", ws=ws_id), "team-1")
+    asyncio.run(state.touch_meta(team, "team-1", "Draft the brief"))
+    client.get("/chats/team-1", headers=sara), client.get("/chats/team-1", headers=omar)   # both have read it
+    run = Run(detach=True, workspace=team, chat_id="team-1", user=SARA)
+    run.attached, run.waiting = False, "confirm"
+    asyncio.run(_finish(run, "done", None))
+    marks = lambda h: {k: c[k] for c in client.get("/chats", headers=h).json() for k in ("unread", "waiting")}
+    assert marks(sara) == {"unread": True, "waiting": True} and marks(omar) == {"unread": False, "waiting": False}
+    client.get("/chats/team-1?since=0", headers=omar)
+    assert marks(sara)["unread"]
+    client.get("/chats/team-1?since=0", headers=sara)
+    assert marks(sara) == {"unread": False, "waiting": True}   # read; the card still waits on her
+
+
 def test_a_chat_moves_to_the_team_with_its_turns_signed(tmp_path):
     ws_id = _team(tmp_path)
     client = _routers(tmp_path)

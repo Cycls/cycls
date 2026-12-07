@@ -333,6 +333,12 @@ refusal all shipped; the takeover is the remaining piece.
   and, for a crash, `error_id` — the reference the person was shown in the chat,
   and the key to the `error` log row with the stack. The poll returns them as
   `run_reason` / `run_error` (`lost` when the heartbeat stopped: the container died).
+- `unseen`, `waiting`: stamped as it ends, for the chat list's marks (`unread`, `waiting` on `/chats`; a team
+  chat's for its asker alone). `unseen`, the end's time: no reader saw the end (`Run.attached`), or the client
+  says itself when its person reads a reply (`marks_read` on `/chat`: the web, whose chat left working in the same
+  tab still has a reader). The asker's look takes it off (`GET /chats/{id}`, or `POST /chats/{id}/read` from such a
+  client), by compare-and-swap, so a run begun meanwhile keeps its own record. `waiting`: the card it ended on
+  (`ask`, `confirm`, `connect`), until the next run's record replaces it.
 
 Its own object because `index.json` is the wrong home three times over:
 `put_meta` hands the whole meta dict to the object store's custom-metadata
