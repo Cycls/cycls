@@ -728,12 +728,12 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
             bar once minimized, every tab kept as it was (a phone's comes back from its panel button). A tab's × closes that
             tab: the canvas itself has no ×, so × always means gone */}
         <div className={cn("flex h-8.5 shrink-0 items-center gap-0.5 rounded-lg p-0.5", FILLED)}>
-          <button onClick={onHide} className={PILL} aria-label={t("minimize")} title={t("minimize")}>
-            <Icon name="minimize" className="size-4.5" />
-          </button>
           <button onClick={onToggleExpand} className={PILL}
                   aria-label={expanded ? t("collapse") : t("expand")} title={expanded ? t("collapse") : t("expand")}>
             <Icon name={expanded ? "collapse" : "expand"} className="size-4.5" />
+          </button>
+          <button onClick={onHide} className={PILL} aria-label={t("minimize")} title={t("minimize")}>
+            <Icon name="minimize" className="size-4.5" />
           </button>
         </div>
       </div>

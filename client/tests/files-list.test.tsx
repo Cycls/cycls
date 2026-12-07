@@ -1,9 +1,9 @@
-import { render, screen, fireEvent, within, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import { test, expect, vi, afterEach } from "vitest";
 import { Files } from "../src/components/files";
 
-// Files as a file manager has it: a header the rows line up under (a folder's size a dash, so every row has the same
-// cells), a column clicked to sort, and a search of the whole workspace.
+// Files as the phone app has it: one bar with the filters, sort, refresh and the rest, no search of its own (the app's
+// searches everything); each row its name with when it changed and its size under it; in a folder, back and home.
 
 afterEach(cleanup);
 
@@ -15,27 +15,28 @@ const entries = [
 const base = { entries, path: "", loading: false, onNavigate: vi.fn(), onReload: vi.fn(), onUpload: vi.fn(), onMkdir: vi.fn(),
                onRename: vi.fn(), onDelete: vi.fn(), onOpenFile: vi.fn(async () => ""), onOpenInCanvas: vi.fn() };
 
-test("every row has the header's cells, a folder's size a dash, and a column sorts when clicked", () => {
+test("a row says when it changed and its size under its name, and Sort by orders them; there is no search of its own", () => {
   render(<Files {...(base as never)} />);
-  for (const h of ["Name ↑", "Modified", "Size"]) expect(screen.getByRole("button", { name: h })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Modified" })).toBeNull();
+  expect(screen.queryByPlaceholderText("Search files…")).toBeNull();
   const row = (name: string) => screen.getByTitle(name).closest("[draggable]") as HTMLElement;
-  expect(within(row("reports")).getByText("—")).toBeTruthy();
-  expect(within(row("b.md")).getByText("2.0 KB")).toBeTruthy();
+  expect(row("b.md").textContent).toMatch(/ · 2\.0 KB/);
+  expect(row("reports").textContent).not.toMatch(/KB|—/);   // a folder has no size
   const order = () => screen.getAllByTitle(/^(reports|a\.md|b\.md)$/).map((e) => e.getAttribute("title"));
   expect(order()).toEqual(["reports", "a.md", "b.md"]);           // folders first, then by name
-  fireEvent.click(screen.getByRole("button", { name: "Size" }));   // the largest first
+  fireEvent.click(screen.getByRole("button", { name: "Sort by" }));
+  fireEvent.click(screen.getByRole("menuitemradio", { name: /Size/ }));   // the largest first
   expect(order()).toEqual(["reports", "b.md", "a.md"]);
 });
 
-test("the search reads the whole workspace, and a hit says the folder it is in", async () => {
-  const searchFiles = vi.fn(async () => [{ name: "عقد أحمد.docx", path: "contracts/2026/عقد أحمد.docx", size: 100, modified: "2026-11-30T00:00:00Z" }]);
-  render(<Files {...(base as never)} searchFiles={searchFiles} />);
-  fireEvent.change(screen.getByPlaceholderText("Search files…"), { target: { value: "احمد" } });
-  expect(await screen.findByText("contracts/2026")).toBeTruthy();
-  expect(searchFiles).toHaveBeenCalledWith("احمد", 100);
-  expect(screen.queryByTitle("reports")).toBeNull();   // the folder steps aside while searching
-  fireEvent.click(screen.getByLabelText("Close"));
-  expect(screen.getByTitle("reports")).toBeTruthy();
+test("in a folder, back goes to the folder it is in and home to the top of Files", () => {
+  const onNavigate = vi.fn();
+  render(<Files {...(base as never)} path="projects/launch" onNavigate={onNavigate} />);
+  expect(screen.getByText("launch")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "projects" }));
+  expect(onNavigate).toHaveBeenLastCalledWith("projects");
+  fireEvent.click(screen.getByRole("button", { name: "Files" }));
+  expect(onNavigate).toHaveBeenLastCalledWith("");
 });
 
 test("Recent shows the workspace's files last changed, each with its folder, and All brings the folder back", async () => {

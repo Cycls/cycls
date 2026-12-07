@@ -1,4 +1,4 @@
-import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
+import { Fragment, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { t, useLang, getLang } from "../lib/i18n";
@@ -9,6 +9,7 @@ import { Face, FileDetails } from "./file-details";
 import { FileTile } from "./parts/file-part";
 import { isDesignEditor, isRenderable, saveBlob, shownName, tintTile, tintLabel, tileExt } from "./canvas-utils";
 import { useToast } from "../lib/toast";
+import { cn } from "../lib/utils";
 import { useEscape } from "../hooks/use-escape";
 import type { FileHit, FilesPanelProps } from "./chat";
 
@@ -230,9 +231,19 @@ type SortKey = "name" | "size" | "modified" | "type";
 const fileExt = (name: string) => (name.includes(".") ? name.split(".").pop()!.toLowerCase() : "");
 
 const Dot = () => <span className="inline-block size-1.5 shrink-0 rounded-full bg-[#3171F6]" />;
+const TOOL = "flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground";
+const CHIP = "flex h-8 shrink-0 cursor-pointer items-center rounded-full bg-secondary text-sm text-foreground transition-colors hover:bg-secondary/70";
+// A row of the list, a line above it from where its name starts, as the phone app has them (none above the first).
+const ROW = "relative flex items-center gap-3 rounded-lg px-2 py-2.5 sm:px-4 before:pointer-events-none before:absolute before:top-0 before:h-px " +
+  "before:bg-border before:start-[52px] before:end-2 sm:before:start-[60px] sm:before:end-4 first:before:hidden";
+// What a row says under its name, each part in its own direction: an Arabic time beside a size, or a folder's Arabic
+// name beside a date, keeps its order.
+const Meta = ({ parts }: { parts: (string | false | undefined)[] }) =>
+  <>{parts.filter(Boolean).map((p, i) => <Fragment key={i}>{i > 0 && " · "}<bdi>{p}</bdi></Fragment>)}</>;
 
-export function Files({ entries, path, loading, onNavigate, onReload, onUpload, onUploadBatch, onMkdir, onRename, onDelete, onOpenFile, onShareFile, shareLinks, shared, onSharesChanged, onOpenInCanvas, onNewDesign, listFolders, fileInfo, onOpenChat, maxUpload, org, chatFiles, searchFiles, recentFiles }: FilesPanelProps) {
+export function Files({ entries, path, loading, onNavigate, onReload, onUpload, onUploadBatch, onMkdir, onRename, onDelete, onOpenFile, onShareFile, shareLinks, shared, onSharesChanged, onOpenInCanvas, onNewDesign, listFolders, fileInfo, onOpenChat, maxUpload, org, chatFiles, recentFiles }: FilesPanelProps) {
   useLang();
+  const rtl = getLang() === "ar";   // Arabic reads it mirrored, as the phone app does; a menu opens toward the page
   const { error: toastError } = useToast();
   const [menuOpen, setMenuOpen] = useState<string | null>(null);
   const [ctx, setCtx] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
@@ -251,6 +262,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortAsc, setSortAsc] = useState(true);
   const [menu, setMenu] = useState(false);
+  const [sorting, setSorting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const dragCounter = useRef(0);
@@ -261,28 +273,18 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
   const [onlyChat, setOnlyChat] = useState(false);
   const only = onlyChat && !!chatFiles?.length;
   const [sharedOnly, setSharedOnly] = useState(false);   // what you shared, from any folder
-  // A search of the whole workspace, a moment after typing stops: the server reads Arabic as it is typed.
-  const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<FileHit[] | null>(null);
-  const searching = !!query.trim() && !!searchFiles;
-  useEffect(() => {
-    const q = query.trim();
-    setHits(null);
-    if (!q || !searchFiles) return;
-    let live = true;
-    const h = setTimeout(() => searchFiles(q, 100).then((r) => { if (live) setHits(r); }).catch(() => { if (live) setHits([]); }), 200);
-    return () => { live = false; clearTimeout(h); };
-  }, [query, searchFiles]);
-  // Recent: the workspace's files last changed, as Drive's; read again each time it is chosen.
+  // Recent: the workspace's files last changed, as Drive's; read again each time it is chosen or refreshed. A flat list
+  // across the workspace in the folder's stead, each file with the folder it is in. Search is the app's own, of all.
   const [recentOnly, setRecentOnly] = useState(false);
   const [recent, setRecent] = useState<FileHit[] | null>(null);
+  const [again, setAgain] = useState(0);
   useEffect(() => {
     if (!recentOnly || !recentFiles) return;
     setRecent(null);
     recentFiles(50).then(setRecent).catch(() => setRecent([]));
-  }, [recentOnly, recentFiles]);
-  // A flat list across the workspace in the folder's stead, each file with the folder it is in: a search, or Recent.
-  const flat = searching ? hits : recentOnly ? recent : undefined;
+  }, [recentOnly, recentFiles, again]);
+  const flat = recentOnly ? recent : undefined;
+  const browsing = !only && !sharedOnly && !recentOnly;   // the folders, sorted as chosen
   useEffect(() => { setSharedOnly(false); setRecentOnly(false); }, [path]);
   const mark = (p: string, name: string) => shared?.[p] && (
     <button onClick={(e) => { e.stopPropagation(); setShareDialog({ path: p, name, at: e.currentTarget.getBoundingClientRect() }); }} aria-label={t("share")}
@@ -458,10 +460,22 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
   // ---- OS file drag (upload) on the whole panel ----
   const isFileDrag = (e: React.DragEvent) => e.dataTransfer.types.includes("Files");
   const isMoveDrag = (e: React.DragEvent) => e.dataTransfer.types.includes(MOVE_TYPE);
+  // A folder that takes what is dragged onto it: the folder bar's back and home.
+  const dropTo = (to: string) => ({
+    onDragOver: (e: React.DragEvent) => { if (isMoveDrag(e)) { e.preventDefault(); setDropDir(to); } },
+    onDragLeave: () => setDropDir((d) => (d === to ? null : d)),
+    onDrop: (e: React.DragEvent) => { if (!isMoveDrag(e)) return; e.preventDefault(); setDropDir(null); moveInto(JSON.parse(e.dataTransfer.getData(MOVE_TYPE)), to); },
+  });
+  const up = segments.slice(0, -1).join("/");
+  const filters = [["all", t("all")], ...(recentFiles ? [["recent", t("recent")]] : []),
+    ...(chatFiles?.length ? [["chat", `${t("fromThisChat")} · ${chatFiles.length}`]] : []),
+    ...(Object.keys(shared || {}).length ? [["shared", t("sharedFilter")]] : [])] as [string, string][];
+  const sorts = [["name", t("sortName")], ["modified", t("sortDate")], ["size", t("sortSize")], ["type", t("sortType")]] as [SortKey, string][];
 
   return (
     <div
       ref={root}
+      dir={rtl ? "rtl" : "ltr"}
       className="flex flex-1 min-h-0 flex-col"
       onDragEnter={(e) => { if (!isFileDrag(e)) return; e.preventDefault(); dragCounter.current++; setDragging(true); }}
       onDragOver={(e) => { if (isFileDrag(e)) e.preventDefault(); }}
@@ -484,114 +498,68 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
         onChange={(e) => { if (e.target.files?.length) { handleUpload(e.target.files); e.target.value = ""; } }}
       />
 
-      {/* Toolbar */}
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-border px-4 sm:px-6">
-        {/* Breadcrumb — crumbs are move drop-targets */}
-        <nav className="flex items-center gap-1 text-sm min-w-0 overflow-hidden">
-          <button
-            onClick={() => { setSharedOnly(false); navigate(""); }}
-            onDragOver={(e) => { if (isMoveDrag(e)) { e.preventDefault(); setDropDir(""); } }}
-            onDragLeave={() => setDropDir((d) => (d === "" ? null : d))}
-            onDrop={(e) => { if (!isMoveDrag(e)) return; e.preventDefault(); setDropDir(null); moveInto(JSON.parse(e.dataTransfer.getData(MOVE_TYPE)), ""); }}
-            className={`shrink-0 rounded px-1 transition-colors cursor-pointer ${dropDir === "" ? "bg-accent/20 text-foreground" : path ? "text-muted-foreground hover:text-foreground" : "text-foreground font-medium"}`}
-          >
-            {t("workspace")}
-          </button>
-          {sharedOnly && (
-            <span className="flex min-w-0 items-center gap-1">
-              <span className="text-muted-foreground/40 shrink-0">/</span>
-              <span className="flex items-center gap-1.5 truncate px-1 font-medium text-foreground"><Icon name="link" className="size-3.5 shrink-0 text-[#3171F6]" />{t("sharedFilter")}</span>
-            </span>
-          )}
-          {!sharedOnly && segments.map((seg, i) => {
-            const segPath = segments.slice(0, i + 1).join("/");
-            const isLast = i === segments.length - 1;
-            return (
-              <span key={segPath} className="flex items-center gap-1 min-w-0">
-                <span className="text-muted-foreground/40 shrink-0">/</span>
-                <button
-                  onClick={() => navigate(segPath)}
-                  onDragOver={(e) => { if (isMoveDrag(e)) { e.preventDefault(); setDropDir(segPath); } }}
-                  onDragLeave={() => setDropDir((d) => (d === segPath ? null : d))}
-                  onDrop={(e) => { if (!isMoveDrag(e)) return; e.preventDefault(); setDropDir(null); moveInto(JSON.parse(e.dataTransfer.getData(MOVE_TYPE)), segPath); }}
-                  className={`truncate rounded px-1 transition-colors cursor-pointer ${dropDir === segPath ? "bg-accent/20 text-foreground" : isLast ? "text-foreground font-medium" : "text-muted-foreground hover:text-foreground"}`}
-                >
-                  {seg}
-                </button>
-              </span>
-            );
-          })}
-        </nav>
-
-        {/* Actions — the search, refresh stays on the bar; the rest collapse into one menu */}
-        <div className="flex items-center gap-1 shrink-0 ml-2">
-          {searchFiles && (
-            <label className="flex h-8 w-36 items-center gap-1.5 rounded-lg bg-secondary/60 px-2 text-xs text-muted-foreground transition-[width] focus-within:w-52 focus-within:bg-secondary">
-              <Icon name="search" className="size-3.5 shrink-0" />
-              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("searchFilesPlaceholder")} dir="auto"
-                     onKeyDown={(e) => { if (e.key === "Escape" && query) { e.stopPropagation(); setQuery(""); } }}
-                     className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground" />
-              {query && (
-                <button type="button" onClick={() => setQuery("")} aria-label={t("close")} className="shrink-0 cursor-pointer hover:text-foreground">
-                  <Icon name="x" className="size-3" />
-                </button>
-              )}
-            </label>
-          )}
-          <button
-            onClick={() => onReload(path)}
-            className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors cursor-pointer"
-            aria-label={t("refresh")} title={t("refresh")}
-          >
-            <svg className="size-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182" />
-            </svg>
-          </button>
-          <div className="relative">
-            <button
-              onClick={() => setMenu((o) => !o)}
-              className="flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors cursor-pointer"
-              aria-label={t("more")} title={t("more")}
-            >
-              <svg className="size-4" viewBox="0 0 24 24" fill="currentColor">
-                <circle cx="12" cy="5" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="12" cy="19" r="1.5" />
-              </svg>
-            </button>
-            {menu && (
-              <DropdownMenu
-                onClose={() => setMenu(false)}
-                items={[
-                  ...(onNewDesign ? [{ label: t("newDesign"), onClick: onNewDesign }] : []),
-                  { label: t("newFolder"),    onClick: () => setCreatingFolder(true) },
-                  { label: t("uploadFile"),   onClick: () => fileInputRef.current?.click() },
-                  { label: t("uploadFolder"), onClick: () => folderInputRef.current?.click() },
-                  // Sort options keep their ↑/↓ marker; divider separates them from the actions.
-                  ...([["name", t("sortName")], ["type", t("sortType")], ["modified", t("sortDate")], ["size", t("sortSize")]] as [SortKey, string][]).map(([k, label], i) => ({
-                    label: `${sortKey === k ? (sortAsc ? "↑ " : "↓ ") : ""}${label}`,
-                    divider: i === 0,
-                    onClick: () => { if (sortKey === k) setSortAsc((v) => !v); else { setSortKey(k); setSortAsc(true); } },
-                  })),
-                ]}
-              />
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* The filters, as the phone app has them: one at a time, the row there once there is more than All */}
-      {(!!recentFiles || !!chatFiles?.length || !!Object.keys(shared || {}).length) && !searching && (
-        <div className="flex shrink-0 flex-wrap gap-1 border-b border-border px-4 py-2 sm:px-6">
-          {([["all", t("all")], ...(recentFiles ? [["recent", t("recent")]] : []),
-             ...(chatFiles?.length ? [["chat", `${t("fromThisChat")} · ${chatFiles.length}`]] : []),
-             ...(Object.keys(shared || {}).length ? [["shared", t("sharedFilter")]] : [])] as [string, string][]).map(([k, label]) => {
+      {/* One bar, as the phone app has it: the filters, then sort, refresh and the rest */}
+      <div className="flex h-12 shrink-0 items-center gap-1 px-4 sm:px-6">
+        <div className="-ms-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
+          {filters.length > 1 && filters.map(([k, label]) => {
             const on = k === (recentOnly ? "recent" : only ? "chat" : sharedOnly ? "shared" : "all");
             return (
               <button key={k} onClick={() => { setRecentOnly(k === "recent"); setOnlyChat(k === "chat"); setSharedOnly(k === "shared"); }} aria-pressed={on}
-                      className={`h-7 cursor-pointer rounded-full px-3 text-xs transition-colors ${on ? "bg-secondary font-medium text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+                      className={`h-7 shrink-0 cursor-pointer whitespace-nowrap rounded-full px-3 text-xs transition-colors ${on ? "bg-secondary font-medium text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
                 {label}
               </button>
             );
           })}
+        </div>
+        {browsing && (
+          <div className="relative">
+            <button onClick={() => setSorting((o) => !o)} className={TOOL} aria-label={t("sortBy")} title={t("sortBy")}>
+              <Icon name="sort" className="size-4" />
+            </button>
+            {sorting && (
+              <DropdownMenu align={rtl ? "start" : "end"} onClose={() => setSorting(false)} items={[{ label: t("sortBy"), heading: true }, ...sorts.map(([k, label]) => ({
+                label, checked: sortKey === k, hint: sortKey === k ? (sortAsc ? "↑" : "↓") : undefined,   // again flips it
+                onClick: () => { if (sortKey === k) setSortAsc((v) => !v); else { setSortKey(k); setSortAsc(k === "name" || k === "type"); } },
+              }))]} />
+            )}
+          </div>
+        )}
+        <button onClick={() => { onReload(path); setAgain((n) => n + 1); }} className={TOOL} aria-label={t("refresh")} title={t("refresh")}>
+          <Icon name="refresh" className="size-4" />
+        </button>
+        <div className="relative">
+          <button onClick={() => setMenu((o) => !o)} className={TOOL} aria-label={t("more")} title={t("more")}>
+            <svg className="size-4" viewBox="0 0 24 24" fill="currentColor">
+              <circle cx="12" cy="5" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="12" cy="19" r="1.5" />
+            </svg>
+          </button>
+          {menu && (
+            <DropdownMenu align={rtl ? "start" : "end"} onClose={() => setMenu(false)} items={[
+              ...(onNewDesign ? [{ label: t("newDesign"), onClick: onNewDesign }] : []),
+              { label: t("newFolder"), onClick: () => setCreatingFolder(true) },
+              { label: t("uploadFile"), onClick: () => fileInputRef.current?.click() },
+              { label: t("uploadFolder"), onClick: () => folderInputRef.current?.click() },
+            ]} />
+          )}
+        </div>
+      </div>
+
+      {/* In a folder, as the phone app has it: back to the folder it is in, its name, home to the top of Files. Back
+          and home take what is dragged onto them */}
+      {path && browsing && (
+        <div className="relative flex h-12 shrink-0 items-center justify-between border-b border-border px-4 sm:px-6">
+          <button onClick={() => navigate(up)} {...dropTo(up)} className={cn(CHIP, "max-w-[30%] gap-1 ps-1.5 pe-3.5", dropDir === up && "bg-accent/20")}>
+            <Icon name="chevron-left" className="size-4 shrink-0 rtl:-scale-x-100" />
+            <span dir="auto" className="truncate">{segments.length > 1 ? segments[segments.length - 2] : t("files")}</span>
+          </button>
+          {/* In the bar's middle whatever stands beside it, clear of both */}
+          <span dir="auto" className="pointer-events-none absolute inset-0 m-auto h-fit w-fit max-w-[38%] truncate text-sm font-medium text-foreground">{segments[segments.length - 1]}</span>
+          {segments.length > 1 && (
+            <button onClick={() => navigate("")} {...dropTo("")} aria-label={t("files")} title={t("files")}
+                    className={cn(CHIP, "w-8 justify-center", dropDir === "" && "bg-accent/20")}>
+              <Icon name="home" className="size-4" />
+            </button>
+          )}
         </div>
       )}
 
@@ -634,59 +602,26 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
         {loading && entries.length === 0 ? (
           <LoadingBar />
         ) : (
-          // Columns follow the pane's width, not the window's. A header the rows line up under, each cell the width of
-          // its column on every row, as a file manager has them; clicked, a column sorts (the newest and largest first).
-          <div className="@container divide-y divide-border">
-            {!only && !sharedOnly && (
-              <div className="sticky top-0 z-10 flex items-center gap-3 bg-background px-4 py-1.5 text-[11px] font-medium text-muted-foreground sm:px-6">
-                <span className="w-8 shrink-0" />
-                {([["name", t("sortName"), "min-w-0 flex-1 text-start"], ["modified", t("sortDate"), "hidden w-28 shrink-0 text-start @lg:block"],
-                   ["size", t("sortSize"), "hidden w-16 shrink-0 text-end @lg:block"]] as [SortKey, string, string][]).map(([k, label, cls]) => (
-                  flat !== undefined ? <span key={k} className={cls}>{label}</span> : (
-                    <button key={k} onClick={() => { if (sortKey === k) setSortAsc((v) => !v); else { setSortKey(k); setSortAsc(k === "name"); } }}
-                            className={`cursor-pointer truncate transition-colors hover:text-foreground ${sortKey === k ? "text-foreground" : ""} ${cls}`}>
-                      {label}{sortKey === k ? (sortAsc ? " ↑" : " ↓") : ""}
-                    </button>
-                  )))}
-                <span className="w-12 shrink-0" />
-              </div>
-            )}
+          // As the phone app lists them: each row its name, and under it when it changed and its size.
+          <div className="px-2 py-1">
             {flat !== undefined && (flat === null ? <LoadingBar /> : !flat.length ? (
-              <p className="px-6 py-6 text-sm text-muted-foreground">{t(searching ? "noResults" : "noFiles")}</p>
+              <p className="px-2 py-6 text-sm text-muted-foreground sm:px-4">{t("noFiles")}</p>
             ) : flat.map((h) => {
               const dir = h.path.slice(0, h.path.length - h.name.length).replace(/\/$/, "");
               return (
-                <div key={h.path} onClick={() => open(h.name, false, h.kind, h.path)}
-                     className="flex cursor-pointer items-center gap-3 px-4 py-2.5 transition-colors hover:bg-secondary/50 sm:px-6">
+                <div key={h.path} onClick={() => open(h.name, false, h.kind, h.path)} className={cn(ROW, "cursor-pointer transition-colors hover:bg-secondary/50")}>
                   <FileTile name={h.name} className="size-8" />
                   <div className="min-w-0 flex-1">
                     <span dir="auto" className="block truncate text-sm text-foreground" title={h.path}>{shownName(h.name)}</span>
-                    <span dir="auto" className="block truncate text-xs text-muted-foreground">{dir || t("workspace")}</span>
+                    <span dir="auto" className="block truncate text-xs text-muted-foreground"><Meta parts={[dir || t("files"), h.modified && formatDate(h.modified)]} /></span>
                   </div>
-                  <span className="hidden w-28 shrink-0 truncate whitespace-nowrap text-xs text-muted-foreground @lg:block">{h.modified ? formatDate(h.modified) : ""}</span>
-                  <span className="hidden w-16 shrink-0 whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground @lg:block">{h.size != null ? formatSize(h.size) : ""}</span>
-                  <span className="w-12 shrink-0" />
                 </div>
               );
             }))}
             {flat === undefined && <>
-            {/* Back row — move drop-target */}
-            {path && (
-              <button
-                onClick={() => navigate(segments.slice(0, -1).join("/"))}
-                onDragOver={(e) => { if (isMoveDrag(e)) { e.preventDefault(); setDropDir("//up"); } }}
-                onDragLeave={() => setDropDir((d) => (d === "//up" ? null : d))}
-                onDrop={(e) => { if (!isMoveDrag(e)) return; e.preventDefault(); setDropDir(null); moveInto(JSON.parse(e.dataTransfer.getData(MOVE_TYPE)), segments.slice(0, -1).join("/")); }}
-                className={`flex w-full items-center gap-3 px-4 py-2.5 sm:px-6 text-sm text-muted-foreground transition-colors cursor-pointer ${dropDir === "//up" ? "bg-accent/20" : "hover:bg-secondary/50"}`}
-              >
-                <span className="flex size-8 shrink-0 items-center justify-center"><Icon name="chevron-left" className="size-4" /></span>
-                <span>..</span>
-              </button>
-            )}
-
             {/* New folder input */}
             {creatingFolder && (
-              <div className="flex items-center gap-3 px-4 py-2.5 sm:px-6">
+              <div className={ROW}>
                 <span className="flex size-8 shrink-0 items-center justify-center"><FolderIcon className="size-5 text-muted-foreground" /></span>
                 <InlineInput
                   initial=""
@@ -698,7 +633,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
 
             {/* Uploading indicators */}
             {uploading.map((name) => (
-              <div key={name} className="flex items-center gap-3 px-4 py-2.5 sm:px-6 opacity-50">
+              <div key={name} className={cn(ROW, "opacity-50")}>
                 <div className="bg-secondary flex size-8 shrink-0 items-center justify-center rounded-lg" style={tintTile(name)}>
                   <span className="text-[10px] font-medium text-muted-foreground uppercase" style={tintLabel(name)}>{tileExt(name)}</span>
                 </div>
@@ -709,14 +644,13 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
 
             {/* The open chat's files alone, newest first, each with the folder it is in */}
             {only && chatFiles!.map((f) => {
-              const name = f.path.split("/").pop()!, dir = f.path.slice(0, f.path.length - name.length);
+              const name = f.path.split("/").pop()!, dir = f.path.slice(0, f.path.length - name.length).replace(/\/$/, "");
               return (
-                <div key={f.path} onClick={() => open(name, false, undefined, f.path)}
-                     className="flex items-center gap-3 px-4 py-2.5 sm:px-6 transition-colors cursor-pointer hover:bg-secondary/50">
+                <div key={f.path} onClick={() => open(name, false, undefined, f.path)} className={cn(ROW, "cursor-pointer transition-colors hover:bg-secondary/50")}>
                   <FileTile name={name} className="size-8" />
                   <div className="min-w-0 flex-1">
                     <span className="block truncate text-sm text-foreground" title={f.path}>{shownName(name)}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{[dir || t("workspace"), formatDate(f.at)].join(" · ")}</span>
+                    <span className="block truncate text-xs text-muted-foreground"><Meta parts={[dir || t("files"), formatDate(f.at)]} /></span>
                   </div>
                   <Face c={f} />
                 </div>
@@ -725,20 +659,19 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
 
             {/* What you shared, from any folder, each with the folder it is in and who can open it */}
             {sharedOnly && !only && Object.entries(shared || {}).map(([p]) => {
-              const name = p.split("/").pop()!, dir = p.slice(0, p.length - name.length);
+              const name = p.split("/").pop()!, dir = p.slice(0, p.length - name.length).replace(/\/$/, "");
               return (
-                <div key={p} onClick={() => open(name, false, undefined, p)}
-                     className="flex items-center gap-3 px-4 py-2.5 sm:px-6 transition-colors cursor-pointer hover:bg-secondary/50">
+                <div key={p} onClick={() => open(name, false, undefined, p)} className={cn(ROW, "cursor-pointer transition-colors hover:bg-secondary/50")}>
                   <FileTile name={name} className="size-8" />
                   <div className="min-w-0 flex-1">
                     <span className="block truncate text-sm text-foreground" title={p}>{shownName(name)}</span>
-                    <span className="block truncate text-xs text-muted-foreground">{dir || t("workspace")}</span>
+                    <span className="block truncate text-xs text-muted-foreground">{dir || t("files")}</span>
                   </div>
                   {mark(p, name)}
                 </div>
               );
             })}
-            {sharedOnly && !only && !Object.keys(shared || {}).length && <p className="px-6 py-4 text-sm text-muted-foreground">{t("noShares")}</p>}
+            {sharedOnly && !only && !Object.keys(shared || {}).length && <p className="px-2 py-4 text-sm text-muted-foreground sm:px-4">{t("noShares")}</p>}
 
             {/* File list */}
             {!only && !sharedOnly && sorted.map((entry) => {
@@ -779,7 +712,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
                     menuAt.current = new DOMRect(e.clientX, e.clientY, 0, 0);
                     setCtx({ x: e.clientX, y: e.clientY, items: itemsFor(entry.name, isDir) });
                   }}
-                  className={`group relative flex items-center gap-3 px-4 py-2.5 sm:px-6 transition-colors cursor-pointer ${
+                  className={`group ${ROW} transition-colors cursor-pointer ${
                     isDropTarget ? "bg-accent/20 ring-1 ring-accent/40 ring-inset" : isSel ? "bg-secondary" : "hover:bg-secondary/50"
                   }`}
                 >
@@ -814,17 +747,15 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
                         {isDir && fromChat(entry.name, true) > 0 && (
                           <span className="block truncate text-xs text-[#3171F6] select-none">{t("fromThisChatCount").replace("{n}", String(fromChat(entry.name, true)))}</span>
                         )}
-                        {/* Too narrow for their columns: the size and date under the name */}
-                        <span className="@lg:hidden block truncate text-xs text-muted-foreground select-none">
-                          {[isDir ? "" : formatSize(entry.size), formatDate(entry.modified)].filter(Boolean).join(" · ")}
-                        </span>
+                        {!(isDir && fromChat(entry.name, true) > 0) && (
+                          <span className="block truncate text-xs text-muted-foreground select-none">
+                            <Meta parts={[formatDate(entry.modified), !isDir && formatSize(entry.size)]} />
+                          </span>
+                        )}
                       </>
                     )}
                   </div>
 
-                  {/* Modified, then size: a folder's size a dash, so every row has both cells and they line up */}
-                  <span className="hidden w-28 shrink-0 truncate whitespace-nowrap text-xs text-muted-foreground @lg:block">{formatDate(entry.modified)}</span>
-                  <span className="hidden w-16 shrink-0 whitespace-nowrap text-end text-xs tabular-nums text-muted-foreground @lg:block">{isDir ? "—" : formatSize(entry.size)}</span>
                   {/* Who changed it last */}
                   <span className="flex w-5 shrink-0 justify-end">
                     {entry.edited && (
@@ -847,9 +778,11 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
                       </svg>
                     </button>
                     {menuOpen === entry.name && (
-                      <DropdownMenu onClose={() => setMenuOpen(null)} items={itemsFor(entry.name, isDir)} />
+                      <DropdownMenu align={rtl ? "start" : "end"} onClose={() => setMenuOpen(null)} items={itemsFor(entry.name, isDir)} />
                     )}
                   </div>
+                  {/* A folder's way in; a file keeps its room, so the faces line up */}
+                  {isDir ? <Icon name="chevron-right" className="-ms-1 size-4 shrink-0 text-muted-foreground/60 rtl:-scale-x-100" /> : <span className="-ms-1 w-4 shrink-0" />}
                 </div>
               );
             })}
