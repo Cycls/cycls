@@ -23,6 +23,26 @@ def test_app_custom_name():
     assert my_service.name == "custom-name"
 
 
+def test_app_and_agent_take_deploy_options_defaults_unchanged():
+    @cycls.app()
+    def plain():
+        return object()
+
+    @cycls.app(cpu=2, concurrency=10, timeout=900, max_instances=3)
+    def tuned():
+        return object()
+
+    @cycls.agent(volumes={"/workspace": cycls.Volume("bot-chats")}, cpu=4, max_instances=2)
+    def bot(context):
+        yield ""
+
+    assert plain.spec == {"memory": "1Gi", "timeout": 3600, "volumes": "{}"}   # the platform's own cpu, concurrency, instances
+    assert {k: tuned.spec[k] for k in ("cpu", "concurrency", "timeout", "max_instances")} == \
+        {"cpu": 2, "concurrency": 10, "timeout": 900, "max_instances": 3}
+    assert (bot.spec["cpu"], bot.spec["max_instances"], bot.spec["timeout"]) == (4, 2, 3600)
+    assert "concurrency" not in bot.spec
+
+
 def test_app_is_callable():
     @cycls.app()
     def simple():

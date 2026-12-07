@@ -55,7 +55,8 @@ class Agent(App):
                  "file", "unzip", "zip", "procps", "libpango-1.0-0", "libpangoft2-1.0-0", "fontconfig"]
     _base_run = [f"mkdir -p {TRASH_MOUNT} {SHIMS_MOUNT}"]   # bwrap can't mkdir bind targets inside its ro root
 
-    def __init__(self, func, name, web=None, image=None, memory="1Gi", volumes=None):
+    def __init__(self, func, name, web=None, image=None, memory="1Gi", volumes=None,
+                 cpu=None, concurrency=None, timeout=3600, max_instances=None):
         if not volumes or "/workspace" not in volumes:
             raise ValueError(
                 "agents keep chat state on a volume mounted at '/workspace' — add "
@@ -106,6 +107,7 @@ class Agent(App):
             memory=memory,
             auth=web._auth,
             volumes=volumes,
+            cpu=cpu, concurrency=concurrency, timeout=timeout, max_instances=max_instances,
         )
         self.config.name = self.name
 

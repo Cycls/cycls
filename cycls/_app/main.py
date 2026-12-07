@@ -4,7 +4,7 @@ import json
 import os
 from functools import cached_property
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 from cycls._function import Function, _get_api_key, _get_base_url
 from cycls._function.remote import SHIM_PRELUDE
@@ -105,7 +105,9 @@ class App(Function):
     _serves = True
 
     def __init__(self, func, name, image=None, memory="1Gi",
-                 auth: Optional[JWT] = None, volumes=None):
+                 auth: Optional[JWT] = None, volumes=None,
+                 cpu: Optional[Literal[1, 2, 4, 6, 8]] = None, concurrency: Optional[int] = None,
+                 timeout: int = 3600, max_instances: Optional[int] = None):
         if auth is not None and not isinstance(auth, JWT):
             raise TypeError(f"auth must be cycls.JWT or None, got {type(auth).__name__}")
         self.user_func = func
@@ -119,7 +121,8 @@ class App(Function):
         # timeout: a request may stream for an hour, Cloud Run's most, so a run ends by its own
         # budget (an agent's 45 minutes) and not by the request being cut under it.
         super().__init__(func=func, name=name, image=image, memory=memory,
-                         timeout=3600, volumes=volumes,
+                         cpu=cpu, concurrency=concurrency, timeout=timeout, max_instances=max_instances,
+                         volumes=volumes,
                          base_url=_get_base_url(), api_key=_get_api_key())
 
     def __call__(self, *args, **kwargs):
