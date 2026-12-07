@@ -4,6 +4,7 @@ import { useDarkMode } from "../hooks/use-dark-mode";
 import type { OfficeEditorApi, OfficeOpen, SheetsOpened } from "../hooks/use-files";
 import { CommentsContext, useComments, type CellSpot, type CommentChange, type CommentStore, type DocCommentThread, type DocSpot, type SheetCommentThread } from "../lib/comments";
 import { getLang, t, useLang } from "../lib/i18n";
+import { someoneHere } from "../lib/here";
 import { CanvasHeaderSlot } from "./canvas-header-slot";
 import { canFullscreen, publishSelection } from "./design-editor-view";
 import { DocGlyph, SheetGlyph } from "./file-glyph";
@@ -543,7 +544,7 @@ export function SheetsEditorView({ url, path, name, api: given, onDownload, fall
     needsCheck.current = true;
   }
   // Nor does an editor left open wait for a turn: it looks again when the page comes back into view and every
-  // 30 s while it is shown, so a change made in another tab or by someone else reaches it.
+  // 30 s while someone is there, so a change made in another tab or by someone else reaches it.
   const [poll, setPoll] = useState(0);
   useEffect(() => {
     if (!calls?.version) return;
@@ -552,7 +553,7 @@ export function SheetsEditorView({ url, path, name, api: given, onDownload, fall
       needsCheck.current = true;
       setPoll((n) => n + 1);
     };
-    const timer = window.setInterval(look, 30_000);
+    const timer = window.setInterval(() => { if (someoneHere()) look(); }, 30_000);
     window.addEventListener("focus", look);
     document.addEventListener("visibilitychange", look);
     return () => {

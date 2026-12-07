@@ -104,14 +104,16 @@ describe("where a comment is", () => {
 });
 
 describe("the store", () => {
-  it("asks again with the version it has, every few seconds while a design shows them", async () => {
+  it("asks again with the version it has, every 5 s with its comments open, every 30 s with the design alone, not with nobody there", async () => {
     vi.useFakeTimers();
+    window.dispatchEvent(new Event("pointerdown"));
     const { api, state } = server([thread()]);
     const store = new CommentStore(FIG, { api });
     const stop = store.watch();
     await vi.advanceTimersByTimeAsync(0);
     expect(api.list).toHaveBeenLastCalledWith(FIG, undefined);
     expect(store.get().threads).toHaveLength(1);
+    store.set({ listing: true });
     await vi.advanceTimersByTimeAsync(5000);
     expect(api.list).toHaveBeenLastCalledWith(FIG, "1");                 // told "unchanged": what is shown stays
     expect(store.get().threads).toHaveLength(1);
@@ -119,6 +121,19 @@ describe("the store", () => {
     state.rev = 2;
     await vi.advanceTimersByTimeAsync(5000);
     expect(store.get().threads).toHaveLength(2);
+    store.set({ listing: false });
+    let n = api.list.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(25000);
+    expect(api.list.mock.calls.length).toBe(n);                          // the design alone: 30 s since the last
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(api.list.mock.calls.length).toBe(n + 1);
+    await vi.advanceTimersByTimeAsync(5 * 60_000);                       // nobody has touched the tab for five minutes
+    n = api.list.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(api.list.mock.calls.length).toBe(n);
+    window.dispatchEvent(new Event("pointerdown"));                      // they're back: the next look asks
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(api.list.mock.calls.length).toBe(n + 1);
     stop();
     const asked = api.list.mock.calls.length;
     await vi.advanceTimersByTimeAsync(20000);

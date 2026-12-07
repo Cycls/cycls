@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { chime } from "../lib/chime";
 import { askPush } from "../lib/notifications";
+import { someoneHere } from "../lib/here";
 
 // What concerns the person, from every workspace they are in (GET /inbox).
 export interface InboxItem {
@@ -20,7 +21,7 @@ type Api = (path: string, init?: RequestInit & { silent?: boolean; json?: unknow
 
 const EVERY = 15000;
 
-// The bell's side: how many came since it was last opened, read every 15 seconds while the app is in view, as a chat
+// The bell's side: how many came since it was last opened, read every 15 seconds while someone is there, as a chat
 // opens (opening it read what the bell had about it) and as a push arrives, and the list when it opens. Something new
 // sounds once while the app is in view, unless it is about the chat in front of the person: that is read as it comes.
 // A first mention is a moment to ask for push.
@@ -48,7 +49,7 @@ export function useInbox(api: Api, on: boolean, chatOpen?: string | null) {
   useEffect(() => {
     if (!on) return;
     void look().catch(() => {});
-    const id = setInterval(() => { if (document.visibilityState === "visible") look().catch(() => {}); }, EVERY);
+    const id = setInterval(() => { if (someoneHere()) look().catch(() => {}); }, EVERY);
     return () => clearInterval(id);
   }, [on, look, chatOpen]);
 

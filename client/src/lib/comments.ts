@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
+import { someoneHere } from "./here";
 
 // Design comments (cycls/_agent/design/comments.py). Nothing is pushed: an open design polls
 // with its version and is nearly always told "unchanged". One store per design, shared by
@@ -79,7 +80,8 @@ export interface CommentsState {
   draft: CommentSpot | null;    // where a comment being written will be pinned
 }
 
-const EVERY_MS = 5000;
+const EVERY_MS = 5000;       // with its comments open
+const CLOSED_MS = 30_000;    // the design alone: a teammate's pin comes a little later
 const START: CommentsState = { threads: [], version: "", loaded: false, adding: false, listing: false, showResolved: false, active: null, draft: null };
 
 export class CommentStore {
@@ -88,6 +90,7 @@ export class CommentStore {
   private watchers = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private asking: Promise<void> | null = null;
+  private at = 0;   // when it last asked
 
   constructor(readonly path: string, public host: CommentsHost) {}
 
@@ -103,11 +106,11 @@ export class CommentStore {
     for (const listener of this.listeners) listener();
   }
 
-  // Poll while anything shows this design and the tab is visible.
+  // Poll while anything shows this design and someone is there.
   watch = () => {
     if (++this.watchers === 1) {
       void this.refresh();
-      this.timer = setInterval(() => { if (document.visibilityState !== "hidden") void this.refresh(); }, EVERY_MS);
+      this.timer = setInterval(this.tick, EVERY_MS);
       document.addEventListener("visibilitychange", this.onSeen);
       window.addEventListener("cycls:design-command", this.onCommand);
       window.addEventListener("cycls:sheets-command", this.onCommand);
@@ -122,6 +125,11 @@ export class CommentStore {
     };
   };
 
+  private tick = () => {
+    const { listing, adding, active, draft } = this.state;
+    if (someoneHere() && (listing || adding || active || draft || Date.now() - this.at >= CLOSED_MS)) void this.refresh();
+  };
+
   private onSeen = () => { if (document.visibilityState !== "hidden") void this.refresh(); };
   // An agent edit may have answered a comment.
   private onCommand = (e: Event) => {
@@ -130,6 +138,7 @@ export class CommentStore {
 
   refresh = (): Promise<void> => {
     this.asking ??= (async () => {
+      this.at = Date.now();
       try {
         const got = await this.host.api.list(this.path, this.state.version || undefined);
         if (got.unchanged || !got.threads) {
