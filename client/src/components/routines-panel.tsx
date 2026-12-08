@@ -3,7 +3,7 @@
 import { useContext, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Icon, isIcon } from "./icon";
-import { Instruction, RoutineIcon, RoutinesContext, Works, timeText, uiDir, whenText, type Routine, type When } from "./routine-card";
+import { HookUrl, Instruction, type Hook, RoutineIcon, RoutinesContext, Works, timeText, uiDir, whenText, type Routine, type When } from "./routine-card";
 import { ConnectorIcon, connectorLabel, type Connector } from "./connectors-dialog";
 import { t, getLang } from "../lib/i18n";
 import { cn } from "../lib/utils";
@@ -12,6 +12,7 @@ export type Example = { name: string; name_ar?: string; prompt: string; prompt_a
 
 const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
 const ar = () => getLang() === "ar";
+const scalar = (v: string): string | number | boolean => (v === "true" ? true : v === "false" ? false : /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v);
 const said = (e: Example) => ({ name: (ar() && e.name_ar) || e.name, prompt: (ar() && e.prompt_ar) || e.prompt });
 
 // An example's face: the logo of the connector it names, else one of the app's icons.
@@ -54,7 +55,7 @@ export function RoutinesPanel({ routines, examples, onNew, onUse, onOpenChat }: 
       </button>
       {routines?.map((x) => (
         <button key={x.id} onClick={() => setOpen(x.id)} className={cn(row, "items-center")}>
-          <RoutineIcon className={cn("size-9", !x.on && "opacity-50")} />
+          <RoutineIcon className={cn("size-9", !x.on && "opacity-50")} event={x.when.every === "event"} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium text-foreground"><bdi>{x.name}</bdi></span>
             <span className="block truncate text-xs text-muted-foreground">{x.on ? whenText(x.when) : t("routinePausedShort")}</span>
@@ -80,7 +81,9 @@ export function RoutinesPanel({ routines, examples, onNew, onUse, onOpenChat }: 
 
 // Everything about one routine: its switch, Run now, Edit and Delete, what it is, and its runs, each opening its chat.
 function RoutinePage({ r, onBack, onOpenChat }: { r: Routine; onBack: () => void; onOpenChat: (id: string) => void }) {
-  const { connectors, save, remove, now, edit, open, connect } = useContext(RoutinesContext);
+  const { connectors, save, remove, now, edit, open, connect, hook } = useContext(RoutinesContext);
+  const [url, setUrl] = useState<Hook | null>(null);
+  const event = r.when.every === "event";
   const [menu, setMenu] = useState<"open" | "delete" | null>(null);
   const item = "flex w-full cursor-pointer items-center px-3 py-2 text-start text-sm hover:bg-secondary/60";
   const status = r.on ? nextText(r) : t("routinePausedShort");
@@ -119,13 +122,26 @@ function RoutinePage({ r, onBack, onOpenChat }: { r: Routine; onBack: () => void
       <div className="flex-1 overflow-y-auto pb-20">
         <div className="space-y-3 border-b border-border p-4">
           <div className="flex items-center gap-3">
-            <RoutineIcon className="size-10" />
+            <RoutineIcon className="size-10" event={event} />
             <div className="min-w-0 flex-1">
               <p className="text-sm text-foreground">{whenText(r.when)}</p>
               <p className="text-xs text-muted-foreground">{[status, t(r.fresh === false ? "runsInThisChat" : "newChatEachRun")].filter(Boolean).join(" · ")}</p>
             </div>
           </div>
           <Instruction text={r.prompt} />
+          {event && (
+            <div className="space-y-2.5">
+              <p className="text-xs leading-relaxed text-muted-foreground">{t("eventHow")}</p>
+              {!!r.when.filter?.length && <p dir="ltr" className="text-xs text-muted-foreground">{t("eventFilter")}: {r.when.filter.map((f) => `${f.path} = ${String(f.equals)}`).join(", ")}</p>}
+              <p className="text-[13px] font-medium text-foreground">{t("hookTitle")}</p>
+              <p className="text-xs text-muted-foreground">{t(r.hook ? "hookKept" : "hookNone")}</p>
+              {url && <HookUrl hook={url} />}
+              <div className="flex gap-2">
+                <button onClick={() => hook?.(r.id, "rotate").then((u) => setUrl(u || null))} className="cursor-pointer rounded-full border border-border px-3.5 py-1.5 text-xs text-foreground hover:bg-secondary">{t("hookNew")}</button>
+                {r.hook && <button onClick={() => hook?.(r.id, "revoke").then(() => setUrl(null))} className="cursor-pointer rounded-full px-3.5 py-1.5 text-xs text-red-600 hover:bg-secondary">{t("hookRevoke")}</button>}
+              </div>
+            </div>
+          )}
           {!!(r.connectors?.length || r.files?.length) && <div className="flex flex-wrap gap-2"><Works r={r} connectors={connectors} open={open} connect={connect} /></div>}
         </div>
         <p className="px-4 pb-1 pt-3 text-xs font-medium text-muted-foreground">{t("runs")}</p>
@@ -192,6 +208,7 @@ export function RoutineDialog({ routine, connectors, onSave, onClose }: {
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const when = (patch: Partial<When>) => setR({ ...r, when: { ...r.when, ...patch } });
+  const rule = (n: number, patch: Partial<NonNullable<When["filter"]>[number]>) => when({ filter: (r.when.filter || []).map((f, k) => (k === n ? { ...f, ...patch } : f)) });
   const times = [...new Set([...Array.from({ length: 48 }, (_, i) => `${String(i >> 1).padStart(2, "0")}:${i % 2 ? "30" : "00"}`), r.when.time])].sort();
   const connected = (connectors || []).filter((c) => c.connected);
   const field = "rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm text-foreground";
@@ -238,14 +255,16 @@ export function RoutineDialog({ routine, connectors, onSave, onClose }: {
         <div className="mt-3 divide-y divide-border">
           <div className={row}>
             <span>{t("whenLabel")}</span>
-            <span className="flex items-center gap-2">
-              <select value={r.when.every} onChange={(e) => when({ every: e.target.value as When["every"] })} className={field}>
-                {(["day", "days", "month", "once"] as const).map((k) => <option key={k} value={k}>{t(`every_${k}`)}</option>)}
-              </select>
-              <select value={r.when.time} onChange={(e) => when({ time: e.target.value })} className={field}>
-                {times.map((x) => <option key={x} value={x}>{timeText(x)}</option>)}
-              </select>
-            </span>
+            {r.when.every === "event" ? <span className="text-muted-foreground">{t("every_event")}</span> : (
+              <span className="flex items-center gap-2">
+                <select value={r.when.every} onChange={(e) => when({ every: e.target.value as When["every"] })} className={field}>
+                  {(["day", "days", "month", "once"] as const).map((k) => <option key={k} value={k}>{t(`every_${k}`)}</option>)}
+                </select>
+                <select value={r.when.time} onChange={(e) => when({ time: e.target.value })} className={field}>
+                  {times.map((x) => <option key={x} value={x}>{timeText(x)}</option>)}
+                </select>
+              </span>
+            )}
           </div>
           {r.when.every === "days" && (
             <div className="flex flex-wrap gap-1.5 py-2.5">
@@ -270,6 +289,20 @@ export function RoutineDialog({ routine, connectors, onSave, onClose }: {
               <input type="date" value={r.when.date ?? ""} onChange={(e) => when({ date: e.target.value })} className={field} />
             </div>
           )}
+          {r.when.every === "event" && (
+            <div className="space-y-2 py-2.5">
+              {(r.when.filter || []).map((f, n) => (
+                <div key={n} className="flex items-center gap-2">
+                  <input dir="ltr" value={f.path} placeholder={t("filterPath")} onChange={(e) => rule(n, { path: e.target.value })} className={`${field} min-w-0 flex-1`} />
+                  <input dir="ltr" value={String(f.equals)} placeholder={t("filterValue")} onChange={(e) => rule(n, { equals: scalar(e.target.value) })} className={`${field} min-w-0 flex-1`} />
+                  <button onClick={() => when({ filter: (r.when.filter || []).filter((_, k) => k !== n) })} aria-label={t("delete")} className="cursor-pointer rounded p-1 text-muted-foreground hover:text-foreground"><Icon name="x" className="size-4" /></button>
+                </div>
+              ))}
+              {(r.when.filter?.length ?? 0) < 5 && (
+                <button onClick={() => when({ filter: [...(r.when.filter || []), { path: "", equals: "" }] })} className="cursor-pointer text-xs font-medium text-muted-foreground hover:text-foreground">+ {t("filterAdd")}</button>
+              )}
+            </div>
+          )}
           <div className={row}><span>{t("whoHears")}</span><span className="text-muted-foreground">{t("you")}</span></div>
           <div className={row}>
             <span>{t("newChatEachRun")}</span>
@@ -281,7 +314,7 @@ export function RoutineDialog({ routine, connectors, onSave, onClose }: {
         </div>
         <div className="mt-5 flex justify-end gap-2">
           <button onClick={onClose} className="cursor-pointer rounded-full px-4 py-2 text-sm text-muted-foreground hover:bg-secondary">{t("cancel")}</button>
-          <button disabled={busy || !r.name.trim() || !r.prompt.trim()} onClick={async () => { setBusy(true); try { await onSave(r); onClose(); } finally { setBusy(false); } }}
+          <button disabled={busy || !r.name.trim() || !r.prompt.trim() || (r.when.filter || []).some((f) => !f.path.trim())} onClick={async () => { setBusy(true); try { await onSave(r); onClose(); } finally { setBusy(false); } }}
                   className="cursor-pointer rounded-full bg-foreground px-4 py-2 text-sm font-medium text-background hover:opacity-80 disabled:opacity-50">
             {t("save")}
           </button>

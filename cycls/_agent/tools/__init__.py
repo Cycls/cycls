@@ -743,6 +743,11 @@ async def _seen(path, n, workspace, chat_id, look, room):
 
 async def _read_noted(inp, ws, ctx):
     """A file read in a team workspace starts with who last edited it (activity.note)."""
+    if (run := getattr(ctx, "routine", None)) and run.get("event"):
+        try: rel = _resolve_path(str(inp.get("path") or ""), ws.root).relative_to(pathlib.Path(ws.root).resolve()).as_posix()
+        except ValueError: return "Error: not one of the files this routine works on."
+        if not any(rel == f.strip("/") or rel.startswith(f.strip("/") + "/") for f in run.get("files") or ()):
+            return "Error: not one of the files this routine works on."
     out = await _exec_read(inp, ws.root, getattr(ctx, "skills", None), getattr(ctx, "chat_id", None),
                            getattr(ctx, "look", None))
     if isinstance(out, str) and not out.startswith("Error") and getattr(ws, "subject", None):

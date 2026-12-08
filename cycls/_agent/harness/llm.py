@@ -266,6 +266,11 @@ class LLM:
                       handlers={k: v for k, v in kw["handlers"].items() if k in keep},
                       mcp_servers=None, api_connectors=(), skills=None, approvals=(), declined=(), mentions=())
             deferred = {}
+        elif (run := getattr(context, "routine", None)) and run.get("event"):
+            kw.update(allowed_tools=[t for t in kw["allowed_tools"] if t in READ_ONLY or (t == "Editor" and run.get("files"))],
+                      tools=[], handlers={}, api_connectors=(), skills=None, approvals=(), declined=(), mentions=(),
+                      mcp_servers=[s for s in kw["mcp_servers"] or () if s._connector and not s._server_side])
+            deferred = {}
         elif refs := getattr(self, "_agents", ()):   # depth one: a consulted agent never consults
             faces = await asyncio.gather(*(face(r) for r in refs))
             kw.update(tools=[*kw["tools"], tool(refs, faces)],

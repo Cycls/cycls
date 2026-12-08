@@ -104,6 +104,11 @@ def _server_said(e):
     return said[:300] or None
 
 
+class _Offered:
+    def __init__(self, tools): self.tools = tools
+    def __contains__(self, name): return any(t.get("name") == name for t in self.tools)
+
+
 def _seen_connectors(messages, owner, catalog):
     """Which connectors (or groups of the agent's own deferred tools) this chat already discovered —
     read back from the transcript, so discovery survives a new instance without storing anything.
@@ -747,6 +752,9 @@ async def _run(*, context, system="", tools=None, allowed_tools=[],
         tools_list.append(skills_mod.SKILL_TOOL)
     if getattr(context, "delegation", None):   # another agent's question: only what it was offered runs
         ctx = replace(ctx, only=frozenset(t.get("name") for t in tools_list))
+    elif (routine or {}).get("event"):
+        tools_list[:] = [t for t in tools_list if t.get("name") != "edit"]
+        ctx = replace(ctx, only=_Offered(tools_list))
     owners = {}   # tool name -> the OAuth2 it acts with, for the audit line
     mcp_names = set()   # a server's results are the model's, never the chat's
     handlers = dict(handlers or {})
@@ -777,7 +785,7 @@ async def _run(*, context, system="", tools=None, allowed_tools=[],
     # Every server is asked at once — one after another, each grant read and handshake added up before the
     # first model call; the results are taken in the order the servers were given.
     asked = [s for s in client_side if not (s._connector and s._connector.name in hidden)]
-    found = await asyncio.gather(*(connectors.tools_for(s, workspace) for s in asked), return_exceptions=True)
+    found = await asyncio.gather(*(connectors.tools_for(s, workspace, reads=bool((routine or {}).get("event"))) for s in asked), return_exceptions=True)
     prelude.mark("connector tools")
     for server, got in zip(asked, found):
         if isinstance(got, Exception):

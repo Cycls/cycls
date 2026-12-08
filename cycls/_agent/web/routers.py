@@ -2961,20 +2961,43 @@ def routines_router(ws_dep):
         try: return await do
         except ValueError as e: raise HTTPException(status_code=400, detail=str(e))
 
+    def shown(record, secret=None):
+        return {**record, "hook": bool(record.get("hook")), **({"hook_path": "/routines/hook", "hook_secret": secret} if secret else {})}
+
+    async def _issued(ws, rid):
+        try: return await routines.issue(ws, rid)
+        except Conflict: raise HTTPException(status_code=409, detail="Changed meanwhile, try again")
+
     @r.get("/routines")
     async def list_routines(ws: Workspace = ws_dep):
-        return sorted(await routines.listing(ws), key=lambda x: x.get("made", ""))
+        return [shown(x) for x in sorted(await routines.listing(ws), key=lambda x: x.get("made", ""))]
 
     @r.post("/routines")
     async def make_routine(request: Request, ws: Workspace = ws_dep):
-        """Set up, from the card the agent showed: the card's routine, as the person saw it."""
-        return await _or_400(routines.make(ws, await request.json(), state.actor_of(ws.subject)))
+        """Set up, from the card the agent showed: the card's routine, as the person saw it. An event routine's web
+        address comes back once, here."""
+        made = await _or_400(routines.make(ws, await request.json(), state.actor_of(ws.subject)))
+        secret = await _issued(ws, made["id"]) if routines.is_event(made) and not made.get("hook") else None
+        return shown(made, secret) if not secret else shown(await routines.get(ws, made["id"]), secret)
+
+    @r.post("/routines/{rid}/hook")
+    async def rotate_hook(rid: str, ws: Workspace = ws_dep):
+        """A new web address, the old one void: shown once."""
+        if not (secret := await _issued(ws, rid)):
+            raise HTTPException(status_code=404, detail="No such event routine")
+        return {"hook_path": "/routines/hook", "hook_secret": secret}
+
+    @r.delete("/routines/{rid}/hook")
+    async def revoke_hook(rid: str, ws: Workspace = ws_dep):
+        if await routines.revoke(ws, rid) is None:
+            raise HTTPException(status_code=404, detail="No such routine")
+        return {"ok": True}
 
     @r.patch("/routines/{rid}")
     async def change_routine(rid: str, request: Request, ws: Workspace = ws_dep):
         if (done := await _or_400(routines.change(ws, rid, await request.json()))) is None:
             raise HTTPException(status_code=404, detail="No such routine")
-        return done
+        return shown(done)
 
     @r.delete("/routines/{rid}")
     async def remove_routine(rid: str, ws: Workspace = ws_dep):

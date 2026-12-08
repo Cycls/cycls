@@ -710,11 +710,11 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
 
     # ---- Routines (docs/rfc-routines.md): the clock, a run, Run now ----
 
-    async def _start(origin, ws, record, chat):
+    async def _start(origin, ws, record, chat, event=None):
         """A routine's run, sent as a request of its own: Cloud Run gives CPU while one is open, and spreads them."""
         async with httpx.AsyncClient(timeout=30) as client:   # its answer is not waited for: the run goes on, detached
             async with client.stream("POST", f"{origin}/routines/run", params={"id": chat}, headers={"x-workspace": ws.ws or ""},
-                                     json={"sig": routines.signed(ws, record, chat)}) as r:
+                                     json={"sig": routines.signed(ws, record, chat, event)}) as r:
                 if r.status_code >= 300:
                     raise RuntimeError(f"the run was refused: {r.status_code}")
 
@@ -727,6 +727,21 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
         return {"started": await routines.tick(volume, config.storage, datetime.now(timezone.utc),
                                                lambda ws, record, chat: _start(origin, ws, record, chat))}
 
+    @app.post("/routines/hook")
+    async def routines_hook(request: Request):
+        """An outside system's event for one event routine, its secret in `Authorization: Bearer` or `X-Hook-Secret`."""
+        if config.routines is None: raise HTTPException(404)
+        auth = request.headers.get("authorization") or ""
+        secret = auth[7:] if auth[:7].lower() == "bearer " else request.headers.get("x-hook-secret") or ""
+        raw = b""
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > routines.HOOK_MAX: return JSONResponse(status_code=413, content={"error": "too large"})
+        origin = _app_url(request)
+        code, body = await routines.ingest(volume, config.storage, secret, raw, request.headers.get("x-event-id"),
+                                           lambda ws, record, chat, event: _start(origin, ws, record, chat, event))
+        return JSONResponse(status_code=code, content=body)
+
     @app.post("/routines/run")
     async def routines_run(request: Request):
         """A routine's run: its owner's chat message, built from the routine's record. Only this deployment can sign one."""
@@ -737,13 +752,21 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
         owner, ws = await inbox.person(sig["s"], volume, config.storage), workspace(sig["s"], volume, base=config.storage, ws=sig["w"])
         record = await routines.get(ws, sig["r"])
         if owner is None or record is None: raise HTTPException(404, "Gone")
+        event = sig.get("e")
+        if event and (not routines.is_event(record) or not record.get("on") or not record.get("hook") or record["hook"] != sig.get("h")):
+            raise HTTPException(403, "Not this routine's any more")
+        if event and not await routines.claim(ws, record["id"], event["id"], sig["c"]):
+            raise HTTPException(409, "This event was already started")
         if sig["c"] != record.get("chat") and not await state.get_meta(ws, sig["c"]):   # its own chat: named for the day, off the list
             at = datetime.now(timezone.utc)
             await state.put_meta(ws, sig["c"], {"id": sig["c"], "title": f"{record['name']} · {at.astimezone(ZoneInfo(record['when']['tz'])):%d/%m}",
                                                 "titleSource": "routine", "routine": record["id"],
                                                 "createdAt": at.isoformat(), "updatedAt": at.isoformat()})
-        return await _chat(request, owner, {"messages": [routines.opening(record)], "detach": True, "connectors": record["connectors"]},
-                           routine={"id": record["id"], "name": record["name"], "at": datetime.now(timezone.utc).isoformat()})
+        by_event = routines.is_event(record)
+        return await _chat(request, owner, {"messages": [routines.opening(record, event)], "detach": True,
+                                            "connectors": record["connectors"]},
+                           routine={"id": record["id"], "name": record["name"], "at": datetime.now(timezone.utc).isoformat(),
+                                    **({"event": True, "files": record["files"]} if by_event else {})})
 
     @app.post("/routines/{rid}/now")
     async def routine_now(rid: str, request: Request, user: Any = required_auth):

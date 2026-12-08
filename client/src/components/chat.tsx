@@ -562,7 +562,18 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   const routinesCtx = {
     routines: routineList,
     connectors: connectors ?? undefined,
-    make: async (r: Routine) => { await api("/routines", { method: "POST", json: r }); track("routine_set_up", { every: r.when.every }); loadRoutines(); },
+    make: async (r: Routine) => {
+      const made = await (await api("/routines", { method: "POST", json: r })).json();
+      track("routine_set_up", { every: r.when.every });
+      loadRoutines();
+      return made.hook_secret ? { url: `${window.location.origin}${made.hook_path}`, secret: made.hook_secret } : undefined;
+    },
+    hook: async (id: string, action: "rotate" | "revoke") => {
+      const got = await api(`/routines/${id}/hook`, { method: action === "rotate" ? "POST" : "DELETE" });
+      loadRoutines();
+      const { hook_path, hook_secret } = await got.json();
+      return hook_secret ? { url: `${window.location.origin}${hook_path}`, secret: hook_secret } : undefined;
+    },
     save: async (id: string, patch: Partial<Routine>) => { await api(`/routines/${id}`, { method: "PATCH", json: patch }); loadRoutines(); },
     remove: async (id: string) => { await api(`/routines/${id}`, { method: "DELETE" }); track("routine_deleted", {}); loadRoutines(); },
     now: async (id: string) => {

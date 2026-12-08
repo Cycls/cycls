@@ -328,12 +328,60 @@ text until it learns them, and pushes already reach it.
 ## Later
 
 **Events**, in the same field as the schedule: a file added to a folder, a message in a team chat, an app's data
-changing, an email arriving, a call from another system (a signed address for each routine). The same record and the
-same run; a run's own changes never start another.
+changing, an email arriving. The same record and the same run; a run's own changes never start another. A call from
+another system is built (Events from outside, below); the rest, polling, ready-made integrations, and events a
+developer owns (which need a run that is nobody's), are not.
 
-**Checks.** A routine whose steps never change (look up, compare, send) could run with no model: a script the agent
-writes when the routine is made, starting from one of the agent's own tools so its keys stay on the server, with a file
-beside it as its memory. Only if runs cost too much; the routine, its card and its tab stay as they are.
+## Events from outside
+
+`when: {"every": "event", "filter": [{"path": "order.status", "equals": "paid"}]}` makes a routine that an outside
+system starts, in the same field as the schedule, made the same way: the agent proposes it on a card, Set up makes it.
+Its record is the same, with `next` empty and no key on the clock; a tick never sees it.
+
+- **The secret.** Set up returns it once, with the address `POST /routines/hook`. Only its SHA-256 is kept, on the
+  routine and in a deployment-wide index (`.hooks`, a key per digest) that finds the routine from the secret alone.
+  New address makes a new one and voids the old; Revoke and Delete remove it. Pause answers 409 and keeps nothing.
+- **Sending it.** In `Authorization: Bearer <secret>` or `X-Hook-Secret`, and only there: there is no address that
+  carries it, since an address is written to the access log (`access_log_format = "%(s)s %(m)s %(U)s"`,
+  cycls/_app/main.py) and to the platform's request log, and a header is in neither. A sender that cannot set a header
+  cannot send events.
+- **The event.** A JSON object of at most 8 KB, with an id (`X-Event-Id`, or `id` in the body). `filter` is up to five
+  `path equals value` rules, edited in the routine's dialog; an event that fails them is answered `ignored` and not
+  remembered.
+- **Repeats.** An event's id is written once (`create`) under the routine, with a state: `accepted` (written), then
+  `dispatched` (its run started), then `completed`, `failed` or `stopped`. A repeat of an id is answered `duplicate`
+  and not run while that record lasts, which is a day. It runs again when the event `failed`; when it was `accepted`
+  and its run never started a minute later; when it was `dispatched` and its run's heartbeat stopped or its record
+  never appeared; and when a day has passed, so an id repeated after that is a new event. A send that fails forgets
+  the event (503) and so does the 31st of an hour (429): they run only if their sender repeats them. This is
+  deduplication within a day and a retry that depends on the sender, not a guarantee: an event is lost if its sender
+  does not repeat it after a refusal or a crash between accepting and starting it; a run interrupted partway is run
+  again, so what it told may be told twice; and two writes of the routine's record at the same moment can exhaust the
+  five tries that add its run line, which is a 503 too. It is not exactly-once and not always at-least-once.
+- **Rate.** 30 events an hour per routine, in slots written once (`create`), so it holds at the same moment. The
+  records of an hour are swept (events a day old, slots of earlier hours) when its first event arrives. The hour is a
+  fixed one: up to 60 events can arrive across its edge.
+- **The run.** The routine's own run (`/routines/run`, signed for five minutes, with the event and the digest it was
+  accepted under, which must still be the routine's when the run starts). The run **claims** its event first: only
+  while the event is `accepted` for that very chat, written once (`gen=`) to `dispatched`; a repeat of the signed
+  request, in its five minutes or not, finds it claimed and is refused (409), so it cannot start the event again, and
+  an older request cannot take over an event that was accepted again with another chat. Its first message is the
+  instruction and the event as JSON with `<`, `>` and backticks escaped, framed as untrusted data. The run is its
+  owner's and **read-only, enforced where tools are offered and called, not by its prompt**: web search; the
+  connectors the routine names, with only the tools the connector marks read-only (its annotation, else its name;
+  anything unknown is dropped, and a person's Ask still asks); and `read` on the files and folders the routine names,
+  nothing else in the workspace. No `edit`, bash, apps, developer tools, skills, REST connectors or server-side MCP; a
+  call to a tool not offered is refused. An event's body never changes what the run may use. The record, the owner's
+  membership of the workspace, their connections and the connectors' blocks and tool choices are read again for each
+  run, so removing a file or connector from the routine, disconnecting it, blocking it or leaving the workspace ends
+  it from the next event; a run already going keeps what it was started with.
+- **Counted as a routine.** Failures count towards the three that pause it; a busy kept chat refuses the send and the
+  sender repeats it. Stopping a run (Stop) ends it, marks its event `stopped` and does not run it again. Run now works,
+  with no event.
+
+Not built: polling, ready-made integrations (mail, drive), REST-only connectors and writes in an event run (the person
+would approve what a stranger's payload may do), signed bodies (an HMAC header besides the secret), and events a
+developer owns.
 
 ## Build order
 

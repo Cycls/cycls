@@ -9,16 +9,17 @@ import { t, getLang } from "../lib/i18n";
 import { askPush } from "../lib/notifications";
 import { cn } from "../lib/utils";
 
-export type When = { every: "once" | "day" | "days" | "month"; days?: string[]; day?: number; date?: string; time: string; tz: string };
+export type When = { every: "once" | "day" | "days" | "month" | "event"; filter?: { path: string; equals: string | number | boolean }[]; days?: string[]; day?: number; date?: string; time: string; tz: string };
 export type Routine = {
   id: string; name: string; prompt: string; when: When; fresh?: boolean; connectors?: string[]; files?: string[];
-  chat?: string | null; on?: boolean; next?: string | null; runs?: { at: string; chat: string; said?: string; ok?: boolean }[];
+  chat?: string | null; on?: boolean; next?: string | null; hook?: boolean; hook_path?: string; runs?: { at: string; chat: string; said?: string; ok?: boolean }[];
 };
 
 export const RoutinesContext = createContext<{
   routines: Routine[] | null;
   connectors?: Connector[];
-  make: (r: Routine) => Promise<void>;
+  make: (r: Routine) => Promise<Hook | void>;
+  hook?: (id: string, action: "rotate" | "revoke") => Promise<Hook | void>;
   save: (id: string, patch: Partial<Routine>) => Promise<void>;
   remove: (id: string) => Promise<void>;
   now: (id: string) => Promise<void>;
@@ -38,6 +39,7 @@ export const timeText = (time: string) => {
 
 // "Every day · 8:00 AM", in the person's language; the days as their locale names them.
 export function whenText(w: When) {
+  if (w.every === "event") return t("everyEvent");
   const lang = getLang();
   const day = (d: string) => new Date(2026, 0, 4 + DAYS.indexOf(d)).toLocaleDateString(lang, { weekday: "short" });   // 4 Jan 2026 is a Sunday
   const how = w.every === "day" ? t("everyDay")
@@ -47,11 +49,36 @@ export function whenText(w: When) {
   return `${how} · ${timeText(w.time)}`;
 }
 
-export const RoutineIcon = ({ className = "size-9" }: { className?: string }) => (
+export const RoutineIcon = ({ className = "size-9", event }: { className?: string; event?: boolean }) => (
   <span className={cn("flex shrink-0 items-center justify-center rounded-xl bg-secondary text-muted-foreground", className)}>
-    <Icon name="clock" className="size-[52%]" />
+    <Icon name={event ? "link" : "clock"} className="size-[52%]" />
   </span>
 );
+
+// An event routine's web address, shown once: the person copies it now.
+export type Hook = { url: string; secret: string };
+
+function HookRow({ label, value }: { label: string; value: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="flex items-center gap-2">
+      <input readOnly dir="ltr" value={value} onFocus={(e) => e.currentTarget.select()} aria-label={label}
+             className="min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none" />
+      <button onClick={() => { void navigator.clipboard?.writeText(value); setCopied(true); }}
+              className="shrink-0 cursor-pointer rounded-full border border-border px-3 py-1 text-xs text-foreground hover:bg-secondary">{t(copied ? "copied" : "copy")}</button>
+    </div>
+  );
+}
+
+export function HookUrl({ hook }: { hook: Hook }) {
+  return (
+    <div className="space-y-1.5 rounded-xl bg-secondary/50 px-3.5 py-3">
+      <HookRow label={t("hookTitle")} value={hook.url} />
+      <HookRow label={t("hookSecret")} value={hook.secret} />
+      <p className="text-[11px] text-muted-foreground">{t("hookShownOnce")}</p>
+    </div>
+  );
+}
 
 // The instruction each run is given: its first lines, and all of it on a click.
 export function Instruction({ text }: { text: string }) {
@@ -113,6 +140,7 @@ export function RoutineCard({ card }: { card: { routine?: Routine; change?: bool
   const { routines, connectors, make, save, remove, now, edit, open, connect } = useContext(RoutinesContext);
   const [done, setDone] = useState<"cancelled" | "saved" | "deleted" | null>(null);
   const [busy, setBusy] = useState(false);
+  const [url, setUrl] = useState<Hook | null>(null);
   const [draft, setDraft] = useState(card.routine);   // the pencil changes a proposal before Set up
   const made = routines?.find((x) => x.id === draft?.id);
   const r = card.change || card.delete ? draft : made ?? draft;
@@ -132,7 +160,7 @@ export function RoutineCard({ card }: { card: { routine?: Routine; change?: bool
   return (
     <div dir={uiDir()} className="my-3 w-full overflow-hidden rounded-2xl border border-border bg-background">
       <div className="flex items-center gap-3 px-4 pt-4">
-        <RoutineIcon className="size-10" />
+        <RoutineIcon className="size-10" event={r.when.every === "event"} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-semibold text-foreground"><bdi>{r.name}</bdi></p>
           <p className="mt-0.5 text-xs text-muted-foreground">{whenText(r.when)}</p>
@@ -146,6 +174,8 @@ export function RoutineCard({ card }: { card: { routine?: Routine; change?: bool
       </div>
       <div className="space-y-3 px-4 py-3.5">
         <Instruction text={r.prompt} />
+        {r.when.every === "event" && <p className="text-xs leading-relaxed text-muted-foreground">{t("eventHow")}</p>}
+        {url && <HookUrl hook={url} />}
         {works && <div className="flex flex-wrap gap-2"><Works r={r} connectors={connectors} open={open} connect={connect} /></div>}
       </div>
       <div className="flex items-center gap-2 border-t border-border px-4 py-2.5">
@@ -165,7 +195,7 @@ export function RoutineCard({ card }: { card: { routine?: Routine; change?: bool
             </p>
             <button onClick={() => setDone("cancelled")} disabled={busy} className={`${button} text-muted-foreground hover:bg-secondary hover:text-foreground`}>{t("cancel")}</button>
             <button disabled={busy || missing.length > 0}
-                    onClick={card.delete ? go(() => remove(r.id), "deleted") : card.change ? go(() => save(r.id, r), "saved") : go(async () => { await make(r); askPush("routine"); })}
+                    onClick={card.delete ? go(() => remove(r.id), "deleted") : card.change ? go(() => save(r.id, r), "saved") : go(async () => { setUrl((await make(r)) || null); askPush("routine"); })}
                     className={`${button} ${card.delete ? "bg-red-600 text-white" : "bg-foreground text-background"} hover:opacity-80`}>
               {t(card.delete ? "delete" : card.change ? "save" : "setUp")}
             </button>

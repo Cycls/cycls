@@ -303,7 +303,7 @@ async def warm(server):
         await _anonymous(server, None, server._url)
 
 
-async def tools_for(server, ws):
+async def tools_for(server, ws, reads=False):
     """One server's tools for the caller, and whether they hold a token for it: discovered with their grant, then
     their policy — `never` drops a tool, `ask` gates it. A key connector with no key contributes nothing, silently;
     an OAuth server still lists anonymously so the connect card can appear. A refusal is asked again behind a turn,
@@ -328,6 +328,9 @@ async def tools_for(server, ws):
     chosen = await permissions(ws, o.name)
     found = {f"{server.label}_{t.name}": t for t in await server.tools(token, url)}
     modes = {k: mode(server, t, chosen) for k, t in found.items()}
+    if reads:
+        modes.update({k: "never" for k, t in found.items() if server._writes or writes(t)})
+        modes.update({s["name"]: "never" for s in schemas if s["name"] not in found})
 
     def policy(k, f):   # Ask gates; Always allow gates a tool that writes too, so a delete still asks
         t, m = found.get(k), modes.get(k)

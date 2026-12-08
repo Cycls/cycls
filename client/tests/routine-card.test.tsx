@@ -2,7 +2,7 @@ import { render, screen, cleanup, fireEvent, act } from "@testing-library/react"
 import { test, expect, afterEach, vi } from "vitest";
 import { MessageBubble } from "../src/components/message";
 import { RoutinesContext, whenText, type Routine } from "../src/components/routine-card";
-import { RoutinesPanel } from "../src/components/routines-panel";
+import { RoutineDialog, RoutinesPanel } from "../src/components/routines-panel";
 import type { Connector } from "../src/components/connectors-dialog";
 
 // A routine the agent proposes stands in its message: nothing is made before Set up, then it is the routine's card
@@ -82,4 +82,52 @@ test("a connector the routine needs shows its state, Connect is on the card, and
   rerender(<RoutinesContext.Provider value={ctx(true)}><MessageBubble message={msg} /></RoutinesContext.Provider>);
   expect((screen.getByText("Set up") as HTMLButtonElement).disabled).toBe(false);
   expect(screen.getByText("A new chat for each run")).toBeTruthy();
+});
+
+const ORDERS: Routine = { id: "e1", name: "New orders", prompt: "Look at the order", when: { every: "event", time: "08:00", tz: "UTC",
+                          filter: [{ path: "type", equals: "order" }] }, fresh: true, connectors: [], files: [], on: true, hook: true };
+const HOOK = { url: "https://app.test/routines/hook", secret: "s3cret" };
+
+test("an event routine says what starts it, and its address and secret show once, at Set up", async () => {
+  expect(whenText(ORDERS.when)).toBe("On an event");
+  const make = vi.fn(async () => HOOK);
+  const msg = { role: "assistant" as const, content: "", parts: [{ type: "card", card: { action: "routine", routine: ORDERS }, state: "waiting" }] };
+  const ctx = { routines: [] as Routine[], make, save: vi.fn(), remove: vi.fn(), now: vi.fn() };
+  const { rerender } = render(<RoutinesContext.Provider value={ctx}><MessageBubble message={msg} /></RoutinesContext.Provider>);
+  expect(screen.getByText(/Starts when a system calls its web address/)).toBeTruthy();
+  expect(screen.queryByLabelText("Secret")).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByText("Set up")); });
+  rerender(<RoutinesContext.Provider value={{ ...ctx, routines: [ORDERS] }}><MessageBubble message={msg} /></RoutinesContext.Provider>);
+  expect((screen.getByLabelText("Web address") as HTMLInputElement).value).toBe(HOOK.url);
+  expect((screen.getByLabelText("Secret") as HTMLInputElement).value).toBe("s3cret");
+  expect(screen.getByText(/not shown again/)).toBeTruthy();
+});
+
+test("a routine's page rotates and revokes its secret, and shows a new one once", async () => {
+  const hook = vi.fn(async (_id: string, action: string) => (action === "rotate" ? { url: HOOK.url, secret: "fresh" } : undefined));
+  const ctx = { routines: [ORDERS], make: vi.fn(), save: vi.fn(), remove: vi.fn(), now: vi.fn(), edit: vi.fn(), hook };
+  render(<RoutinesContext.Provider value={ctx}><RoutinesPanel routines={[ORDERS]} onNew={vi.fn()} onOpenChat={vi.fn()} onUse={vi.fn()} /></RoutinesContext.Provider>);
+  fireEvent.click(screen.getByText("New orders"));
+  expect(screen.getByText(/type = order/)).toBeTruthy();
+  expect(screen.getByText(/The address is shown once/)).toBeTruthy();
+  await act(async () => { fireEvent.click(screen.getByText("New address")); });
+  expect((screen.getByLabelText("Secret") as HTMLInputElement).value).toBe("fresh");
+  await act(async () => { fireEvent.click(screen.getByText("Revoke")); });
+  expect(hook.mock.calls.map((c) => c[1])).toEqual(["rotate", "revoke"]);
+  expect(screen.queryByLabelText("Secret")).toBeNull();
+});
+
+test("the dialog edits an event routine's conditions, and saves them as typed values", async () => {
+  const onSave = vi.fn(async () => {});
+  render(<RoutineDialog routine={ORDERS} onSave={onSave} onClose={vi.fn()} />);
+  expect(screen.queryByText("Chosen days")).toBeNull();
+  fireEvent.change(screen.getByDisplayValue("order"), { target: { value: "paid" } });
+  fireEvent.click(screen.getByText(/Add a condition/));
+  const fields = screen.getAllByPlaceholderText("Field, e.g. order.status");
+  fireEvent.change(fields[1], { target: { value: "order.total" } });
+  fireEvent.change(screen.getAllByPlaceholderText("Equals")[1], { target: { value: "90" } });
+  await act(async () => { fireEvent.click(screen.getByText("Save")); });
+  expect(onSave.mock.calls[0][0].when.filter).toEqual([{ path: "type", equals: "paid" }, { path: "order.total", equals: 90 }]);
+  fireEvent.click(screen.getAllByLabelText("Delete")[0]);
+  expect(screen.getAllByPlaceholderText("Equals")).toHaveLength(1);
 });

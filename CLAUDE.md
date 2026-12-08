@@ -182,6 +182,7 @@ tests/
 │   ├── team_chats_test.py       # a team workspace's chats: who sees them, a message to the team alone, moving a chat there, reactions, edits, typing, unread, paging, writes at the same moment, a look that finds nothing new
 │   ├── inbox_test.py            # the inbox: a mention, a reply and @all reach who they name, never the sender, whoever had the chat open, nor twice; push words and picks; a task ended while away; read, seen, a chat opened, the newest 30; Web Push (RFC 8291's example, a browser's push read back, one gone dropped, OneSignal to phones only)
 │   ├── routines_test.py         # routines: local time across clock changes, set up only from the card, the clock starting each once, a run as its owner off the chat list, tell, three failures pausing it
+│   ├── routines_events_test.py  # event routines: a web address of its own (digest kept, shown once, rotated, revoked), one run per event id however it is sent, a filter, bodies bounded and read as data, a rate, a dispatch that fails or is lost, a run that may only search and tell, scheduled routines unchanged
 │   ├── events_test.py           # to_ui wire shapes for the typed events
 │   ├── pdf_test.py              # PDF page parsing
 │   ├── web_test.py              # FastAPI routes, encoders, Messages, SEO/branding
