@@ -2640,7 +2640,7 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         return {"url": o.authorize_url(client, redirect, state_, verifier)}
 
     @r.get("/connectors/{name}/callback")
-    async def callback(name: str, code: str, state: str):
+    async def callback(name: str, state: str, code: str | None = None, error: str | None = None):
         try:
             p = oauth.verify(state, key=oauth.state_key())
         except ValueError as e:
@@ -2652,6 +2652,12 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         if not pending:
             raise HTTPException(status_code=400, detail="unknown or used state")
         await credentials.delete(ws, f"_pending/{p['n']}")
+        if error or not code:   # the provider said no (access_denied…): a signed, spent state, and a popup that tells its opener
+            reason = error if error and re.fullmatch(r"[a-z_]{1,64}", error) else "error"   # a code, never the provider's free text
+            log("connector", action="connect_failed", connector=name, reason=reason, subject=p["s"], ws=p["w"])
+            return HTMLResponse(f"<p>Couldn't connect ({reason}) — you can close this tab.</p><script>"   # stays open: it is where the person reads why
+                                f"window.opener&&window.opener.postMessage({{type:'cycls:connect_failed',connector:{json.dumps(name)},reason:{json.dumps(reason)}}},location.origin)</script>",
+                                status_code=400)
         grant = await o.exchange(pending["client"], code, pending["redirect"], pending["verifier"])
         await credentials.put(ws, name, grant, shared=p["k"] == "workspace")
         log("connector", action="connected", connector=name, scope=p["k"], subject=p["s"], ws=p["w"])
@@ -2687,8 +2693,7 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
     @r.get("/connectors/{name}/tools")
     async def tools(name: str, ws: Workspace = ws_dep):
         o, chosen = _get(name), await oauth.permissions(ws, name)
-        token, out = await o.bearer(ws), []
-        url = await o.endpoint(ws) if o.addressed else None
+        (token, url), out = await oauth.resolve(o, ws), []
         for s in o.servers:
             try:
                 found = await s.tools(token, url)
@@ -2721,7 +2726,7 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
     @r.get("/connectors/{name}/prompts")
     async def prompts(name: str, ws: Workspace = ws_dep):
         o = _get(name)
-        token, url = await o.bearer(ws), (await o.endpoint(ws) if o.addressed else None)
+        token, url = await oauth.resolve(o, ws)
         return [{"name": p.name, "title": p.title or p.name.replace("_", " "), "description": p.description}
                 for s in o.servers for p in await s.prompts(token, url)]
 

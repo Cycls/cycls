@@ -318,7 +318,9 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   };
   useEffect(() => {   // the callback tab reports success: the card goes away, the directory refreshes
     const done = (e: MessageEvent) => {
-      if (e.origin === window.location.origin && e.data?.type === "cycls:connected") { loadConnectors(); goOn.current(e.data.connector); }
+      if (e.origin !== window.location.origin) return;
+      if (e.data?.type === "cycls:connected") { loadConnectors(); goOn.current(e.data.connector); }
+      else if (e.data?.type === "cycls:connect_failed") loadConnectors();   // the popup says why; the card stays, the directory shows it unconnected
     };
     window.addEventListener("message", done);
     return () => window.removeEventListener("message", done);

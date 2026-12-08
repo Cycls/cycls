@@ -258,6 +258,8 @@ class LLM:
             context_window=self._context,
             extra_body=self._extra_body,
         )
+        if getattr(context, "connectors_strict", False):   # only when set: a custom loop written before it still runs
+            kw["strict_mentions"] = True
         deferred = getattr(self, "_deferred", {})   # only when set: a custom loop written before it still runs
         if consult := getattr(context, "delegation", None):   # another agent asks: read-only, nothing needing the person
             keep = set(consult.get("tools") or ())

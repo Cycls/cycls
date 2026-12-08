@@ -10,18 +10,19 @@ anthropic/* only. Immutable fluent, like cycls.LLM / cycls.Web / cycls.Image.
 import asyncio, time
 from contextlib import asynccontextmanager
 from typing import List, Optional
-from .connectors import behind, not_connected
+from .connectors import behind, not_connected, resolve
 
 DISCOVERY_TTL = 600
-_discovered = {}   # (url, token) -> (deadline, [Tool])
+_discovered = {}   # (url, token[, client factory]) -> (deadline, [Tool])
 _prompts = {}      # (url, token) -> (deadline, [Prompt])
 _asking = {}       # (url, token) -> the discovery under way: a turn and the warm-up share one handshake
 
 
-def _ask(key, at, headers):
-    """The discovery under way for this address and token, else a new one."""
+def _ask(key, at, headers, opts=None):
+    """The discovery under way for this address and token, else a new one. `opts`: the keywords a server sets
+    (`client`, `limit`); none by default."""
     if not (task := _asking.get(key)):
-        task = _asking[key] = behind(_list(at, headers))
+        task = _asking[key] = behind(_list(at, headers, **(opts or {})))
         task.add_done_callback(lambda t: _settle(key, t))
     return task
 
@@ -33,37 +34,47 @@ def _settle(key, task):
     else: _discovered[key] = (time.monotonic() + DISCOVERY_TTL, task.result())
 
 
+def _with(client):
+    """The factory as a keyword, only when one is set — the default path calls exactly as it always did."""
+    return {"client": client} if client else {}
+
+
 @asynccontextmanager
-async def _session(url, headers):
+async def _session(url, headers, client=None):
     """Owns the http client: `streamable_http_client` closes one it made itself,
     never one handed to it, so a call that returned — or was cancelled — would
-    leave its pool open."""
+    leave its pool open. A `client_factory` only chooses the client (and is told the
+    address it is for); it is still entered, and closed, here."""
     import httpx2
     from mcp.client.streamable_http import streamable_http_client
-    async with httpx2.AsyncClient(headers=headers,
-                                  timeout=httpx2.Timeout(30.0, read=300.0)) as http:
+    timeout = httpx2.Timeout(30.0, read=300.0)
+    async with (client(url=url, headers=headers, timeout=timeout) if client
+                else httpx2.AsyncClient(headers=headers, timeout=timeout)) as http:
         async with streamable_http_client(url, http_client=http) as streams:
             yield streams
 
 
-async def _list(url, headers):
+async def _list(url, headers, client=None, limit=None):
+    """Every page of the server's tools; with a `limit`, no more than that many, and no page beyond it is asked."""
     from mcp import ClientSession
     from mcp.types import PaginatedRequestParams
     tools, cursor = [], None
-    async with _session(url, headers) as (r, w), ClientSession(r, w) as s:
+    async with _session(url, headers, client) as (r, w), ClientSession(r, w) as s:
         await s.initialize()
         while True:
             page = await s.list_tools(params=PaginatedRequestParams(cursor=cursor) if cursor else None)
             tools += page.tools
+            if limit and len(tools) >= limit:
+                return tools[:limit]
             if not (cursor := page.next_cursor):
                 return tools
 
 
-async def _list_prompts(url, headers):
+async def _list_prompts(url, headers, client=None):
     from mcp import ClientSession
     from mcp.types import PaginatedRequestParams
     prompts, cursor = [], None
-    async with _session(url, headers) as (r, w), ClientSession(r, w) as s:
+    async with _session(url, headers, client) as (r, w), ClientSession(r, w) as s:
         await s.initialize()
         while True:
             page = await s.list_prompts(params=PaginatedRequestParams(cursor=cursor) if cursor else None)
@@ -72,9 +83,9 @@ async def _list_prompts(url, headers):
                 return prompts
 
 
-async def _call(url, headers, name, args):
+async def _call(url, headers, name, args, client=None):
     from mcp import ClientSession
-    async with _session(url, headers) as (r, w), ClientSession(r, w) as s:
+    async with _session(url, headers, client) as (r, w), ClientSession(r, w) as s:
         await s.initialize()
         return _shape(await s.call_tool(name, args))
 
@@ -100,6 +111,11 @@ class MCP:
         self._connector = None
         self._guidance: Optional[str] = None
         self._writes = None
+        self._client = None
+        self._hooks = {}
+        self._limit = None       # most tools one listing keeps; None: all
+        self._anonymous = True   # list for a caller with no grant (shows the Connect card's tools)
+        self._local = ()         # ((Tool, ...), run, grant) this server implements itself
 
     def _copy(self, **updates):
         new = MCP.__new__(MCP)
@@ -136,6 +152,45 @@ class MCP:
         says whether *this call* writes. The tool defaults to *Ask*, but reads pass; only writes stop."""
         return self._copy(_writes=fn)
 
+    def client_factory(self, factory):
+        """Choose the http client this server's discovery and calls use: `factory(url=, headers=, timeout=)`
+        returns an `httpx2.AsyncClient`, `url` being the address it is for (a per-person one when the
+        connector carries it). Only the client is yours — the SDK enters and closes it, adds the bearer
+        and speaks MCP over it, for the tool list, the prompts and every call."""
+        return self._copy(_client=factory)
+
+    def limit(self, tools: int):
+        """List at most this many tools from the server: past it no further page is asked."""
+        return self._copy(_limit=int(tools))
+
+    def anonymous(self, allowed: bool):
+        """`False`: a caller with no grant sees none of the server's tools, and nothing is sent to it for them —
+        for a server that answers only to a signed-in person. (Tools from `.local()` that need no grant stay.)"""
+        return self._copy(_anonymous=bool(allowed))
+
+    def local(self, tools, run, *, grant=True):
+        """Tools this server implements itself, listed and run through the same pipeline as its remote ones
+        (policy, approvals, strict selection, hooks): for a connector whose API is plain REST, or one action
+        the agent runs. `tools`: `mcp.types.Tool` objects. `run(name, inp, ctx, token, url)` is awaited with
+        what the connector holds for the caller; with `grant=True` (the default) the SDK checks it first — a
+        caller with none gets the Connect card, `run` is never reached, and the tool is not even listed to them.
+        `grant=False`: no credential is needed or passed (setting an address, signing out). Callable again for
+        another group; a local tool shadows a remote one of the same name."""
+        tools = tuple(tools)
+        if clash := {t.name for t in tools} & {n for ts, _, _ in self._local for n in (t.name for t in ts)}:
+            raise ValueError(f"local tool(s) declared twice: {sorted(clash)}")
+        return self._copy(_local=(*self._local, (tools, run, bool(grant))))
+
+    def hooks(self, *, tools=None, prompts=None, handler=None):
+        """Narrow what this server shows or wrap how its calls run, over the SDK's own pipeline.
+        `tools(found, *, url, connected) -> list` filters what discovery found, `url` being the address
+        it came from and `connected` whether the caller holds a grant (never the token); `.allow()` still applies
+        after. `prompts(found) -> list` does the same for prompt templates; `prompts=False` asks for none at all.
+        `handler(raw_name, call) -> call` wraps the SDK's call `async (inp, ctx)`. Approvals, per-tool policy and
+        a connector's grant wrap the result, so a hook cannot skip them."""
+        given = {k: v for k, v in (("tools", tools), ("prompts", prompts), ("handler", handler)) if v is not None}
+        return self._copy(_hooks={**self._hooks, **given})
+
     def connector(self, oauth):
         """Send each call, and discovery, with the caller's grant for *oauth* (a cycls.Key or cycls.OAuth2).
         An OAuth server that lists anonymously shows its tools before anyone connects."""
@@ -145,23 +200,46 @@ class MCP:
         tok = token or self._token
         return {"Authorization": f"Bearer {tok}"} if tok else {}
 
+    def _key(self, at, token):
+        """What a kept listing is filed under. A server with its own client factory adds it, so one that
+        reaches the same address another way never reads the other's catalog; the default key is unchanged."""
+        key = (at, token or self._token)
+        return (*key, *(x for x in (self._client, self._limit) if x))
+
     def _at(self, url=None):
         """This server's address for this caller: their own, when the connector carries one, else the declared url."""
         return url or self._url
 
+    def _signed(self, token, url):
+        """Whether this caller holds what the connector needs: a token, or — for an address that is itself the
+        credential (`cycls.Endpoint`) — the address."""
+        o = self._connector
+        return bool(token or self._token or (url and o and o.kind != "oauth"))
+
+    def _reaches(self, token, url):
+        """Whether the server is asked for this caller: it has an address, and either lists anonymously or the
+        caller is signed in."""
+        return bool(self._at(url)) and (self._anonymous or self._signed(token, url))
+
+    def _opts(self):
+        """The keywords a listing is asked with; only those set, so the default path calls as it always did."""
+        return {**_with(self._client), **({"limit": self._limit} if self._limit else {})}
+
     async def prompts(self, token=None, url=None):
         """The server's prompt templates, if it offers any — cached like tools; a server without them reads as none."""
-        if not (at := self._at(url)):
+        if self._hooks.get("prompts") is False or not self._reaches(token, url):
             return []
-        key = (at, token or self._token)
+        at = self._at(url)
+        key = self._key(at, token)
         hit = _prompts.get(key)
         if not hit or hit[0] < time.monotonic():
             try:
-                found = await _list_prompts(at, self._headers(token))
+                found = await _list_prompts(at, self._headers(token), **_with(self._client))
             except Exception:
                 found = []
             _prompts[key] = hit = (time.monotonic() + DISCOVERY_TTL, found)
-        return hit[1]
+        h = self._hooks.get("prompts")   # after the cache: the kept list is the server's, never one hook's view of it
+        return list(h(hit[1])) if h else hit[1]
 
     @property
     def label(self):
@@ -169,16 +247,24 @@ class MCP:
 
     async def tools(self, token=None, url=None):
         """This server's tools (the SDK objects), kept per address and token, so nobody reads another's catalog;
-        past DISCOVERY_TTL the kept list serves the turn while a new one is fetched behind it. `.allow()` applied."""
-        if not (at := self._at(url)):
-            return []
-        key = (at, token or self._token)
-        if not (hit := _discovered.get(key)):
-            found = await asyncio.shield(_ask(key, at, self._headers(token)))
-        else:
-            found = hit[1]
-            if hit[0] < time.monotonic():
-                _ask(key, at, self._headers(token))
+        past DISCOVERY_TTL the kept list serves the turn while a new one is fetched behind it. Then its `.local()`
+        tools this caller may see, the `tools` hook, and `.allow()`."""
+        at, found = self._at(url), []
+        if self._reaches(token, url):
+            key = self._key(at, token)
+            if not (hit := _discovered.get(key)):
+                found = await asyncio.shield(_ask(key, at, self._headers(token), self._opts()))
+            else:
+                found = hit[1]
+                if hit[0] < time.monotonic():
+                    _ask(key, at, self._headers(token), self._opts())
+        mine = [(t, grant) for ts, _, grant in self._local for t in ts]
+        if mine:
+            shown = {t.name for t, _ in mine}
+            found = [*(t for t in found if t.name not in shown),
+                     *(t for t, grant in mine if not grant or self._signed(token, url))]
+        if h := self._hooks.get("tools"):
+            found = list(h(found, url=at, connected=self._signed(token, url)))
         return [t for t in found if not self._allow or t.name in self._allow]
 
     async def discover(self, token=None, url=None):
@@ -192,19 +278,33 @@ class MCP:
             names[full] = f"{self.label} · {t.name}"
         return schemas, handlers, names
 
+    async def _credentials(self, ws):
+        """(token, url) this caller's grant gives, or None when the connector holds none for them. An addressed
+        OAuth connector needs both, read as a pair for this caller (`connectors.resolve`): the token is only
+        ever sent to the address it was read with."""
+        o = self._connector
+        if not o:
+            return None, self._url
+        token, url = await resolve(o, ws)
+        if o.addressed:   # an address alone is the credential of a key; an OAuth one needs its token too
+            return None if not url or (o.kind == "oauth" and not token) else (token, url)
+        return (token, self._url) if token else None
+
     def _handler(self, raw):
+        local = next(((run, grant) for ts, run, grant in self._local if any(t.name == raw for t in ts)), None)
+
         async def call(inp, ctx):
-            headers, url = self._headers(), self._url
-            if o := self._connector:
-                if o.addressed:   # the address is the credential; there is no header to add
-                    if not (url := await o.endpoint(ctx.workspace)):
-                        return not_connected(o.name)
-                elif not (token := await o.bearer(ctx.workspace)):
-                    return not_connected(o.name)
-                else:
-                    headers = {"Authorization": f"Bearer {token}"}
-            return await _call(url, headers, raw, inp)
-        return call
+            if local and not local[1]:   # an action that needs no grant: nothing is looked up for it
+                return await local[0](raw, inp, ctx, None, None)
+            got = await self._credentials(ctx.workspace) if self._connector else (None, self._url)
+            if got is None:
+                return not_connected(self._connector.name)
+            token, url = got
+            if local:
+                return await local[0](raw, inp, ctx, token, url)
+            return await _call(url, self._headers(token), raw, inp, **_with(self._client))
+        h = self._hooks.get("handler")
+        return h(raw, call) if h else call
 
     def _spec(self) -> dict:
         """The Anthropic MCP-connector entry for this server."""

@@ -486,6 +486,7 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
         declined: list = []        # keys the confirm card's "Not now" turned down, saved with this turn
         auto: bool = True          # the composer's switch; absent means Auto
         connectors: list = []      # connectors the person @-mentioned — the turn gets a "[Using: …]" line
+        connectors_strict: bool = False   # with `connectors`: no other connector's tools or Connect card enter the turn
         selection: Optional[dict] = None   # "Add selection" from an open design — the turn gets a "[Selected in …]" block
         folder: str = ""           # the folder open in Files: where a design named without one is saved
         app: str = ""              # the app open beside the chat — the turn gets an "[Open beside the chat: …]" line
@@ -586,6 +587,7 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
                           approvals=[t for t in (data.get("approvals") or []) if isinstance(t, str)][:20],
                           declined=[t for t in (data.get("declined") or []) if isinstance(t, str)][:20], auto=data.get("auto") is not False,
                           connectors=[t for t in (data.get("connectors") or []) if isinstance(t, str)][:10],
+                          connectors_strict=data.get("connectors_strict") is True,
                           selection=_clean_selection(data.get("selection")), folder=_clean_folder(data.get("folder")),
                           app=_clean_app(data.get("app")),
                           agent_name=_agent_name(), routine=routine, routines=config.routines is not None, tz=tz)

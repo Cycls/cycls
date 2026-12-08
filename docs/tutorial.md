@@ -851,6 +851,50 @@ the exact arguments on the card, so a changed call asks again. Each person can
 set allow / ask / never per tool, and an org admin can switch a connector off for
 everyone.
 
+**Choosing one connector.** An `@`-mention preloads a connector; the others stay
+findable through `find_tools`. Send `"connectors_strict": true` with the turn's
+`connectors` (or set `context.connectors_strict = True` in a custom agent) and the
+others never enter the turn: no tools, no `find_tools` match, no Connect card, and a
+picked connector that isn't connected gets its own card, never another's tools.
+
+**For packages that ship connectors.** A package can harden or extend an `MCP` server without
+touching how the SDK runs it: the SDK still owns the session, discovery, the bearer, the
+caller's grant, the approval card and the person's allow / ask / never.
+
+- `MCP.client_factory(fn)` picks the http client for the tool list, the prompts and every
+  call: `fn(url=, headers=, timeout=)` returns an `httpx2.AsyncClient`, `url` being the
+  address it is for (a person's own, when the connector carries one). The SDK enters and
+  closes it and adds the bearer. A listing is kept per client, so two servers that reach the
+  same address differently never share a catalogue.
+- `MCP.hooks(tools=, prompts=, handler=)`. `tools(found, *, url, connected)` filters what
+  discovery found (`.allow()` still applies after), told the address it came from and
+  whether the caller holds a grant, never the token. `prompts(found)` does the same, and
+  `prompts=False` asks the server for none. `handler(raw_name, call) -> call` wraps a call;
+  approvals, per-tool policy and the grant wrap the result, so a hook cannot skip them.
+- `MCP.limit(n)` keeps at most `n` tools from a listing and asks for no page past them.
+  `MCP.anonymous(False)` is for a server that answers only a signed-in person: a caller
+  with no grant sees none of its tools and nothing is sent to it for them.
+- `MCP.local(tools, run, grant=True)` serves tools the package implements itself, a REST
+  API with no MCP server or one action the agent runs, through the same pipeline. `tools`
+  are `mcp.types.Tool` objects and `run(name, inp, ctx, token, url)` is awaited with what the
+  connector holds for the caller. With `grant=True` the SDK checks the grant first: someone
+  with none gets the Connect card, `run` is never reached and the tool is not listed to
+  them. `grant=False` is for an action that needs no credential (saving an address, signing
+  out). A local tool shadows a remote one of the same name; `MCP()` with no url is enough.
+- An addressed OAuth connector (`addressed = True`, `kind == "oauth"`) is called with both its
+  address and the caller's token. `endpoint(ws)` and `bearer(ws)` are read as a pair for one
+  caller, and a connector whose address changed in between yields neither, so a token is
+  never sent to an address other than the one it was read with. `bearer` must answer only for
+  the connector's current address.
+- `cycls.connect` is the supported surface for the rest: `sign_state` / `verify_state`,
+  `approval_key`, `not_connected`, `shape_result`, `get_grant` / `put_secret` /
+  `delete_grant`, `open_workspace`, `org_db`, `CLIENT_NAME`. Anything else under
+  `cycls._agent` is internal.
+
+**Provider refusals.** If a provider sends the person back with `?error=…`, the callback
+checks the signed state, spends it, stores nothing, and tells the opening page with a
+`cycls:connect_failed` message (reason code only, to the page's own origin); the popup stays open to say so.
+
 **Declaration hygiene.** Connector objects are built on your machine and pickled
 into the deployment, so a file of declarations must hold no functions and no
 module-level values a callable would close over. A `.writes()` classifier or a

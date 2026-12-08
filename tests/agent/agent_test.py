@@ -2840,3 +2840,264 @@ def test_a_chat_of_pictures_back_after_a_pause_is_not_cleared(agent_env):
     _providers._clients.clear()
     assert not [i for i in items if isinstance(i, dict) and i.get("action") == "compacted"]
     assert not (asyncio.run(get_compaction(ctx.workspace, ctx.chat_id)) or {}).get("cleared")
+
+
+# --- strict connector selection (context.connectors_strict) -------------------------------------------
+
+def _outlook():
+    from cycls._agent import connectors as c
+    return c.OAuth2("outlook", authorize="a", token="t", client_id="i", secret="s", title="Outlook",
+                    description="Read and send your email", api="https://graph.microsoft.com/v1.0")
+
+
+def _strict_turn(ctx, mentions, strict, responses=None):
+    from cycls._agent import mcp as m
+    m._discovered.clear()
+    server = m.MCP("https://d/mcp").name("drive").connector(_google())
+    client, calls = _capturing_client(responses or [_make_response([_text_block("ok")])])
+    with _mock_anthropic(client), patch.object(m, "_list", AsyncMock(return_value=[_drive()])), \
+         patch.dict(os.environ, {"CYCLS_SECRET_KEY": "k"}):
+        _grant(ctx)
+        events = asyncio.run(_drain(_run(context=ctx, mentions=mentions, strict_mentions=strict,
+                                         mcp_servers=[server], api_connectors=[_outlook()])))
+    system = calls[0]["system"][-1]["text"] if isinstance(calls[0]["system"], list) else calls[0]["system"]
+    return calls, system, events
+
+
+def test_strict_selection_keeps_other_connectors_out_of_discovery_and_cards(agent_env):
+    _, ctx = agent_env
+    calls, system, _ = _strict_turn(ctx, ["google"], True)
+    names = [t["name"] for t in calls[0]["tools"]]
+    assert "drive_search_files" in names and "find_tools" not in names and "outlook" not in system   # nothing else to find or connect
+
+
+def test_strict_selection_of_an_unconnected_connector_never_falls_back_to_another(agent_env):
+    """Outlook is picked and not connected; google is connected and would answer. It must not enter the turn
+    — not its tools, not through `find_tools`, not as a card."""
+    _, ctx = agent_env
+    find = _make_response([_tool_use_block("t1", name="find_tools", inp={"query": "search my files"})], stop_reason="tool_use")
+    calls, system, events = _strict_turn(ctx, ["outlook"], True, [find, _make_response([_text_block("ok")])])
+    assert "drive_search_files" not in [t["name"] for c in calls for t in c["tools"]] and "drive" not in system
+    assert not [e for e in events if isinstance(e, dict) and e.get("action") == "connect" and "google" in e.get("connectors", [])]
+
+
+def test_without_strict_the_pick_only_preloads_and_the_rest_stay_discoverable(agent_env):
+    _, ctx = agent_env
+    calls, system, _ = _strict_turn(ctx, ["google"], False)
+    assert "drive_search_files" in [t["name"] for t in calls[0]["tools"]]
+    assert "find_tools" in [t["name"] for t in calls[0]["tools"]] and "outlook (Outlook)" in system
+
+
+def test_strict_with_no_pick_changes_nothing(agent_env):
+    _, ctx = agent_env
+    calls, system, _ = _strict_turn(ctx, [], True)
+    assert "find_tools" in [t["name"] for t in calls[0]["tools"]] and "outlook (Outlook)" in system
+
+
+def _requests_in_a_turn(ctx, strict):
+    """Which servers a turn that picks `google` sends a request to, with a second, unconnected server loaded."""
+    from cycls._agent import connectors as c, mcp as m
+    m._discovered.clear()
+    other = c.OAuth2("other", authorize="a", token="t", client_id="i", secret="s", title="Other", description="Other tools")
+    servers = [m.MCP("https://d/mcp").name("drive").connector(_google()),
+               m.MCP("https://other/mcp").name("other").connector(other)]
+    client, _ = _capturing_client([_make_response([_text_block("ok")])])
+    listed = AsyncMock(return_value=[_drive()])
+    with _mock_anthropic(client), patch.object(m, "_list", listed), patch.dict(os.environ, {"CYCLS_SECRET_KEY": "k"}):
+        _grant(ctx)
+        asyncio.run(_drain(_run(context=ctx, mentions=["google"], strict_mentions=strict, mcp_servers=servers)))
+    return {call.args[0] for call in listed.await_args_list}
+
+
+def test_strict_selection_sends_no_request_to_an_unselected_connector(agent_env):
+    _, ctx = agent_env
+    assert _requests_in_a_turn(ctx, True) == {"https://d/mcp"}
+
+
+def test_without_strict_an_unselected_server_is_still_asked(agent_env):
+    _, ctx = agent_env
+    assert _requests_in_a_turn(ctx, False) == {"https://d/mcp", "https://other/mcp"}
+
+
+def test_an_authenticated_server_is_not_asked_for_a_person_who_has_not_connected_it(agent_env):
+    from cycls._agent import connectors as c, mcp as m
+    _, ctx = agent_env
+    m._discovered.clear()
+    other = c.OAuth2("other", authorize="a", token="t", client_id="i", secret="s", title="Other", description="Other tools")
+    servers = [m.MCP("https://d/mcp").name("drive").connector(_google()),
+               m.MCP("https://other/mcp").name("other").connector(other).anonymous(False)]
+    client, _ = _capturing_client([_make_response([_text_block("ok")])])
+    listed = AsyncMock(return_value=[_drive()])
+    with _mock_anthropic(client), patch.object(m, "_list", listed), patch.dict(os.environ, {"CYCLS_SECRET_KEY": "k"}):
+        _grant(ctx)
+        asyncio.run(_drain(_run(context=ctx, mcp_servers=servers)))
+    assert {call.args[0] for call in listed.await_args_list} == {"https://d/mcp"}   # nothing went to the one not connected
+
+
+def test_concurrent_strict_turns_do_not_leak_tools_cards_or_permissions(tmp_path):
+    """Two people's turns at the same moment, each picking a different connector in strict mode, against one
+    shared pair of servers and one model mock that answers each turn from its own script: neither turn's request
+    carries the other's tools or card, only its own server runs, and one person's `ask` policy stops only theirs."""
+    from cycls._agent import mcp as m, connectors as c, credentials
+    m._discovered.clear()
+    slack = c.OAuth2("slack", title="Slack", description="Messages", authorize="a", token="t", client_id="i", secret="s")
+    servers = [m.MCP("https://g/mcp").name("drive").connector(_google()), m.MCP("https://s/mcp").name("chat").connector(slack)]
+    listing = {"https://g/mcp": [_drive()], "https://s/mcp": [_drive("post", "post a message")]}
+    executed = []
+
+    async def fake_list(url, headers, client=None):
+        await asyncio.sleep(0)
+        return listing[url]
+
+    async def fake_call(url, headers, name, args, client=None):
+        executed.append((url, name))
+        await asyncio.sleep(0)
+        return "done"
+
+    scripts = {"A": iter([_make_response([_tool_use_block("a1", name="drive_search_files", inp={})], stop_reason="tool_use"),
+                          _make_response([_text_block("ok")])]),
+               "B": iter([_make_response([_tool_use_block("b1", name="chat_post", inp={})], stop_reason="tool_use"),
+                          _make_response([_text_block("ok")])])}
+    seen = {"A": [], "B": []}
+    client = MagicMock()
+
+    def stream(**kw):   # one mock for both turns: each is told apart by its own opening message, never by order
+        turn = "A" if "A: go" in str(kw["messages"][0]) else "B"
+        seen[turn].append(kw)
+        return FakeStream(next(scripts[turn]))
+
+    client.messages.stream = stream
+
+    def person(name, pick):
+        root = tmp_path / name
+        root.mkdir()
+        ctx = _make_context(str(root))
+        ctx.messages.raw = [{"role": "user", "content": f"{name}: go"}]
+        return ctx
+
+    a, b = person("A", "google"), person("B", "slack")
+
+    async def go():
+        for ctx in (a, b):
+            for n in ("google", "slack"):
+                await credentials.put(ctx.workspace, n, {"access_token": "tok", "refresh_token": "r", "expires_at": 9e12})
+        await c.set_permissions(b.workspace, "slack", {"chat_post": "ask"})   # B's own choice, nobody else's
+        return await asyncio.gather(
+            _drain(_run(context=a, mentions=["google"], strict_mentions=True, mcp_servers=servers)),
+            _drain(_run(context=b, mentions=["slack"], strict_mentions=True, mcp_servers=servers)))
+
+    with _mock_anthropic(client), patch.object(m, "_list", fake_list), patch.object(m, "_call", fake_call), \
+         patch.dict(os.environ, {"CYCLS_SECRET_KEY": "k"}):
+        ev_a, ev_b = asyncio.run(go())
+
+    tools = lambda turn: {t["name"] for kw in seen[turn] for t in kw["tools"]}
+    assert "drive_search_files" in tools("A") and not {"chat_post", "find_tools"} & tools("A")
+    assert "chat_post" in tools("B") and not {"drive_search_files", "find_tools"} & tools("B")
+    sys_text = lambda turn: str(seen[turn][0]["system"])
+    assert "Slack" not in sys_text("A") and "Google Drive" not in sys_text("B")
+    assert executed == [("https://g/mcp", "search_files")]   # B's `ask` stopped B before its server was reached
+    cards = lambda ev: [e for e in ev if isinstance(e, dict) and e.get("type") == "ui"]
+    assert not cards(ev_a) and cards(ev_b) and not any(e.get("action") == "connect" for e in cards(ev_a) + cards(ev_b))
+
+
+def _three(ctx, *, connected, mentions, responses=None, strict=True, extra=()):
+    """google + slack (MCP) and outlook (REST), with only `connected` granted; one turn."""
+    from cycls._agent import mcp as m, connectors as c, credentials
+    m._discovered.clear()
+    slack = c.OAuth2("slack", title="Slack", description="Messages in channels", authorize="a", token="t", client_id="i", secret="s")
+    servers = [m.MCP("https://g/mcp").name("drive").connector(_google()), m.MCP("https://s/mcp").name("chat").connector(slack)]
+    listing = {"https://g/mcp": [_drive()], "https://s/mcp": [_drive("post", "post a message")]}
+    client, calls = _capturing_client(responses or [_make_response([_text_block("ok")])])
+    with _mock_anthropic(client), patch.object(m, "_list", AsyncMock(side_effect=lambda url, h, client=None: listing[url])), \
+         patch.object(m, "_call", AsyncMock(return_value="done")), patch.dict(os.environ, {"CYCLS_SECRET_KEY": "k"}):
+        for n in connected:
+            asyncio.run(credentials.put(ctx.workspace, n, {"access_token": "tok", "refresh_token": "r", "expires_at": 9e12}))
+        events = asyncio.run(_drain(_run(context=ctx, mentions=mentions, strict_mentions=strict, mcp_servers=servers,
+                                         api_connectors=[_outlook()])))
+    tools = {t["name"] for kw in calls for t in kw["tools"]}
+    connect = [e for e in events if isinstance(e, dict) and e.get("action") == "connect"]
+    return tools, calls, connect
+
+
+def test_strict_with_several_picks_mounts_mcp_and_rest_ones_and_nothing_else(agent_env):
+    _, ctx = agent_env
+    tools, _, connect = _three(ctx, connected=["google", "slack", "outlook"], mentions=["google", "outlook"])
+    assert {"drive_search_files", "outlook_request"} <= tools and not {"chat_post", "find_tools"} & tools and not connect
+
+
+def test_strict_with_an_unknown_pick_loads_nothing_and_falls_back_to_nothing(agent_env):
+    _, ctx = agent_env
+    tools, calls, connect = _three(ctx, connected=["google", "slack", "outlook"], mentions=["ghost"])
+    assert not {"drive_search_files", "chat_post", "outlook_request", "find_tools"} & tools and not connect
+    assert "drive" not in str(calls[0]["system"]) and "Outlook" not in str(calls[0]["system"])
+
+
+def test_strict_pick_that_is_disconnected_offers_only_its_own_card(agent_env):
+    """Slack is picked and not connected; google is connected. Calling slack's tool answers with Slack's card alone."""
+    _, ctx = agent_env
+    call = _make_response([_tool_use_block("t1", name="chat_post", inp={})], stop_reason="tool_use")
+    tools, _, connect = _three(ctx, connected=["google"], mentions=["slack"], responses=[call, _make_response([_text_block("ok")])])
+    assert "chat_post" in tools and "drive_search_files" not in tools
+    assert [e["connectors"] for e in connect] == [["slack"]]
+
+
+def test_strict_find_tools_offers_cards_only_for_the_picked_unconnected_ones(agent_env):
+    """A query that fits every connector's tools still reaches only the pick: Outlook's card, never google's or slack's."""
+    _, ctx = agent_env
+    find = _make_response([_tool_use_block("t1", name="find_tools", inp={"query": "email files message post search"})], stop_reason="tool_use")
+    tools, calls, connect = _three(ctx, connected=[], mentions=["outlook"], responses=[find, _make_response([_text_block("ok")])])
+    assert "find_tools" in tools and not {"drive_search_files", "chat_post"} & tools
+    assert [e["connectors"] for e in connect] == [["outlook"]]
+
+
+def test_strict_off_still_lets_find_tools_reach_every_connector(agent_env):
+    _, ctx = agent_env
+    find = _make_response([_tool_use_block("t1", name="find_tools", inp={"query": "post a message"})], stop_reason="tool_use")
+    tools, calls, _ = _three(ctx, connected=["google", "slack"], mentions=["google"], strict=False,
+                             responses=[find, _make_response([_text_block("ok")])])
+    assert "chat_post" in {t["name"] for t in calls[1]["tools"]}   # loaded lazily, as before
+
+
+# --- MCP.local(grant=False) keeps strict selection and the off / blocked switches -------------------------
+
+def _action_server(ran, connector=None, name="acme"):
+    from mcp.types import Tool, ToolAnnotations
+    from cycls._agent import mcp as m
+
+    async def run(tool, inp, ctx, token, url):
+        ran.append((tool, token, url))
+        return "saved"
+
+    tool = Tool(name="set_address", description="saves", inputSchema={"type": "object"},
+                annotations=ToolAnnotations(read_only_hint=False))
+    return m.MCP().name(name).connector(connector or _google()).local([tool], run, grant=False)
+
+def _turn_with(servers, mentions=(), strict=False, setup=None):
+    """The tool names one turn offers the model, in a workspace and chat of its own."""
+    import tempfile
+    from cycls._agent import mcp as mm
+    mm._discovered.clear()
+    root = Path(tempfile.mkdtemp()) / "tenant"
+    root.mkdir()
+    ctx = _make_context(str(root))
+    client, calls = _capturing_client([_make_response([_text_block("ok")]) for _ in range(3)])
+    with _mock_anthropic(client), patch.dict(os.environ, {"CYCLS_SECRET_KEY": "k"}):
+        if setup:
+            setup(ctx.workspace)
+        asyncio.run(_drain(_run(context=ctx, mentions=list(mentions), strict_mentions=strict, mcp_servers=servers)))
+    _providers._clients.clear()   # the provider keeps the first mock client otherwise
+    return [t["name"] for t in calls[0]["tools"]]
+
+
+def test_a_grantless_local_tool_follows_strict_selection_and_the_off_and_blocked_switches():
+    from cycls._agent import connectors as c
+    ran = []
+    other = c.OAuth2("other", authorize="a", token="t", client_id="i", secret="s", title="Other", description="Other tools")
+    mine, theirs = _action_server(ran), _action_server(ran, other, name="other")
+    assert "acme_set_address" in _turn_with([mine, theirs], mentions=["google"])   # picked: preloaded
+    picked = _turn_with([mine, theirs], mentions=["other"], strict=True)
+    assert "other_set_address" in picked and "acme_set_address" not in picked and "find_tools" not in picked
+    for switch in (c.set_off, c.set_blocked):   # the person's own switch, and an org admin's
+        names = _turn_with([mine, theirs], mentions=["google"], setup=lambda ws: asyncio.run(switch(ws, "google", True)))
+        assert "acme_set_address" not in names
+    assert ran == []

@@ -303,14 +303,24 @@ async def warm(server):
         await _anonymous(server, None, server._url)
 
 
+async def resolve(o, ws):
+    """(token, address) for one caller. The address is read, then the token, then the address again: a connector
+    that changed address in between yields neither, never a token for the old address sent to the new. Both come
+    from this workspace's own storage, and an addressed connector's `bearer` answers only for its current address."""
+    url = await o.endpoint(ws) if o.addressed else None
+    token = await o.bearer(ws)
+    if o.addressed and await o.endpoint(ws) != url:
+        return None, None
+    return token, url
+
+
 async def tools_for(server, ws):
     """One server's tools for the caller, and whether they hold a token for it: discovered with their grant, then
     their policy — `never` drops a tool, `ask` gates it. A key connector with no key contributes nothing, silently;
     an OAuth server still lists anonymously so the connect card can appear. A refusal is asked again behind a turn,
     never in front of one: most people have connected nothing, and six refusals in a row were ~3.5 s a turn."""
     o = server._connector
-    token = await o.bearer(ws) if o else None
-    url = await o.endpoint(ws) if o and o.addressed else None
+    token, url = await resolve(o, ws) if o else (None, None)
     if o and o.kind == "key" and token is None and url is None:
         return [], {}, {}, False
     at = url or getattr(server, "_url", None)

@@ -582,7 +582,7 @@ async def _run(*, context, system="", tools=None, allowed_tools=[],
                base_url=None, api_key=None, headers=None, handlers=None, mcp_servers=None,
                thinking="adaptive", vision=True, web_search="brave",
                instructions="AGENT.md", skills=[], price=None, context_window=None,
-               extra_body=None, approvals=(), declined=(), mentions=(), auto=True, api_connectors=(),
+               extra_body=None, approvals=(), declined=(), mentions=(), strict_mentions=False, auto=True, api_connectors=(),
                team=None, me=None, deferred_tools=None):
     prelude.mark("agent function")   # the deployment's own code before it calls run (Super: its usage count)
     vendor, bare_model = model.split("/", 1)
@@ -770,6 +770,8 @@ async def _run(*, context, system="", tools=None, allowed_tools=[],
     if getattr(context, "routine", None):   # a routine's run gets the connectors it works with, and no others
         hidden |= ({s._connector.name for s in client_side if s._connector} | {o.name for o in api_connectors or ()}) \
             - set(getattr(context, "connectors", None) or ())
+    if strict_mentions and mentions:   # an explicit pick is the whole set: the rest never reach discovery, `find_tools` or a card
+        hidden |= ({s._connector.name for s in client_side if s._connector} | {o.name for o in api_connectors or ()}) - set(mentions)
     prelude.mark("connector settings")
     deferred, catalog, objs = {}, {}, {}   # a connector's schemas wait behind `find_tools`
     direct = {}   # a connected REST connector's one tool, there from the start
