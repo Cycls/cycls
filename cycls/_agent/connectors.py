@@ -7,10 +7,11 @@ credential store's key and names the user and workspace — the callback carries
 `cycls.env("NAME")` references, resolved when used, never pickled. An org admin can switch a connector off;
 each person sets allow / ask / never per tool, and `ask` stops the model with a confirm card.
 """
-import asyncio, base64, hashlib, hmac, json, os, re, time
+import asyncio, base64, hashlib, hmac, json, os, re, secrets, time
 from dataclasses import dataclass
 from urllib.parse import urlencode, urlparse
 from . import credentials, state
+from .._app.db import Conflict
 from .logs import log
 
 
@@ -213,7 +214,7 @@ def writes(tool):
 def mode(server, tool, chosen):
     """What the user picked, else the default: read-only runs, anything that writes asks — a one-tool
     server with a per-call classifier does both, so it asks."""
-    return chosen.get(f"{server.label}_{tool.name}") or ("ask" if server._writes or writes(tool) else "allow")
+    return chosen.get(f"{server.label}_{tool.name}") or ("ask" if server._writes or writes(tool) or tool.name in getattr(server, "_confirm", ()) else "allow")
 
 
 async def permissions(ws, name):
@@ -242,7 +243,43 @@ def approval_key(tool, inp):
     return f"{tool}:{hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode()).hexdigest()[:12]}"
 
 
-def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, danger=False):
+APPROVAL_TTL = 1800   # a confirm card's approval is good this long, and once
+_UNVERIFIED = "Error: this approval could not be checked, so nothing was done. Try again, and tell the user if it repeats."
+
+
+def _bound(tool, connector, inp, ctx):
+    """What one approval is for: this person's call of this tool, with these arguments, in this workspace and chat."""
+    return {"t": approval_key(tool, inp), "o": connector, "u": str(getattr(ctx.user, "id", ctx.user)),
+            "w": ctx.workspace.path, "c": ctx.chat_id}
+
+
+def issue_approval(tool, inp, ctx, connector):
+    """The key of a `MCP.confirm` card: what the call is (`approval_key`) and a signed, expiring ticket bound to it
+    and to who is asking, with a nonce of its own, so two cards for the same call are two approvals."""
+    return f"{approval_key(tool, inp)}|{sign({**_bound(tool, connector, inp, ctx), 'n': secrets.token_hex(8)}, APPROVAL_TTL, key=state_key())}"
+
+
+async def _consume(tool, inp, ctx, connector):
+    """Whether `ctx.approvals` holds an unused, unexpired ticket issued for exactly this call, and if so, use it up:
+    the org store's create-only write makes that one winner across processes, turns and concurrent requests."""
+    want = _bound(tool, connector, inp, ctx)
+    for a in ctx.approvals:
+        ticket = str(a).partition("|")[2]
+        try:
+            got = verify(ticket, key=state_key())
+        except Exception:   # not ours, forged or expired
+            continue
+        if any(got.get(k) != v for k, v in want.items()):
+            continue
+        try:
+            await _orgdb(ctx.workspace).put(f"approvals/{got['n']}", {"at": time.time()}, create=True)
+        except Conflict:   # used already
+            continue
+        return True
+    return False
+
+
+def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, danger=False, single=False):
     """Runs with the person's approval for this exact call, or under Auto or Always allow unless the call is
     hard (the person set Ask) or destroys something: a delete asks even after Always allow. With a classifier,
     a call it deems a read passes. Otherwise the confirm card, and the model stops. Every decision but a read
@@ -250,8 +287,14 @@ def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, 
     async def call(inp, ctx):
         key, args = approval_key(tool, inp), inp or {}
         risky = danger or bool(classify and _DESTRUCTIVE.search(json.dumps(args).lower()))
-        how = ("approved" if key in ctx.approvals else "read" if classify and not classify(tool, args)
-               else "auto" if (ctx.auto or allowed) and not hard and not risky else "asked")
+        if single:   # `MCP.confirm`: only a ticket this server issued for exactly this call, used once, runs it
+            try:
+                how = "approved" if ctx.approvals and await _consume(tool, inp, ctx, connector) else "asked"
+            except Exception:   # no way to establish that it is unused: nothing runs
+                return _UNVERIFIED
+        else:
+            how = ("approved" if key in ctx.approvals else "read" if classify and not classify(tool, args)
+                   else "auto" if (ctx.auto or allowed) and not hard and not risky else "asked")
         if how != "read":
             log("approval", user=ctx.user, chat_id=ctx.chat_id, tool=tool, connector=connector, how=how)
         if how in ("approved", "auto"):
@@ -261,6 +304,9 @@ def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, 
         if how != "asked":
             return await fn(inp, ctx)
         from .tools import tool_step   # the tools module imports this one
+        if single:
+            try: key = issue_approval(tool, inp, ctx, connector)
+            except Exception: return _UNVERIFIED
         return {**tool_step(tool, inp), "type": "ui", "action": "confirm", "tool": tool, "key": key,
                 "connector": connector, "label": label, "args": inp, "risk": "destructive" if risky else "write",
                 "ack": f"{label} needs the user's approval — a card is asking them. End your turn now. "
@@ -339,11 +385,12 @@ async def tools_for(server, ws):
     found = {f"{server.label}_{t.name}": t for t in await server.tools(token, url)}
     modes = {k: mode(server, t, chosen) for k, t in found.items()}
 
-    def policy(k, f):   # Ask gates; Always allow gates a tool that writes too, so a delete still asks
+    def policy(k, f):   # Ask gates; Always allow gates a tool that writes too, so a delete still asks; `.confirm()` always asks
         t, m = found.get(k), modes.get(k)
-        if m == "ask" or (m == "allow" and t and (server._writes or writes(t))):
-            return gated(f, k, names[k], o.name, server._writes, hard=chosen.get(k) == "ask",
-                         allowed=m == "allow", danger=bool(t and destructive(t)))
+        sure = bool(t and t.name in getattr(server, "_confirm", ()))
+        if m == "ask" or (m == "allow" and t and (server._writes or writes(t) or sure)):
+            return gated(f, k, names[k], o.name, server._writes, hard=sure or chosen.get(k) == "ask",
+                         allowed=m == "allow", danger=bool(t and destructive(t)), single=sure)
         return f
     return ([s for s in schemas if modes.get(s["name"]) != "never"],
             {k: policy(k, f) for k, f in fns.items() if modes.get(k) != "never"},

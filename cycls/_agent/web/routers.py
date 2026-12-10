@@ -100,7 +100,7 @@ def to_ui_messages(raw):
         answer = decided.get(card.get("key"))
         if answer != "approved":
             return answer or "waiting"
-        ids = calls.get(card.get("key")) or []
+        ids = calls.get(str(card.get("key")).partition("|")[0]) or []   # a confirm card's key is the call, then its ticket
         after = ids[ids.index(card["id"]) + 1:] if card.get("id") in ids else ids[1:]
         return ("failed" if after[0] in errored else "done") if after else "approved"
 

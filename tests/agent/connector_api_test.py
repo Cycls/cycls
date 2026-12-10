@@ -127,9 +127,9 @@ def test_a_handler_hook_sits_inside_the_connector_grant_and_per_tool_policy(tmp_
 # --- cycls.connect ---------------------------------------------------------------------------
 
 def test_connect_surface_is_narrow_and_aliases_the_sdk(tmp_path):
-    assert set(cycls.connect.__all__) == {"CLIENT_NAME", "approval_key", "not_connected", "shape_result", "sign_state",
+    assert set(cycls.connect.__all__) == {"CLIENT_NAME", "approval_key", "issue_approval", "not_connected", "shape_result", "sign_state",
                                           "verify_state", "open_workspace", "org_db", "get_grant", "put_secret", "delete_grant"}
-    assert cycls.connect.approval_key is c.approval_key and cycls.connect.shape_result is m._shape
+    assert cycls.connect.approval_key is c.approval_key and cycls.connect.issue_approval is c.issue_approval and cycls.connect.shape_result is m._shape
     signed = cycls.connect.sign_state({"c": "x"})
     assert cycls.connect.verify_state(signed)["c"] == "x"
     assert c.verify(signed, key=c.state_key())["c"] == "x"   # the same signature the SDK checks
@@ -584,6 +584,111 @@ def test_a_write_action_with_no_grant_asks_by_default_and_runs_only_with_the_exa
     assert asyncio.run(fns["acme_set_address"]({"address": "y"}, ToolContext("u", ws, "c", frozenset({key}), auto=False)))["action"] == "confirm"
     assert asyncio.run(fns["acme_set_address"]({"address": "x"}, ToolContext("u", ws, "c", frozenset({key}), auto=False))) == "saved"
     assert ran == [("set_address", None, None)]   # no credential was looked up or passed
+
+
+def _turn(ws, approvals=(), user="u", chat="c"):
+    from cycls._agent.tools import ToolContext
+    return ToolContext(user, ws, chat, frozenset(approvals), auto=True)
+
+
+def _confirmed(tmp_path, ran=None, ws=None):
+    ran = [] if ran is None else ran
+    ws = ws or workspace("org:nobody", tmp_path, base=f"file://{tmp_path}")
+    fns = asyncio.run(c.tools_for(_action_server(ran).confirm("set_address"), ws))[1]
+    return ws, fns["acme_set_address"], ran
+
+
+def _card(fn, ws, args, **kw):
+    return asyncio.run(fn(args, _turn(ws, **kw)))
+
+
+A1 = {"address": "x"}
+
+
+def test_confirm_asks_every_time_under_auto_and_always_allow_as_a_write_not_a_deletion(tmp_path, monkeypatch):
+    logged = []
+    monkeypatch.setattr(c, "log", lambda *a, **kw: logged.append(kw))
+    ws, fn, ran = _confirmed(tmp_path)
+    plain = asyncio.run(c.tools_for(_action_server([]), ws))[1]["acme_set_address"]   # without .confirm Auto lets it through
+    assert asyncio.run(plain(A1, _turn(ws))) == "saved"
+    logged.clear()
+    card = _card(fn, ws, A1)   # Auto is on
+    assert card["action"] == "confirm" and card["risk"] == "write" and ran == [] or len(ran) == 0
+    assert card["key"].startswith(c.approval_key("acme_set_address", A1) + "|")   # the call, then its ticket
+    asyncio.run(c.set_permissions(ws, "google", {"acme_set_address": "allow"}))   # Always allow
+    _, fn, _ = _confirmed(tmp_path, ran, ws)
+    assert _card(fn, ws, A1)["action"] == "confirm"
+    key = _card(fn, ws, A1)["key"]
+    assert _card(fn, ws, {"address": "y"}, approvals=[key])["action"] == "confirm"   # exact arguments
+    assert _card(fn, ws, A1, approvals=[key]) == "saved"
+    assert [e["how"] for e in logged] == ["asked", "asked", "asked", "asked", "approved"]   # never "auto"
+    asyncio.run(c.set_permissions(ws, "google", {"acme_set_address": "never"}))   # Never still wins
+    assert asyncio.run(c.tools_for(_action_server([]).confirm("set_address"), ws))[0] == []
+
+
+def test_an_approval_is_used_once_across_turns_requests_and_tabs_and_a_fresh_card_is_a_fresh_approval(tmp_path):
+    ws, fn, ran = _confirmed(tmp_path)
+    key = _card(fn, ws, A1)["key"]
+    turn = _turn(ws, [key])
+    assert asyncio.run(fn(A1, turn)) == "saved" and len(ran) == 1
+    assert asyncio.run(fn(A1, turn))["action"] == "confirm"   # again in the turn
+    assert _card(fn, ws, A1, approvals=[key])["action"] == "confirm"   # a later turn, the same request resent
+    assert len(ran) == 1
+    fresh = _card(fn, ws, A1)["key"]   # a new card for the identical call is a new approval
+    assert fresh != key and _card(fn, ws, A1, approvals=[fresh]) == "saved" and len(ran) == 2
+
+
+def test_a_forged_expired_or_mismatched_approval_never_runs(tmp_path, monkeypatch):
+    ws, fn, ran = _confirmed(tmp_path)
+    base = c.approval_key("acme_set_address", A1)
+    key = _card(fn, ws, A1)["key"]
+    for bad in (base, f"{base}|garbage", f"{base}|{key.partition('|')[2][:-3]}abc", key.partition("|")[2]):
+        assert _card(fn, ws, A1, approvals=[bad])["action"] == "confirm"   # deterministic, forged or tampered
+    assert _card(fn, ws, {"address": "other"}, approvals=[key])["action"] == "confirm"   # other arguments
+    assert _card(fn, ws, A1, approvals=[key], user="mallory")["action"] == "confirm"   # another person
+    assert _card(fn, ws, A1, approvals=[key], chat="c2")["action"] == "confirm"   # another conversation
+    other_ws = workspace("org:else", tmp_path / "else", base=f"file://{tmp_path / 'else'}")
+    _, other_fn, _ = _confirmed(tmp_path, ran, other_ws)
+    assert _card(other_fn, other_ws, A1, approvals=[key])["action"] == "confirm"   # another organization
+    srv = m.MCP().name("acme").connector(c.OAuth2("other", authorize="a", token="t", client_id="i", secret="s"))
+    srv = srv.local([_action_tool()], lambda *a: "saved", grant=False).confirm("set_address")
+    elsewhere = asyncio.run(c.tools_for(srv, ws))[1]["acme_set_address"]
+    assert asyncio.run(elsewhere(A1, _turn(ws, [key])))["action"] == "confirm"   # another connector
+    assert ran == []
+    monkeypatch.setattr(c, "APPROVAL_TTL", -1)   # expired at issue
+    old = _card(fn, ws, A1)["key"]
+    monkeypatch.setattr(c, "APPROVAL_TTL", 1800)
+    assert _card(fn, ws, A1, approvals=[old])["action"] == "confirm" and ran == []
+    assert _card(fn, ws, A1, approvals=[key]) == "saved" and len(ran) == 1   # while the real one still works
+
+
+@pytest.mark.skipif(__import__("sys").platform == "win32", reason="the file store cannot replace a file another task is reading on Windows")
+def test_concurrent_requests_with_one_approval_run_it_once(tmp_path):
+    ws, fn, ran = _confirmed(tmp_path)
+    key = _card(fn, ws, A1)["key"]
+
+    async def both():
+        return await asyncio.gather(*(fn(A1, _turn(ws, [key])) for _ in range(4)))
+
+    got = asyncio.run(both())
+    assert sorted(g if isinstance(g, str) else g["action"] for g in got) == ["confirm"] * 3 + ["saved"] and len(ran) == 1
+
+
+def test_when_use_cannot_be_recorded_or_the_context_cannot_hold_it_a_confirmed_tool_does_not_run(tmp_path, monkeypatch):
+    ws, fn, ran = _confirmed(tmp_path)
+    key = _card(fn, ws, A1)["key"]
+
+    def down(_):
+        raise RuntimeError("store unavailable")
+
+    monkeypatch.setattr(c, "_orgdb", down)
+    assert _card(fn, ws, A1, approvals=[key]) == c._UNVERIFIED and ran == []   # fails closed
+    monkeypatch.undo()
+    bare = SimpleNamespace(user="u", approvals=frozenset({key}), chat_id="c", auto=True)   # no workspace at all
+    assert asyncio.run(fn(A1, bare)) == c._UNVERIFIED and ran == []
+    assert asyncio.run(fn(A1, SimpleNamespace(user="u", approvals=frozenset(), chat_id="c", auto=True))) == c._UNVERIFIED
+    plain = asyncio.run(c.tools_for(_action_server([]), ws))[1]["acme_set_address"]   # an unconfirmed tool is as it was
+    assert asyncio.run(plain(A1, bare)) == "saved"
 
 
 def test_the_persons_never_and_an_admin_or_personal_switch_remove_a_grantless_local_tool(tmp_path):

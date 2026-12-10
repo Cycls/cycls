@@ -116,6 +116,7 @@ class MCP:
         self._limit = None       # most tools one listing keeps; None: all
         self._anonymous = True   # list for a caller with no grant (shows the Connect card's tools)
         self._local = ()         # ((Tool, ...), run, grant) this server implements itself
+        self._confirm = frozenset()   # tools that ask every time, whatever Auto or Always allow says
 
     def _copy(self, **updates):
         new = MCP.__new__(MCP)
@@ -167,6 +168,11 @@ class MCP:
         """`False`: a caller with no grant sees none of the server's tools, and nothing is sent to it for them —
         for a server that answers only to a signed-in person. (Tools from `.local()` that need no grant stay.)"""
         return self._copy(_anonymous=bool(allowed))
+
+    def confirm(self, *tool_names):
+        """These tools always ask for the person's approval of the exact call — under Auto and Always allow too —
+        and show an ordinary write card (not a deletion's). The person's Never still turns them off."""
+        return self._copy(_confirm=self._confirm | frozenset(tool_names))
 
     def local(self, tools, run, *, grant=True):
         """Tools this server implements itself, listed and run through the same pipeline as its remote ones

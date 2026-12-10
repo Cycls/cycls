@@ -4,11 +4,12 @@ nothing here has a second implementation. Anything not listed is internal and ma
 from . import credentials as _credentials, connectors as _c, mcp as _mcp
 from .._app.db import workspace as open_workspace   # (subject, volume, base=, ws=): the workspace a signed state names
 
-__all__ = ["CLIENT_NAME", "approval_key", "not_connected", "shape_result", "sign_state", "verify_state",
+__all__ = ["CLIENT_NAME", "approval_key", "issue_approval", "not_connected", "shape_result", "sign_state", "verify_state",
            "open_workspace", "org_db", "get_grant", "put_secret", "delete_grant"]
 
 CLIENT_NAME = _c.CLIENT_NAME            # what a provider's consent screen calls us
 approval_key = _c.approval_key          # what one Approve covers: this tool with these arguments
+issue_approval = _c.issue_approval      # the key of a `MCP.confirm` card: that, and a single-use ticket bound to this call
 not_connected = _c.not_connected        # the Connect card for a connector, and the stop for the model
 shape_result = _mcp._shape              # an MCP tool result as text (`Error: …` when it failed)
 
