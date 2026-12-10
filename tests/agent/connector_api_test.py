@@ -611,3 +611,24 @@ def test_a_grantless_local_tool_belongs_to_its_own_connector_only(tmp_path):
     asyncio.run(c.set_permissions(ws, "google", {"acme_set_address": "never"}))   # google's `never` is google's only
     assert asyncio.run(c.tools_for(a, ws))[0] == [] and [s["name"] for s in asyncio.run(c.tools_for(b, ws))[0]] == ["other_set_address"]
     assert a._connector.name == "google" and b._connector.name == "other" and not ran_a and not ran_b
+
+
+def test_a_failed_token_exchange_is_a_spent_state_and_a_plain_refusal_not_a_500(tmp_path):
+    client, ws = _app(tmp_path, _google())
+    st = _state(client)
+    boom = AsyncMock(side_effect=RuntimeError("google: token request failed client_secret=shh"))
+    with patch.object(c.OAuth2, "exchange", boom):
+        r = client.get("/connectors/google/callback", params={"code": "c", "state": st})
+    assert r.status_code == 400 and "cycls:connect_failed" in r.text and "exchange_failed" in r.text
+    assert "shh" not in r.text and "token request" not in r.text   # provider text and credentials never echoed
+    assert asyncio.run(credentials.get(ws, "google")) is None
+    assert client.get("/connectors/google/callback", params={"code": "c", "state": st}).status_code == 400   # spent
+
+
+def test_a_successful_exchange_still_stores_the_grant(tmp_path):
+    client, ws = _app(tmp_path, _google())
+    grant = {"access_token": "a", "refresh_token": "r", "expires_at": 9e12}
+    with patch.object(c.OAuth2, "exchange", AsyncMock(return_value=grant)):
+        r = client.get("/connectors/google/callback", params={"code": "c", "state": _state(client)})
+    assert r.status_code == 200 and "cycls:connected" in r.text
+    assert asyncio.run(credentials.get(ws, "google"))["access_token"] == "a"

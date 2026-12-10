@@ -2652,13 +2652,20 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         if not pending:
             raise HTTPException(status_code=400, detail="unknown or used state")
         await credentials.delete(ws, f"_pending/{p['n']}")
-        if error or not code:   # the provider said no (access_denied…): a signed, spent state, and a popup that tells its opener
+        grant = None
+        if code and not error:
+            try:
+                grant = await o.exchange(pending["client"], code, pending["redirect"], pending["verifier"])
+            except HTTPException:   # a connector's own plain-words refusal
+                raise
+            except Exception:   # the provider refused the code or was unreachable: never its text, never a 500
+                error = "exchange_failed"
+        if not grant:   # the provider said no (access_denied…) or the exchange failed: a signed, spent state, and a popup that tells its opener
             reason = error if error and re.fullmatch(r"[a-z_]{1,64}", error) else "error"   # a code, never the provider's free text
             log("connector", action="connect_failed", connector=name, reason=reason, subject=p["s"], ws=p["w"])
             return HTMLResponse(f"<p>Couldn't connect ({reason}) — you can close this tab.</p><script>"   # stays open: it is where the person reads why
                                 f"window.opener&&window.opener.postMessage({{type:'cycls:connect_failed',connector:{json.dumps(name)},reason:{json.dumps(reason)}}},location.origin)</script>",
                                 status_code=400)
-        grant = await o.exchange(pending["client"], code, pending["redirect"], pending["verifier"])
         await credentials.put(ws, name, grant, shared=p["k"] == "workspace")
         log("connector", action="connected", connector=name, scope=p["k"], subject=p["s"], ws=p["w"])
         await _kept(activity.audit(ws, activity.change(ws, "connector_connected", scope=p["k"]), name))
