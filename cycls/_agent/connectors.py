@@ -587,15 +587,21 @@ async def _register(meta, redirect, name):
     return {"client_id": r.json()["client_id"], "redirect": redirect, "issuer": meta.get("issuer"), "name": CLIENT_NAME}
 
 
+def _due(grant):
+    """A grant that names its expiry and is within a minute of it; `expires_at: None` never expires."""
+    return grant.get("expires_at") is not None and grant["expires_at"] < time.time() + 60
+
+
 class OAuth2(Connector):
     kind = "oauth"
 
-    def __init__(self, name, *, authorize=None, token=None, client_id=None, secret=None, scopes=(), extra=None, mcp=None, **kw):
+    def __init__(self, name, *, authorize=None, token=None, client_id=None, secret=None, scopes=(), extra=None, mcp=None, permanent=False, **kw):
         super().__init__(name, **kw)
         if not mcp and not (authorize and token and client_id):
             raise ValueError("OAuth2 needs authorize, token and client_id — or mcp=<server url> to discover them")
         self.authorize, self.token = authorize, token
         self.client_id, self.secret, self.scopes = client_id, secret, list(scopes)
+        self.permanent = permanent   # the provider documents tokens that never expire (GitHub OAuth apps): a sign-in naming no lifetime and no refresh token is kept as is
         self.extra, self.mcp = dict(extra or {}), mcp   # mcp: a server that publishes its auth server and registers clients on the fly
 
     async def client(self, ws, redirect):
@@ -628,8 +634,10 @@ class OAuth2(Connector):
         r.raise_for_status()
         t = r.json()
         if "access_token" not in t:   # Slack answers 200 with {"ok": false, "error": …} — a KeyError would hide why
-            raise RuntimeError(f"{self.name}: {t.get('error') or t.get('error_description') or t}")
-        return {"access_token": t["access_token"], "refresh_token": t.get("refresh_token"), "expires_at": time.time() + t.get("expires_in", 3600),
+            error = t.get("error")   # a code, never the provider's free text or body
+            raise RuntimeError(f"{self.name}: {error if isinstance(error, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', error) else 'token request failed'}")
+        unrenewable = self.permanent and "expires_in" not in t and not t.get("refresh_token") and form.get("grant_type") == "authorization_code"
+        return {"access_token": t["access_token"], "refresh_token": t.get("refresh_token"), "expires_at": None if unrenewable else time.time() + t.get("expires_in", 3600),
                 "token_endpoint": client["token"], "client_id": client["client_id"], "resource": client["resource"]}
 
     async def exchange(self, client, code, redirect_uri, verifier):
@@ -646,7 +654,9 @@ class OAuth2(Connector):
         at a time per grant — a refresh token may work once (GitHub's does) — and it saves even if the turn that
         started it stops, so the new token is never lost."""
         grant, _ = await credentials.find(ws, self.name)
-        if grant and grant["expires_at"] < time.time() + 60:
+        if grant and _due(grant):
+            if not grant.get("refresh_token"):
+                return None   # nothing can renew it, and asking only fails: the person connects again
             key = (self.name, grant.get("refresh_token") or grant["access_token"])
             if not (job := _renewing.get(key)):
                 job = _renewing[key] = asyncio.ensure_future(self._renew(ws))
@@ -656,7 +666,7 @@ class OAuth2(Connector):
 
     async def _renew(self, ws):
         grant, shared = await credentials.find(ws, self.name)   # another container may have refreshed it already
-        if grant and grant["expires_at"] < time.time() + 60:
+        if grant and _due(grant):
             grant = await self.refresh(grant)
             await credentials.put(ws, self.name, grant, shared=shared)
         return grant

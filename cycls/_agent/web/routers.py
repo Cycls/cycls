@@ -29,6 +29,12 @@ from cycls._agent.web.office_routes import office_router, office_views
 DEFAULT_MAX_UPLOAD_MB = 512   # per-file upload cap when not configured
 
 
+# The OAuth error codes (RFC 6749 4.1.2.1, 5.2; OpenID Connect) a callback may name to the person, plus our own.
+_OAUTH_ERRORS = frozenset({
+    "invalid_request", "unauthorized_client", "access_denied", "unsupported_response_type", "invalid_scope", "server_error",
+    "temporarily_unavailable", "invalid_client", "invalid_grant", "unsupported_grant_type", "interaction_required",
+    "login_required", "consent_required", "account_selection_required", "exchange_failed"})
+
 def _search_rows(body):
     """Citation rows out of a stored `web_search` tool_result. The tool writes
     its results as JSON, so this reads back exactly what the live stream sent
@@ -2656,12 +2662,12 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         if code and not error:
             try:
                 grant = await o.exchange(pending["client"], code, pending["redirect"], pending["verifier"])
-            except HTTPException:   # a connector's own plain-words refusal
-                raise
-            except Exception:   # the provider refused the code or was unreachable: never its text, never a 500
+            except Exception as exc:   # the provider refused the code or was unreachable: never its text, never a 500
+                if isinstance(exc, HTTPException) and getattr(exc, "safe", False):
+                    raise   # a refusal the connector marked as its own plain words (`exc.safe = True`); nothing else is shown
                 error = "exchange_failed"
         if not grant:   # the provider said no (access_denied…) or the exchange failed: a signed, spent state, and a popup that tells its opener
-            reason = error if error and re.fullmatch(r"[a-z_]{1,64}", error) else "error"   # a code, never the provider's free text
+            reason = error if error in _OAUTH_ERRORS else "error"   # a recognized code, never the provider's free text
             log("connector", action="connect_failed", connector=name, reason=reason, subject=p["s"], ws=p["w"])
             return HTMLResponse(f"<p>Couldn't connect ({reason}) — you can close this tab.</p><script>"   # stays open: it is where the person reads why
                                 f"window.opener&&window.opener.postMessage({{type:'cycls:connect_failed',connector:{json.dumps(name)},reason:{json.dumps(reason)}}},location.origin)</script>",

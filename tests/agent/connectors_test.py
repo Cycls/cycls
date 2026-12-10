@@ -909,3 +909,52 @@ def test_a_runaway_app_is_cut_off(key, tmp_path, monkeypatch):
     with fake:
         codes = [client.get("/connectors/posthog/fetch/api/x").status_code for _ in range(4)]
     assert codes == [200, 200, 429, 429]
+
+
+# --- a token with no lifetime and no refresh token (a GitHub OAuth-app token) -----------------------------
+
+def _token(response, permanent=False, **form):
+    class H(_HTTP):
+        async def post(self, url, data=None, json=None, headers=None): return _Resp(response)
+    g = c.OAuth2("google", authorize="https://a/auth", token="https://t/token", client_id=c.env("GID"), secret=c.env("GSECRET"), permanent=permanent)
+    with patch("httpx2.AsyncClient", H):
+        return asyncio.run(g._token({"token": "https://t/token", "client_id": "cid", "resource": None}, **form))
+
+
+def test_only_a_provider_that_documents_permanent_tokens_gets_one_and_only_for_a_sign_in_that_names_no_lifetime_and_no_refresh_token():
+    sign_in = {"grant_type": "authorization_code", "code": "c"}
+    bare = {"access_token": "a"}
+    assert _token(bare, permanent=True, **sign_in)["expires_at"] is None
+    assert _token(bare, **sign_in)["expires_at"] > time.time() + 3000                                  # any other provider: the default, as before
+    assert _token({**bare, "refresh_token": "r"}, permanent=True, **sign_in)["expires_at"] > time.time() + 3000   # expiring (GitHub's opt-in): refreshed as usual
+    assert abs(_token({**bare, "expires_in": 100}, permanent=True, **sign_in)["expires_at"] - time.time() - 100) < 5   # named: kept
+    assert _token(bare, permanent=True, grant_type="refresh_token", refresh_token="r")["expires_at"] is not None   # a refresh never makes it permanent
+
+
+def test_a_token_refusal_names_a_code_and_never_the_providers_text():
+    with pytest.raises(RuntimeError) as err:
+        _token({"error": "invalid_grant", "error_description": "user jane@x.com code 123 expired"})
+    assert str(err.value) == "google: invalid_grant"
+    with pytest.raises(RuntimeError) as err:
+        _token({"error": "Something went wrong for jane@x.com", "ok": False})
+    assert str(err.value) == "google: token request failed"
+
+
+def test_such_a_grant_is_used_as_it_is_and_never_refreshed(tmp_path):
+    ws = workspace("org:u1", tmp_path, base=f"file://{tmp_path}")
+    g = _google()
+    asyncio.run(credentials.put(ws, "google", {"access_token": "gho", "refresh_token": None, "expires_at": None}))
+    with patch.object(c.OAuth2, "_token", AsyncMock()) as tok:
+        assert asyncio.run(g.bearer(ws)) == "gho"
+    tok.assert_not_awaited()
+
+
+def test_a_run_out_grant_with_no_refresh_token_asks_to_connect_again_instead_of_failing_a_refresh(tmp_path):
+    ws = workspace("org:u1", tmp_path, base=f"file://{tmp_path}")
+    g = _google()
+    for stale in ({"access_token": "t", "refresh_token": None, "expires_at": time.time() - 1},   # a named lifetime that ran out
+                  {"access_token": "t", "expires_at": time.time() - 1}):                          # a grant stored before this fix
+        asyncio.run(credentials.put(ws, "google", stale))
+        with patch.object(c.OAuth2, "_token", AsyncMock()) as tok:
+            assert asyncio.run(g.bearer(ws)) is None
+        tok.assert_not_awaited()

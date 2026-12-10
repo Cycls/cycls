@@ -632,3 +632,32 @@ def test_a_successful_exchange_still_stores_the_grant(tmp_path):
         r = client.get("/connectors/google/callback", params={"code": "c", "state": _state(client)})
     assert r.status_code == 200 and "cycls:connected" in r.text
     assert asyncio.run(credentials.get(ws, "google"))["access_token"] == "a"
+
+
+def test_a_connectors_own_plain_refusal_passes_through_and_still_spends_the_state(tmp_path):
+    from fastapi import HTTPException
+    client, ws = _app(tmp_path, _google())
+    st = _state(client)
+    refusal = HTTPException(status_code=400, detail="Could not finish connecting google.")
+    refusal.safe = True   # what a connector sets on its own plain-words refusal
+    with patch.object(c.OAuth2, "exchange", AsyncMock(side_effect=refusal)):
+        r = client.get("/connectors/google/callback", params={"code": "c", "state": st})
+    assert r.status_code == 400 and "Could not finish connecting google." in r.text
+    assert asyncio.run(credentials.get(ws, "google")) is None
+    assert client.get("/connectors/google/callback", params={"code": "c", "state": st}).status_code == 400   # spent
+
+
+def test_an_unmarked_refusal_is_never_shown_whatever_its_shape(tmp_path):
+    from fastapi import HTTPException
+    for detail in ("provider body: access_token=leaked", {"error": "bad", "access_token": "leaked"}):
+        client, _ = _app(tmp_path, _google())
+        with patch.object(c.OAuth2, "exchange", AsyncMock(side_effect=HTTPException(status_code=400, detail=detail))):
+            r = client.get("/connectors/google/callback", params={"code": "c", "state": _state(client)})
+        assert r.status_code == 400 and "exchange_failed" in r.text and "leaked" not in r.text and "provider" not in r.text
+
+
+def test_only_a_recognized_oauth_error_code_is_shown_from_the_callback(tmp_path):
+    client, _ = _app(tmp_path, _google())
+    for given, shown in (("invalid_scope", "invalid_scope"), ("please_call_555_0100", "error"), ("access_denied", "access_denied")):
+        r = client.get("/connectors/google/callback", params={"error": given, "state": _state(client)})
+        assert r.status_code == 400 and f'reason:"{shown}"' in r.text and "555" not in r.text
