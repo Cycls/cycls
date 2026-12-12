@@ -688,3 +688,154 @@ def test_an_events_chosen_connector_is_there_from_the_first_request_with_its_rea
         asyncio.run(_drain(_run(context=ctx, mcp_servers=[server], mentions=["google"])))
     names = [t["name"] for t in next(k for k in calls if k.get("tools"))["tools"]]
     assert "drive_get_file" in names and "drive_create_file" not in names and "find_tools" not in names
+
+
+# ---- the final verification: what a rejected burst leaves, bad metadata, a failure counted once, a routine deleted mid-request ----
+
+def test_a_burst_that_loses_the_slots_leaves_records_the_next_hours_sweep_takes_and_a_full_hour_writes_nothing(tmp_path, monkeypatch):
+    ws, _ = _make(tmp_path)
+    at = routines._now()
+    real = routines.DB.keys
+
+    async def late(self, **kw):   # every contender lists the hour before any of them has taken a slot
+        got = await real(self, **kw)
+        await asyncio.sleep(0.01)
+        return got
+    monkeypatch.setattr(routines.DB, "keys", late)
+
+    async def burst():
+        return await asyncio.gather(*[routines._receive(ws, "e0", f"b{i}", at) for i in range(40)])
+    verdicts = [v for _, v in asyncio.run(burst())]
+    monkeypatch.setattr(routines.DB, "keys", real)
+    assert verdicts.count("new") == routines.RATE and verdicts.count("limited") == 10
+    assert len(_keys(ws, "events/e0/")) == 40 and len(_keys(ws, "rate/e0/")) == routines.RATE
+    writes, orig = [], routines.DB.put
+
+    async def spy(self, key, *a, **k):
+        writes.append(key)
+        return await orig(self, key, *a, **k)
+    monkeypatch.setattr(routines.DB, "put", spy)
+    assert all(v == "limited" for _, v in [asyncio.run(routines._receive(ws, "e0", f"u{i}", at)) for i in range(50)])
+    assert writes == [] and len(_keys(ws, "events/e0/")) == 40   # a full hour refuses before it writes
+    monkeypatch.setattr(routines.DB, "put", orig)
+    asyncio.run(routines._receive(ws, "e0", "next", at + timedelta(hours=1)))   # the first event of the next hour
+    assert len(_keys(ws, "events/e0/")) == routines.RATE + 1   # the 10 refused ones went; every accepted one is kept for its 24 hours
+
+
+def test_a_sweep_survives_and_clears_records_whose_metadata_is_missing_or_not_a_time(tmp_path):
+    ws, _ = _make(tmp_path)
+    at, db = routines._now(), DB(ws)
+    for name, body in (("bad", {"at": "soon", "state": "completed"}), ("none", {"state": "completed"}), ("old", {"at": 1.0, "state": "completed"}),
+                       ("fresh", {"at": at.timestamp(), "state": "completed"})):
+        asyncio.run(db.put(f"events/e0/{name}", body))
+    asyncio.run(routines._sweep(db, "e0", int(at.timestamp() // 3600), at.timestamp()))
+    assert _keys(ws, "events/e0/") == ["events/e0/fresh"]
+
+
+def _gcs(monkeypatch):
+    """The bucket in memory behind the real _GCSStore: what it asks for, and no network."""
+    from urllib.parse import parse_qs, unquote, urlparse
+    from cycls._app import db as dbm
+    objs, calls, gen = {}, [], [0]
+
+    class R:
+        def __init__(self, code, content=b"", headers=None, js=None): self.status_code, self.content, self.headers, self._js = code, content, headers or {}, js
+        def json(self): return self._js
+        def raise_for_status(self):
+            if self.status_code >= 400: raise RuntimeError(self.status_code)
+
+    async def req(self, method, url, **kw):
+        u, q = urlparse(url), {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+        if method == "POST":
+            parts = kw["content"].split(b"\r\n")
+            info = json.loads(parts[3])
+            name = info["name"]
+            if "ifGenerationMatch" in q and int(q["ifGenerationMatch"]) != objs.get(name, (0, 0, 0))[1]: return R(412)
+            gen[0] += 1
+            objs[name] = (parts[7], gen[0], info.get("metadata") or {})
+            calls.append("PUT")
+            return R(200, js={"generation": str(gen[0])})
+        if method == "DELETE":
+            objs.pop(unquote(u.path.rsplit("/o/", 1)[1]), None)
+            calls.append("DELETE")
+            return R(204)
+        if u.path.endswith("/o"):
+            calls.append("LIST")
+            pre = kw["params"]["prefix"]
+            return R(200, js={"items": [{"name": n, **({"metadata": m} if "metadata" in kw["params"]["fields"] else {})}
+                                       for n, (d, g, m) in sorted(objs.items()) if n.startswith(pre)]})
+        name = unquote(u.path.rsplit("/o/", 1)[1])
+        calls.append("GET")
+        return R(404) if name not in objs else R(200, objs[name][0], {"x-goog-generation": str(objs[name][1])})
+    monkeypatch.setattr(dbm._GCSStore, "_req", req)
+    return objs, calls
+
+
+def test_the_sweep_on_object_storage_reads_no_event_body_and_every_event_write_carries_its_time(tmp_path, monkeypatch):
+    objs, calls = _gcs(monkeypatch)
+    ws = workspace(SARA, tmp_path, base="gs://bkt/p", ws="u-sara")
+    asyncio.run(routines.make(ws, {"id": "e0", "name": "O", "prompt": "p", "when": EVENT}, "sara"))
+    at = routines._now()
+    chat, line = _begin(ws, "live")   # a new event: its record, its line, accepted, then claimed and settled
+    assert asyncio.run(routines.claim(ws, "e0", "live", line))
+    asyncio.run(routines.ended(ws, "e0", chat, "done", line, "live"))
+    assert _state(ws, "live") == "completed"
+    for i in range(3): asyncio.run(DB(ws).put(f"events/e0/old{i}", {"at": 1.0, "state": "completed"}, meta={"at": "1.0"}))
+    events = {n: m for n, (d, g, m) in objs.items() if "/events/e0/" in n}
+    assert len(events) == 4 and all(float(m["at"]) > 0 for m in events.values())   # every write path, every state transition
+    calls.clear()
+    asyncio.run(routines._sweep(DB(ws), "e0", int(at.timestamp() // 3600), at.timestamp()))
+    assert "GET" not in calls and calls.count("LIST") == 2 and calls.count("DELETE") == 3   # the events' listing, the slots', the old three
+    assert len([n for n in objs if "/events/e0/" in n]) == 1
+
+
+def test_a_failure_counts_toward_the_pause_once_even_when_its_line_has_gone_and_a_second_end_counts_for_nothing(tmp_path):
+    ws, _ = _make(tmp_path)
+    got = []
+    for i in range(routines.FAILS):
+        chat, line = _begin(ws, f"F{i}")
+        got.append((chat, line, f"F{i}"))
+    for i in range(routines.KEPT_RUNS + 2): asyncio.run(routines.now(ws, "e0", f"more{i}"))   # their lines leave the kept runs
+    assert all(r["at"] != got[0][1] for r in asyncio.run(routines.get(ws, "e0"))["runs"])
+    for _ in range(2): asyncio.run(routines.ended(ws, "e0", got[0][0], "failed", got[0][1], "F0"))   # the same end, twice
+    assert asyncio.run(routines.get(ws, "e0"))["fails"] == 1 and _state(ws, "F0") == "failed"
+    for chat, line, eid in got[1:]: asyncio.run(routines.ended(ws, "e0", chat, "failed", line, eid))
+    record = asyncio.run(routines.get(ws, "e0"))
+    assert record["fails"] == routines.FAILS and record["on"] is False   # three in a row paused it, none of them found on the list
+
+
+def test_two_event_runs_made_in_the_same_moment_get_lines_of_their_own(tmp_path, monkeypatch):
+    ws, _ = _make(tmp_path)
+    moment = routines._now()
+    monkeypatch.setattr(routines, "_now", lambda: moment)
+    asyncio.run(routines.now(ws, "e0", "A"))
+    asyncio.run(routines.now(ws, "e0", "B"))
+    ats = [r["at"] for r in asyncio.run(routines.get(ws, "e0"))["runs"]]
+    assert len(ats) == 2 and len(set(ats)) == 2
+
+
+def test_a_routine_deleted_while_an_event_is_in_flight_starts_nothing_is_not_restored_and_leaves_only_bounded_records(tmp_path, monkeypatch):
+    ws, secret = _make(tmp_path)
+    s = Sender(tmp_path)
+    real = routines._receive
+
+    async def gone_first(*a, **k):   # the routine is deleted after the secret was found, before the event is taken in
+        await routines.remove(ws, "e0")
+        return await real(*a, **k)
+    monkeypatch.setattr(routines, "_receive", gone_first)
+    code, _ = s.post(secret, {"id": "late"})
+    assert code == 503 and s.sent == [] and asyncio.run(routines.get(ws, "e0")) is None
+    assert len(_keys(ws, "events/e0/")) == 1 and len(_keys(ws, "rate/e0/")) == 1   # one request in flight: its record and its slot, nothing more
+    monkeypatch.setattr(routines, "_receive", real)
+    assert s.post(secret, {"id": "after"})[0] == 404   # a late webhook finds no secret
+    assert asyncio.run(routines.get(ws, "e0")) is None
+
+
+def test_a_run_ending_or_claiming_after_its_routine_was_deleted_changes_nothing(tmp_path):
+    ws, secret = _make(tmp_path)
+    chat, line = _begin(ws, "A")
+    asyncio.run(routines.remove(ws, "e0"))
+    assert asyncio.run(routines.claim(ws, "e0", "A", line)) is False
+    asyncio.run(routines.ended(ws, "e0", chat, "failed", line, "A"))
+    asyncio.run(routines.told(ws, "e0", chat, "hello", line))
+    assert asyncio.run(routines.get(ws, "e0")) is None and _keys(ws, "events/e0/") == [] and _keys(ws, "rate/e0/") == []

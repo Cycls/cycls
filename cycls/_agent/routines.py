@@ -232,12 +232,12 @@ def _event_key(rid, eid):
 
 async def _mark(ws, rid, eid, own, state, **more):
     """An event's record moves on only while it is still this attempt's: `own` is what it must still say (its `at`, or
-    its `line` and `state`). A newer attempt's record is never touched; a write that loses to one is read again."""
+    its `line` and `state`, one of several if a tuple). A newer attempt's record is never touched; a write that loses to one is read again."""
     db, key = DB(ws), _event_key(rid, eid)
     for _ in range(3):
         seen, gen = await db.get_gen(key)
-        if not seen or any(seen.get(k) != v for k, v in own.items()): return False
-        try: await db.put(key, {**seen, "state": state, **more}, meta={"at": str(seen["at"])}, gen=gen)
+        if not seen or any(seen.get(k) not in (v if isinstance(v, tuple) else (v,)) for k, v in own.items()): return False
+        try: await db.put(key, {**seen, "state": state, **more}, meta={"at": str(more.get("at", seen["at"]))}, gen=gen)
         except Conflict: continue
         return True
     return False
@@ -255,9 +255,18 @@ async def _retryable(ws, seen, stamp):
     return state.run_status(await state.get_run(ws, seen["chat"])) in (None, "interrupted", "failed")
 
 
+def _num(v):
+    try: return float(v)
+    except (TypeError, ValueError): return None
+
+
 async def _sweep(db, rid, hour, stamp):
     async for k, m in db.scan(prefix=f"events/{rid}/"):   # the time is in each record's metadata: no body is read
-        if stamp - float(m.get("at", stamp)) > SEEN: await db.delete(k)
+        at = _num(m.get("at"))
+        if at is None:   # none usable there: its body's, else it is nothing of ours to keep
+            try: at = _num((await db.get(k) or {}).get("at"))
+            except (ValueError, AttributeError): pass
+        if at is None or stamp - at > SEEN: await db.delete(k)
     for k in await db.keys(prefix=f"rate/{rid}/"):
         if int(k.split("/")[2]) < hour: await db.delete(k)
 
@@ -278,7 +287,7 @@ async def _receive(ws, rid, eid, at):
         except Conflict: continue
         if n == 0: await _sweep(db, rid, hour, stamp)
         return key, "new"
-    await _mark(ws, rid, eid, {"at": stamp}, "failed")   # others filled it meanwhile: free to send again
+    await _mark(ws, rid, eid, {"at": stamp}, "failed", at=0.0)   # others filled it meanwhile: free to send again, and the next sweep's
     return key, "limited"
 
 
@@ -356,7 +365,9 @@ async def now(ws, rid, event=None):
         record, gen = await db.get_gen(f"routines/{rid}")
         if not record: return None, None
         chat = record["chat"] if not record.get("fresh") and record.get("chat") else str(uuid.uuid4())
-        line = {"at": _now().isoformat(), "chat": chat, **({"event": event} if event else {})}
+        at = _now()
+        while event and any(r["at"] == at.isoformat() for r in record["runs"]): at += timedelta(microseconds=1)   # an event run's line is found by its `at`
+        line = {"at": at.isoformat(), "chat": chat, **({"event": event} if event else {})}
         record = {**record, "runs": [line, *record["runs"]][:KEPT_RUNS]}
         try: await db.put(f"routines/{rid}", record, gen=gen)
         except Conflict: continue
@@ -392,15 +403,16 @@ def opening(record, event=None):
             "content": record["prompt"] + files + body + (f"\n\n[The last run was {last['at']}. {said}]" if last else "")}
 
 
-async def _line(ws, rid, chat, change, line=None):
+async def _line(ws, rid, chat, change, line=None, kept=True):
     """The newest run in `chat` changed on the record (a kept chat holds every run: only its latest is this one), or
-    with `line` (an event run's) the one made at that moment. Returns (the record as it was, as it is now), or None."""
+    with `line` (an event run's) the one made at that moment; with `kept` False, `change` also gets None for a line
+    since dropped. Returns (the record as it was, as it is now), or None."""
     db = DB(ws)
     for _ in range(5):
         record, gen = await db.get_gen(f"routines/{rid}")
         if not record: return None
         i = next((i for i, r in enumerate(record["runs"]) if (r["at"] == line if line else r.get("chat") == chat)), None)
-        if i is None: return None
+        if i is None and kept: return None
         new = change(record, i)
         try:
             await db.put(f"routines/{rid}", new, gen=gen)
@@ -416,10 +428,12 @@ async def ended(ws, rid, chat, status, line=None, eid=None):
 
     def change(record, i):
         fails = 0 if ok else record.get("fails", 0) + 1
-        runs = [*record["runs"][:i], {**record["runs"][i], "ok": ok}, *record["runs"][i + 1:]]
+        runs = record["runs"] if i is None else [*record["runs"][:i], {**record["runs"][i], "ok": ok}, *record["runs"][i + 1:]]
         return {**record, "runs": runs, "fails": fails, **({"on": False, "next": None} if fails >= FAILS else {})}
-    got = await _line(ws, rid, chat, change, line)
-    if eid: await _mark(ws, rid, eid, {"line": line}, "completed" if ok else status if status == "stopped" else "failed")
+    if eid and not await _mark(ws, rid, eid, {"line": line, "state": ("accepted", "dispatched")},
+                               "completed" if ok else status if status == "stopped" else "failed"):
+        return   # settled once: a second end of it, or one of a routine since removed, counts for nothing
+    got = await _line(ws, rid, chat, change, line, kept=not eid)   # an event's counts whether its line is still shown or not
     if not got or ok:
         return
     was, now = got
