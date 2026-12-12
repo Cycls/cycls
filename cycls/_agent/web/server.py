@@ -197,7 +197,8 @@ class Run:
 
 
 async def _supervise(run, stream, runs, key, on_run):
-    if run.workspace is not None:   # what was there before it, for what it creates: names only, read while the model thinks
+    watch = run.workspace is not None and not (run.routine or {}).get("event")   # an event's run only reads: nothing to attribute
+    if watch:   # what was there before it, for what it creates: names only, read while the model thinks
         run.before = asyncio.ensure_future(asyncio.to_thread(activity.names, run.workspace.root))
     run.inner = asyncio.create_task(_drive(run, stream))
     try:
@@ -230,7 +231,7 @@ async def _supervise(run, stream, runs, key, on_run):
         # Shielded: this is the only place that knows the run ended, and it runs
         # while the process may already be shutting down.
         await asyncio.shield(asyncio.ensure_future(_finish(run, status, on_run)))
-        if run.stepped and run.workspace is not None:
+        if run.stepped and watch:
             await asyncio.wait({asyncio.ensure_future(_files_changed(run))}, timeout=RUN_FILES)
         run.push(_DONE)
         if runs.get(key) is run: runs.pop(key, None)
@@ -265,7 +266,8 @@ async def _finish(run, status, on_run):
     log("run", user=run.user, chat_id=run.chat_id, status=status, reason=run.reason,
         error_id=run.error_id, ms=int((time.monotonic() - run.started) * 1000))
     if run.routine and run.workspace is not None:   # refused for the limit is a run that could not run
-        await routines.ended(run.workspace, run.routine["id"], run.chat_id, "failed" if run.waiting == "plan" else status)
+        await routines.ended(run.workspace, run.routine["id"], run.chat_id, "failed" if run.waiting == "plan" else status,
+                             run.routine.get("line"), run.routine.get("eid"))
     elif not run.attached and run.user is not None and run.workspace is not None and status != "stopped":   # they had left
         await inbox.away(run.workspace, run.user.id, run.chat_id, status, run.waiting, run.origin)
     if on_run is None: return
@@ -755,7 +757,7 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
         event = sig.get("e")
         if event and (not routines.is_event(record) or not record.get("on") or not record.get("hook") or record["hook"] != sig.get("h")):
             raise HTTPException(403, "Not this routine's any more")
-        if event and not await routines.claim(ws, record["id"], event["id"], sig["c"]):
+        if event and not await routines.claim(ws, record["id"], event["id"], sig.get("l")):
             raise HTTPException(409, "This event was already started")
         if sig["c"] != record.get("chat") and not await state.get_meta(ws, sig["c"]):   # its own chat: named for the day, off the list
             at = datetime.now(timezone.utc)
@@ -766,7 +768,7 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
         return await _chat(request, owner, {"messages": [routines.opening(record, event)], "detach": True,
                                             "connectors": record["connectors"]},
                            routine={"id": record["id"], "name": record["name"], "at": datetime.now(timezone.utc).isoformat(),
-                                    **({"event": True, "files": record["files"]} if by_event else {})})
+                                    **({"event": True, "files": record["files"], "line": sig.get("l"), "eid": (event or {}).get("id")} if by_event else {})})
 
     @app.post("/routines/{rid}/now")
     async def routine_now(rid: str, request: Request, user: Any = required_auth):

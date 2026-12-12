@@ -268,7 +268,7 @@ class LLM:
             deferred = {}
         elif (run := getattr(context, "routine", None)) and run.get("event"):
             kw.update(allowed_tools=[t for t in kw["allowed_tools"] if t in READ_ONLY or (t == "Editor" and run.get("files"))],
-                      tools=[], handlers={}, api_connectors=(), skills=None, approvals=(), declined=(), mentions=(),
+                      tools=[], handlers={}, api_connectors=(), skills=None, approvals=(), declined=(),
                       mcp_servers=[s for s in kw["mcp_servers"] or () if s._connector and not s._server_side])
             deferred = {}
         elif refs := getattr(self, "_agents", ()):   # depth one: a consulted agent never consults

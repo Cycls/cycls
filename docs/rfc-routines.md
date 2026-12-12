@@ -352,20 +352,26 @@ Its record is the same, with `next` empty and no key on the clock; a tick never 
   `dispatched` (its run started), then `completed`, `failed` or `stopped`. A repeat of an id is answered `duplicate`
   and not run while that record lasts, which is a day. It runs again when the event `failed`; when it was `accepted`
   and its run never started a minute later; when it was `dispatched` and its run's heartbeat stopped or its record
-  never appeared; and when a day has passed, so an id repeated after that is a new event. A send that fails forgets
-  the event (503) and so does the 31st of an hour (429): they run only if their sender repeats them. This is
+  never appeared; and when a day has passed, so an id repeated after that is a new event. A send that fails leaves the
+  event `failed` (503), so its repeat runs; the 31st of an hour (429) is refused before anything is written: they run only
+  if their sender repeats them. Each attempt has its own record (its `at`) and its own line on the routine, and a
+  record changes only while it is still that attempt's (`gen=`, and what it says of itself), so a late end, claim or
+  rollback of an earlier attempt cannot touch a retry's; a kept chat's other runs are not its line. This is
   deduplication within a day and a retry that depends on the sender, not a guarantee: an event is lost if its sender
   does not repeat it after a refusal or a crash between accepting and starting it; a run interrupted partway is run
   again, so what it told may be told twice; and two writes of the routine's record at the same moment can exhaust the
   five tries that add its run line, which is a 503 too. It is not exactly-once and not always at-least-once.
-- **Rate.** 30 events an hour per routine, in slots written once (`create`), so it holds at the same moment. The
-  records of an hour are swept (events a day old, slots of earlier hours) when its first event arrives. The hour is a
+- **Rate.** 30 events an hour per routine, in slots written once (`create`), so it holds at the same moment. An
+  hour's slots are made in order and kept to its end, so one listing says how many are taken: a full hour is refused
+  with no write, and a free one starts at the next slot. The records of an hour are swept (events a day old, read from
+  each record's metadata, and slots of earlier hours) when its first event arrives; Delete takes them all with the
+  routine. The hour is a
   fixed one: up to 60 events can arrive across its edge.
 - **The run.** The routine's own run (`/routines/run`, signed for five minutes, with the event and the digest it was
   accepted under, which must still be the routine's when the run starts). The run **claims** its event first: only
-  while the event is `accepted` for that very chat, written once (`gen=`) to `dispatched`; a repeat of the signed
-  request, in its five minutes or not, finds it claimed and is refused (409), so it cannot start the event again, and
-  an older request cannot take over an event that was accepted again with another chat. Its first message is the
+  while the event is `accepted` for that very line (the run's own entry on the routine, signed with it), written once
+  (`gen=`) to `dispatched`; a repeat of the signed request, in its five minutes or not, finds it claimed and is refused
+  (409), so it cannot start the event again, and an older request cannot take over an event that was accepted again. Its first message is the
   instruction and the event as JSON with `<`, `>` and backticks escaped, framed as untrusted data. The run is its
   owner's and **read-only, enforced where tools are offered and called, not by its prompt**: web search; the
   connectors the routine names, with only the tools the connector marks read-only (its annotation, else its name;
