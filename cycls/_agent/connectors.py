@@ -199,7 +199,8 @@ def links_of(row, o):
 
 # ---- Tool permissions: allow / ask / never, per user, per connector ----
 MODES = ("allow", "ask", "never")
-RELAY_KEY = "_relay"   # reserved: the app relay's own allow/never, stored beside the tool choices
+RELAY_KEY = "_relay"   # reserved: the app relay's own allow / read_only / never, stored beside the tool choices
+RELAY_MODES = ("allow", "read_only", "never")   # `read_only`: GET only
 _WRITES = re.compile(r"^(create|write|update|delete|remove|send|post|put|patch|upload|copy|move|rename|set|add|insert|share|publish|execute|run|edit|modify|trash|archive|cancel|refund)")
 
 
@@ -518,11 +519,14 @@ class Connector:
 
     def __init__(self, name, *, scope="user", description=None, icon=None, prompts=(), developer=None, category=None,
                  website=None, title=None, about=None, use_cases=(), skills=(), privacy=None, terms=None, docs=None,
-                 api=None, api_headers=None, relay=True, auth="bearer", auth_name=None):
+                 api=None, api_headers=None, relay=True, auth="bearer", auth_name=None, relay_mode="allow"):
         if scope not in ("user", "workspace", "either"):
             raise ValueError(f'scope must be "user", "workspace" or "either"; got {scope!r}')
         if auth not in self.AUTH:
             raise ValueError(f"auth must be one of {self.AUTH}; got {auth!r}")
+        if relay_mode not in RELAY_MODES:
+            raise ValueError(f"relay_mode must be one of {RELAY_MODES}; got {relay_mode!r}")
+        self.relay_mode = relay_mode   # what an app may do through the relay for a person who has made no `_relay` choice
         self.auth = auth
         self.auth_name = auth_name or ("X-API-Key" if auth == "header" else "api_key")
         if api and not str(api).startswith("https://"):

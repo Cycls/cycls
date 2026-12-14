@@ -2725,8 +2725,12 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         if name in (await oauth.blocked(ws) | await oauth.off(ws)):
             raise HTTPException(status_code=403, detail="Connector is switched off")
         # the model's path is gated per tool; an app's is gated by the reserved `_relay` key
-        if (await oauth.permissions(ws, name)).get(oauth.RELAY_KEY) == "never":
+        relay_mode = (await oauth.permissions(ws, name)).get(oauth.RELAY_KEY, o.relay_mode)
+        if relay_mode == "ask": relay_mode = "allow"   # accepted before `read_only` existed, and it always ran as allow
+        if relay_mode not in oauth.RELAY_MODES or relay_mode == "never":   # an unknown value is refused, never allowed
             raise HTTPException(status_code=403, detail="Apps may not use this connector")
+        if relay_mode == "read_only" and request.method != "GET":
+            raise HTTPException(status_code=403, detail="Apps may only read through this connector")
         if not _relay_budget(ws.subject, name):
             raise HTTPException(status_code=429, detail="Too many connector calls from this app")
         status, body, ctype = await oauth.relay(
@@ -2747,8 +2751,10 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
     async def set_tools(name: str, request: Request, ws: Workspace = ws_dep, user: Any = user_dep):
         _get(name)
         tools = (await request.json()).get("tools") or {}
-        if not all(isinstance(k, str) and m in oauth.MODES for k, m in tools.items()):
+        if not all(isinstance(k, str) and m in (oauth.RELAY_MODES if k == oauth.RELAY_KEY else oauth.MODES) for k, m in tools.items()):
             raise HTTPException(status_code=400, detail="each tool maps to allow, ask or never")
+        kept = (await oauth.permissions(ws, name)).get(oauth.RELAY_KEY)   # the relay choice is not a tool: a save that omits it keeps it
+        if kept is not None and oauth.RELAY_KEY not in tools: tools = {**tools, oauth.RELAY_KEY: kept}
         await oauth.set_permissions(ws, name, tools)
         log("connector", user=user, action="permissions", connector=name, tools=tools)
         await _kept(activity.audit(ws, activity.change(ws, "connector_permissions", tools=json.dumps(tools)), name))
@@ -2758,7 +2764,7 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
     async def set_tool(name: str, tool: str, request: Request, ws: Workspace = ws_dep, user: Any = user_dep):
         _get(name)
         m = (await request.json()).get("mode")
-        if m not in oauth.MODES:
+        if m not in (oauth.RELAY_MODES if tool == oauth.RELAY_KEY else oauth.MODES):
             raise HTTPException(status_code=400, detail="mode is allow, ask or never")
         await oauth.set_permissions(ws, name, {**await oauth.permissions(ws, name), tool: m})
         log("connector", user=user, action="permissions", connector=name, tools={tool: m})

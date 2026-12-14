@@ -475,9 +475,14 @@ tool takes the page's *Allow / Ask / Never* like any other.
 
 An app is a second, non-LLM caller of one person's grant, so the relay carries what the tool path
 carries: a `relay` audit line naming connector, caller, method, path and status; the org and
-personal switches (`blocked` / `off`); a per-minute budget; and `never` on the reserved `_relay`
-permission key, for someone who does not want their apps reaching a connector at all. `ask` is not
-offered — an HTTP route has no chat to ask in.
+personal switches (`blocked` / `off`); a per-minute budget; and the reserved `_relay` permission key,
+per person: `never` (apps may not reach the connector at all), `read_only` (GET only; every other
+method is refused before any request is made) or `allow` (every method, no approval — an HTTP route
+has no chat to ask in). A person's own choice wins; where they have made none, the connector's
+`relay_mode` applies (declared on the connector, default `allow`, so an agent opts a connector into
+`read_only` or `never`). A stored `ask` (accepted before `read_only` existed) still runs as `allow`
+and cannot be saved again; any other stored value is refused, never allowed. A bulk tool-permission
+save that does not name `_relay` keeps the stored one.
 
 `RELAY_PER_MINUTE` is counted **per instance**, and Cloud Run runs several, so it bounds a runaway
 loop rather than a determined caller.

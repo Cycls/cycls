@@ -890,6 +890,116 @@ def test_a_person_can_shut_their_apps_out_of_a_connector(key, tmp_path):
     assert r.status_code == 403 and not got
 
 
+_WRITES = ("POST", "PUT", "PATCH", "DELETE")
+
+
+def _relay_calls(client, methods=("GET", *_WRITES)):
+    return {m: client.request(m, "/connectors/posthog/fetch/api/x").status_code for m in methods}
+
+
+def test_read_only_lets_an_app_read_and_nothing_else(key, tmp_path):
+    got = {}
+    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
+    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: "read_only"}))
+    with fake:
+        assert _relay_calls(client, ("GET",)) == {"GET": 200} and got["method"] == "GET"
+        got.clear()
+        assert _relay_calls(client, _WRITES) == dict.fromkeys(_WRITES, 403)
+    assert not got   # no request left for any refused method
+
+
+def test_never_still_blocks_every_method_and_allow_still_lets_every_method_through(key, tmp_path):
+    got = {}
+    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
+    with fake:
+        asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: "never"}))
+        assert set(_relay_calls(client).values()) == {403} and not got
+        for explicit in ("allow", None):   # an explicit allow, and no choice at all
+            asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: explicit} if explicit else {}))
+            assert set(_relay_calls(client).values()) == {200}
+
+
+@pytest.mark.parametrize("value", ["READ_ONLY", "read-only", "", "write", None, 1, ["read_only"], {"a": 1}])
+def test_an_unknown_relay_value_is_refused_not_allowed(key, tmp_path, value):
+    got = {}
+    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
+    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: value}))
+    with fake:
+        assert set(_relay_calls(client).values()) == {403}
+    assert not got
+
+
+def test_each_person_keeps_their_own_relay_choice(key, tmp_path):
+    from cycls._app.auth import User
+    o, got = c.Key("posthog", api="https://us.posthog.com"), {}
+    a_client, a_ws, fake = _relay_app(tmp_path, o, got)
+    b_client, b_ws = _app(tmp_path, o, user=User(id="u2"))
+    asyncio.run(credentials.put(b_ws, "posthog", {"key": "phx_live"}))
+    asyncio.run(c.set_permissions(a_ws, "posthog", {c.RELAY_KEY: "read_only"}))
+    asyncio.run(c.set_permissions(b_ws, "posthog", {c.RELAY_KEY: "allow"}))
+    with fake:
+        assert _relay_calls(a_client, ("GET", "POST")) == {"GET": 200, "POST": 403}
+        assert _relay_calls(b_client, ("GET", "POST")) == {"GET": 200, "POST": 200}
+
+
+def test_a_connector_defaults_to_allow_unless_it_declares_otherwise(key, tmp_path):
+    assert c.Key("posthog").relay_mode == "allow" and c.OAuth2("g", authorize="a", token="t", client_id="i").relay_mode == "allow"
+    with pytest.raises(ValueError, match="relay_mode"):
+        c.Key("posthog", relay_mode="write")
+    got = {}
+    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
+    with fake:
+        assert set(_relay_calls(client).values()) == {200}   # no declaration, no choice: unchanged
+
+
+def test_a_declared_read_only_default_applies_until_the_person_chooses(key, tmp_path):
+    got = {}
+    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com", relay_mode="read_only"), got)
+    with fake:
+        assert _relay_calls(client) == {"GET": 200, **dict.fromkeys(_WRITES, 403)} and [got["method"]] == ["GET"]
+        for choice, expected in (("allow", {200}), ("never", {403}), ("read_only", None)):   # a choice always wins
+            asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: choice}))
+            seen = set(_relay_calls(client).values())
+            assert seen == expected if expected else seen == {200, 403}
+        asyncio.run(c.set_permissions(ws, "posthog", {}))   # a choice removed: the default again
+        assert _relay_calls(client, ("GET", "POST")) == {"GET": 200, "POST": 403}
+
+
+def test_a_stored_ask_still_runs_as_allow(key, tmp_path):
+    got = {}
+    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com", relay_mode="read_only"), got)
+    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: "ask"}))
+    with fake:
+        assert set(_relay_calls(client).values()) == {200}   # what it always did, whatever the connector's default
+
+
+def test_a_bulk_tool_save_keeps_the_relay_choice_unless_it_names_one(key, tmp_path):
+    from cycls._app.auth import User
+    o = c.Key("posthog", api="https://us.posthog.com")
+    client, ws = _app(tmp_path, o)
+    other, other_ws = _app(tmp_path, o, user=User(id="u2"))
+    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: "read_only", "old_tool": "never"}))
+    asyncio.run(c.set_permissions(other_ws, "posthog", {c.RELAY_KEY: "allow"}))
+    put = lambda cl, body: cl.put("/connectors/posthog/tools", json={"tools": body}).status_code   # noqa: E731
+    assert put(client, {"some_tool": "ask"}) == 200
+    assert asyncio.run(c.permissions(ws, "posthog")) == {"some_tool": "ask", c.RELAY_KEY: "read_only"}   # tools replaced, relay kept
+    assert put(client, {}) == 200 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "read_only"}
+    assert put(client, {c.RELAY_KEY: "never"}) == 200 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "never"}
+    assert put(client, {c.RELAY_KEY: "ask"}) == 400 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "never"}
+    assert asyncio.run(c.permissions(other_ws, "posthog")) == {c.RELAY_KEY: "allow"}   # nobody else's is touched
+    assert put(other, {"t": "allow"}) == 200 and asyncio.run(c.permissions(other_ws, "posthog")) == {"t": "allow", c.RELAY_KEY: "allow"}
+
+
+def test_only_the_relay_key_takes_read_only_and_only_its_three_values(key, tmp_path):
+    client, ws = _app(tmp_path, c.Key("posthog", api="https://us.posthog.com"))
+    put = lambda body: client.put("/connectors/posthog/tools", json={"tools": body}).status_code   # noqa: E731
+    assert put({c.RELAY_KEY: "read_only"}) == 200 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "read_only"}
+    assert put({c.RELAY_KEY: "ask"}) == 400 and put({"some_tool": "read_only"}) == 400
+    assert put({"some_tool": "ask", c.RELAY_KEY: "never"}) == 200
+    one = lambda tool, mode: client.put(f"/connectors/posthog/tools/{tool}", json={"mode": mode}).status_code   # noqa: E731
+    assert one(c.RELAY_KEY, "read_only") == 200 and one(c.RELAY_KEY, "ask") == 400 and one("some_tool", "read_only") == 400
+
+
 def test_the_route_refuses_a_connector_that_is_switched_off(key, tmp_path):
     got = {}
     o = c.Key("posthog", api="https://us.posthog.com")
