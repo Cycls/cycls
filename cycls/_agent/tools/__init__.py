@@ -175,7 +175,7 @@ _EDIT_TOOL = {
         "Commands:\n"
         "- str_replace: Replace old_str with new_str (old_str must appear exactly once).\n"
         "- create: Create a new file with file_text as content.\n"
-        "- insert: Insert new_str at insert_line."
+        "- insert: Insert new_str after line insert_line (0 = the top of the file)."
     ),
     "input_schema": {"type": "object", "properties": {
         "path": {"type": "string", "description": "Relative path to edit"},
@@ -183,7 +183,7 @@ _EDIT_TOOL = {
         "old_str": {"type": "string", "description": "Exact string to replace (must be unique in file)"},
         "new_str": {"type": "string", "description": "Replacement string or text to insert"},
         "file_text": {"type": "string", "description": "Full file content (create only)"},
-        "insert_line": {"type": "integer", "description": "Line number to insert before (insert only)"},
+        "insert_line": {"type": "integer", "description": "Line number to insert after, as `read` numbers them; 0 inserts at the top (insert only)"},
     }, "required": ["path", "command"]}
 }
 
@@ -1160,7 +1160,10 @@ def _exec_edit(inp, workspace):
         lines = path.read_text().splitlines(keepends=True)
         new = inp["new_str"].splitlines(keepends=True)
         if not new[-1:] or not new[-1].endswith("\n"): new.append("\n")
-        pos = inp["insert_line"]; lines[pos:pos] = new
+        pos = inp["insert_line"]
+        if 0 < pos <= len(lines) and not lines[pos - 1].endswith("\n"):
+            lines[pos - 1] += "\n"   # a last line without its newline would run into what follows
+        lines[pos:pos] = new
         path.write_text("".join(lines))
         return f"Inserted at line {pos} in {rel}"
     return f"Error: unknown command {cmd}"
