@@ -609,7 +609,18 @@ def test_exec_edit_insert(tmp_path):
 
     result = _exec_edit({"path": "f.txt", "command": "insert", "insert_line": 1, "new_str": "inserted\n"}, str(ws))
     assert "Inserted" in result
-    assert "inserted" in (ws / "f.txt").read_text()
+    assert (ws / "f.txt").read_text() == "line1\ninserted\nline2\n"      # after line 1, as the schema says
+
+
+def test_exec_edit_insert_at_the_top_and_after_a_last_line_without_newline(tmp_path):
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    (ws / "f.txt").write_text("a\nb")
+
+    _exec_edit({"path": "f.txt", "command": "insert", "insert_line": 0, "new_str": "top"}, str(ws))
+    assert (ws / "f.txt").read_text() == "top\na\nb"
+    _exec_edit({"path": "f.txt", "command": "insert", "insert_line": 3, "new_str": "c"}, str(ws))
+    assert (ws / "f.txt").read_text() == "top\na\nb\nc\n"                 # not "bc"
 
 
 def test_exec_edit_str_replace_not_unique(tmp_path):
