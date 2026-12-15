@@ -215,7 +215,11 @@ def _bind(fn, argv):
     given = {k: v for k, v in vars(parser.parse_args(list(argv))).items() if v is not None}
     for k, v in given.items():
         ann = sig.parameters[k].annotation
-        if ann is not inspect.Parameter.empty and callable(ann):
+        if ann is bool:   # bool("False") is True: read the word instead
+            if v.lower() not in ("true", "false", "1", "0", "yes", "no"):
+                parser.error(f"argument --{k}: expected true or false, got {v!r}")
+            given[k] = v.lower() in ("true", "1", "yes")
+        elif isinstance(ann, type) and ann is not inspect.Parameter.empty:   # a plain class (int, float, str, Path); list[int] and the like literal_eval
             given[k] = ann(v)
         else:
             try:
