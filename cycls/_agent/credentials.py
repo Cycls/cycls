@@ -6,7 +6,7 @@ CYCLS_SECRET_KEY rotated or is missing, reads as absent: re-auth, never a crash.
 """
 import base64, hashlib, json, os
 from cryptography.fernet import Fernet, InvalidToken
-from cycls._app.db import DB, workspace
+from cycls._app.db import DB, Conflict, workspace
 from .logs import log
 
 USER, SHARED = ".secrets", ".connectors"
@@ -49,6 +49,15 @@ async def get(ws, name):
 
 async def put(ws, name, value, *, shared=False):
     await _db(ws, shared).put(name, {"v": _fernet().encrypt(json.dumps(value).encode()).decode()})
+
+
+async def claim(ws, name, *, shared=False):
+    """Take `name` once: True for the one caller that creates it, False for every other (create-if-absent)."""
+    try:
+        await _db(ws, shared).put(name, {}, create=True)
+    except Conflict:
+        return False
+    return True
 
 
 async def delete(ws, name, *, shared=False):

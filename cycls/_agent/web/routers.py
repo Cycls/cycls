@@ -2654,6 +2654,8 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         if p["c"] != name:
             raise HTTPException(status_code=400, detail="bad state")
         o, ws = _get(name), workspace(p["s"], volume, base=base, ws=p["w"])
+        if not await credentials.claim(ws, f"_pending/{p['n']}.claimed"):   # a duplicate callback: the state is spent once, atomically
+            raise HTTPException(status_code=400, detail="unknown or used state")
         pending = await credentials.get(ws, f"_pending/{p['n']}")
         if not pending:
             raise HTTPException(status_code=400, detail="unknown or used state")

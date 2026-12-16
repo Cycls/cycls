@@ -1068,3 +1068,45 @@ def test_a_run_out_grant_with_no_refresh_token_asks_to_connect_again_instead_of_
         with patch.object(c.OAuth2, "_token", AsyncMock()) as tok:
             assert asyncio.run(g.bearer(ws)) is None
         tok.assert_not_awaited()
+
+
+# ---- a callback spends its state once, even when duplicates arrive together ----
+
+@pytest.mark.parametrize("relayed", [False, True])
+def test_simultaneous_duplicate_callbacks_exchange_once(tmp_path, monkeypatch, relayed):
+    """Five callbacks for one authorization (direct, or bounced by the relay): one token exchange, one
+    connected grant; the rest are refused, and a late one neither exchanges nor replaces the grant."""
+    import httpx
+    from fastapi import Depends, FastAPI
+    from cycls._agent.web.routers import connectors_router
+    from cycls._app.auth import User
+    if relayed:
+        _relay_env(monkeypatch, origins="https://agent.example.com")
+    user = User(id="u1")
+    ws = workspace(user, tmp_path, base=f"file://{tmp_path}", ws=None)
+    app = FastAPI()
+    app.include_router(connectors_router(SimpleNamespace(connectors=[_google()]), Depends(lambda: ws),
+                                         Depends(lambda: user), tmp_path, f"file://{tmp_path}"))
+    calls = []
+
+    async def slow_exchange(self, client, code, redirect_uri, verifier):
+        calls.append((code, redirect_uri))
+        await asyncio.sleep(0.2)
+        return {"access_token": f"tok-{code}", "refresh_token": "r", "expires_at": time.time() + 3600}
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://agent.example.com") as http:
+            url = (await http.post("/connectors/google/authorize")).json()["url"]
+            q = parse_qs(urlparse(url).query)
+            assert q["redirect_uri"] == (["https://connect.cycls.ai/callback"] if relayed
+                                         else ["https://agent.example.com/connectors/google/callback"])
+            hit = lambda code: http.get("/connectors/google/callback", params={"code": code, "state": q["state"][0]})
+            first = await asyncio.gather(*[hit("c1") for _ in range(5)])
+            return first, await hit("late"), q["redirect_uri"][0]
+
+    with patch.object(c.OAuth2, "exchange", slow_exchange):
+        first, late, redirect = asyncio.run(go())
+    assert sorted(r.status_code for r in first) == [200, 400, 400, 400, 400]
+    assert late.status_code == 400
+    assert calls == [("c1", redirect)]                                           # one exchange, the authorization's redirect
+    assert asyncio.run(credentials.get(ws, "google"))["access_token"] == "tok-c1"
