@@ -460,3 +460,20 @@ def test_fields_sent_as_null_count_as_left_out(tmp_path):
     assert _run(_exec_database({"command": "scan", "prefix": None}, ws)).startswith("[")
     assert _run(_exec_database({"command": "get", "key": None}, ws)).startswith("Error:")
     assert _run(_exec_database({"command": "scan", "prefix": "notes/", "limit": "lots"}, ws)).startswith("Error:")
+
+
+def test_arabic_comes_back_as_arabic(tmp_path):
+    """Arabic came back as \\u escapes, 3-5x the tokens."""
+    ws = _ws_user(tmp_path)
+    _run(_exec_database({"command": "put", "key": "notes/ar", "value": {"name": "شركة الرياض"}}, ws))
+    assert "شركة الرياض" in _run(_exec_database({"command": "get", "key": "notes/ar"}, ws))
+    assert "شركة الرياض" in _run(_exec_database({"command": "scan", "prefix": "notes/"}, ws))
+
+
+def test_half_an_emoji_stays_escaped_so_the_models_request_can_be_sent(tmp_path):
+    ws = _ws_user(tmp_path)
+    half = json.loads('"cut \\ud83d"')   # what an app writes when it slices an emoji in two
+    _run(_shelf(tmp_path).put("notes/x", half))
+    out = _run(_exec_database({"command": "get", "key": "apps/notes/x"}, ws, chat="c1"))
+    out.encode("utf-8")   # raw, the half pair could not be encoded and the chat's next model call would fail
+    assert json.loads(out) == half

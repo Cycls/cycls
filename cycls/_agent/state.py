@@ -1186,6 +1186,18 @@ def _value(v):
     return v
 
 
+def _out(v):
+    """A value as the model reads it: Arabic as Arabic, where `\\u0634` escapes cost it 3-5x the tokens. A value
+    holding half a surrogate pair (an app that cut an emoji in two) stays escaped: the model's request could
+    not be encoded with it, and the chat would fail on every turn after."""
+    s = json.dumps(v, ensure_ascii=False)
+    try:
+        s.encode("utf-8")
+        return s
+    except UnicodeEncodeError:
+        return json.dumps(v)
+
+
 def _whole_app(key):
     """`apps/<slug>/` — an app's whole shelf, which holds its members' own rows too."""
     return key.startswith(APPS_ROOT) and key.endswith("/") and key[len(APPS_ROOT):-1].count("/") == 0
@@ -1227,7 +1239,7 @@ async def _exec_database(inp, ws, user=None, chat=None):
             else:
                 v, version = await db.get_gen(k)
                 _saw(ws, chat, key, version)   # "" when absent: a put may then create it
-            return json.dumps(v) if v is not None else f"Error: key {key!r} not found"
+            return _out(v) if v is not None else f"Error: key {key!r} not found"
         if cmd == "put":
             db, k = _route(ws, key)
             await _may_write_app(ws, user, key)
@@ -1284,7 +1296,7 @@ async def _exec_database(inp, ws, user=None, chat=None):
                 if (v := versions.get(x["key"][len(APPS_ROOT):])) is not None:
                     _saw(ws, chat, x["key"], v)
             if not pairs: return f"No keys with prefix {prefix!r}"
-            result = json.dumps(pairs)
+            result = _out(pairs)
             return f"{result}\n[truncated at {limit}; use a narrower prefix or higher limit]" if truncated else result
         return f"Error: unknown command {cmd!r}"
     except ValueError as e:
