@@ -1271,14 +1271,16 @@ async def _exec_database(inp, ws, user=None, chat=None):
             limit = max(1, int(inp.get("limit", 100)))
             # Versions listed BEFORE the values are read: one older than its value only costs a refused put.
             versions = await db.versions(prefix=p) if app else {}
+            # Members' own rows are skipped before the limit counts: counted, they took shared keys' places and
+            # those keys went missing from a list that said it was whole.
             pairs = [{"key": APPS_ROOT + k if app else k, "value": v}
-                     async for k, v in db.items(prefix=p, limit=limit + 1)
-                     if not (app and k.split("/")[1:2] == [USER_MARK])]
-            for k in versions if app else ():
-                if APPS_ROOT + k in {x["key"] for x in pairs}:
-                    _saw(ws, chat, APPS_ROOT + k, versions[k])
+                     async for k, v in db.items(prefix=p, limit=limit + 1,
+                                                where=(lambda rk: rk.split("/")[1:2] != [USER_MARK]) if app else None)]
             truncated = len(pairs) > limit
             if truncated: pairs = pairs[:limit]
+            for x in pairs if app else ():   # only what the model is shown counts as read; the extra row it never saw
+                if (v := versions.get(x["key"][len(APPS_ROOT):])) is not None:
+                    _saw(ws, chat, x["key"], v)
             if not pairs: return f"No keys with prefix {prefix!r}"
             result = json.dumps(pairs)
             return f"{result}\n[truncated at {limit}; use a narrower prefix or higher limit]" if truncated else result

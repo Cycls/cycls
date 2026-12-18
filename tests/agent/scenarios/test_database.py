@@ -424,3 +424,28 @@ def test_any_write_the_tool_would_refuse_asks_no_one(tmp_path):
                 {"command": "delete", "key": "apps/standup/u/bob/"}):
         _, out = _call(ws, inp, ctx)
         assert isinstance(out, str) and out.startswith("Error:"), inp
+
+
+def test_scan_keeps_shared_keys_that_sort_after_members_rows(tmp_path):
+    """Members' own rows took shared keys' places, and the list said it was whole."""
+    ws, shelf = _ws_user(tmp_path), _shelf(tmp_path)
+    for i in range(3):
+        _run(shelf.put(f"standup/a{i}", i))
+    for i in range(5):
+        _run(shelf.put(f"standup/u/bob/k{i}", i))
+    _run(shelf.put("standup/z", "last"))
+    out = _run(_exec_database({"command": "scan", "prefix": "apps/standup/", "limit": 4}, ws))
+    assert [r["key"] for r in json.loads(out)] == [
+        "apps/standup/a0", "apps/standup/a1", "apps/standup/a2", "apps/standup/z"]
+    assert "truncated" in _run(_exec_database({"command": "scan", "prefix": "apps/standup/", "limit": 3}, ws))
+
+
+def test_a_limited_scan_counts_only_what_it_showed_as_read(tmp_path):
+    """The extra row fetched to know the list was cut counted as read, though the model never saw it."""
+    ws, shelf = _ws_user(tmp_path), _shelf(tmp_path)
+    for k in ("a", "b", "c"):
+        _run(shelf.put(f"inv/{k}", 1))
+    _run(_exec_database({"command": "scan", "prefix": "apps/inv/", "limit": 2}, ws, chat="c1"))
+    assert _run(_exec_database({"command": "put", "key": "apps/inv/b", "value": 2}, ws, chat="c1"))["_model"].startswith("Stored")
+    out = _run(_exec_database({"command": "put", "key": "apps/inv/c", "value": 9}, ws, chat="c1"))
+    assert isinstance(out, str) and "not read" in out
