@@ -1186,6 +1186,31 @@ def _value(v):
     return v
 
 
+def _whole_app(key):
+    """`apps/<slug>/` — an app's whole shelf, which holds its members' own rows too."""
+    return key.startswith(APPS_ROOT) and key.endswith("/") and key[len(APPS_ROOT):-1].count("/") == 0
+
+
+_WHOLE_APP = ("Error: an app's whole data can't be deleted at once, since it holds its members' own rows too. "
+              "Delete its keys one at a time (each goes to the trash), or a group of them with apps/<slug>/<group>/.")
+
+
+def db_refusal(inp, ws):
+    """What `_exec_database` would refuse a write with before touching anything, or None. The tool's dispatch
+    asks it first, so the person is never shown an approval card for a call that cannot run."""
+    cmd, key = inp.get("command"), inp.get("key")
+    if cmd not in ("put", "delete"):
+        return None
+    key = "" if key is None else str(key)
+    if cmd == "delete" and _whole_app(key):
+        return _WHOLE_APP
+    try:
+        _route(ws, key)
+    except ValueError as e:
+        return f"Error: {e}"
+    return None
+
+
 async def _exec_database(inp, ws, user=None, chat=None):
     """All returns are strings — Anthropic tool_result.content accepts
     str or content-blocks (each with a `type`); raw dicts/lists from JSON
@@ -1223,6 +1248,8 @@ async def _exec_database(inp, ws, user=None, chat=None):
             await _app_noted(ws, key, chat)
             return _app_changed(key, f"Stored {key!r}", version)
         if cmd == "delete":
+            if _whole_app(key):
+                return _WHOLE_APP
             db, k = _route(ws, key)
             await _may_write_app(ws, user, key)
             if app_key:

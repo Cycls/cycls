@@ -11,7 +11,7 @@ scenario starts fresh.
 """
 import asyncio, json
 
-from cycls._agent.tools import _exec_database
+from cycls._agent.tools import _exec_database, dispatch, ToolContext
 from cycls._app.db import workspace, DB
 
 
@@ -397,3 +397,30 @@ def test_a_list_sent_as_text_to_an_app_is_stored_as_the_list(tmp_path):
     _run(_exec_database({"command": "put", "key": "plain", "value": "[not json"}, ws))
     assert json.loads(_run(_exec_database({"command": "get", "key": "note"}, ws))) == '{"a": 1}'
     assert json.loads(_run(_exec_database({"command": "get", "key": "plain"}, ws))) == "[not json"
+
+
+# ---- Each test below failed on 0.0.2.158 ----
+
+def _call(ws, inp, ctx, tid="t1"):
+    step, result = dispatch({"id": tid, "type": "tool_use", "name": "database", "input": inp}, ws, 30, ctx=ctx)
+    return step, _run(result)
+
+
+def test_a_whole_app_delete_is_refused_before_any_approval_card(tmp_path):
+    """The person was asked to approve deleting a whole app's data, said yes, and the call was refused after."""
+    ws = _ws_user(tmp_path)
+    ctx = ToolContext(user=None, workspace=ws, chat_id="c1")
+    step, out = _call(ws, {"command": "delete", "key": "apps/standup/"}, ctx)
+    assert isinstance(out, str) and out.startswith("Error:") and "one at a time" in out
+    assert step["ok"] is False
+    _, card = _call(ws, {"command": "delete", "key": "apps/standup/entries/"}, ctx, "t2")   # a group still asks first
+    assert isinstance(card, dict) and card["action"] == "confirm"
+
+
+def test_any_write_the_tool_would_refuse_asks_no_one(tmp_path):
+    ws = _ws_user(tmp_path)
+    ctx = ToolContext(user=None, workspace=ws, chat_id="c1")
+    for inp in ({"command": "delete", "key": "../escape"}, {"command": "delete", "key": None},
+                {"command": "delete", "key": "apps/standup/u/bob/"}):
+        _, out = _call(ws, inp, ctx)
+        assert isinstance(out, str) and out.startswith("Error:"), inp
