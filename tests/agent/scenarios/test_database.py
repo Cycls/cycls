@@ -10,6 +10,7 @@ The conftest.py at tests/ resets the engine pool between tests so each
 scenario starts fresh.
 """
 import asyncio, json
+from pathlib import Path
 
 from cycls._agent.tools import _exec_database, dispatch, ToolContext
 from cycls._app.db import workspace, DB
@@ -477,3 +478,12 @@ def test_half_an_emoji_stays_escaped_so_the_models_request_can_be_sent(tmp_path)
     out = _run(_exec_database({"command": "get", "key": "apps/notes/x"}, ws, chat="c1"))
     out.encode("utf-8")   # raw, the half pair could not be encoded and the chat's next model call would fail
     assert json.loads(out) == half
+
+
+def test_scan_of_apps_names_the_apps(tmp_path):
+    """`scan apps/` answered "invalid app: ''"."""
+    ws = _ws_user(tmp_path)
+    for slug in ("payroll", "crm", ".hidden"):
+        (Path(ws.root) / "apps" / slug).mkdir(parents=True)
+    out = _run(_exec_database({"command": "scan", "prefix": "apps/"}, ws))
+    assert out.startswith("Apps in this workspace: crm, payroll.")

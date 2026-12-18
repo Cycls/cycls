@@ -1279,6 +1279,12 @@ async def _exec_database(inp, ws, user=None, chat=None):
                                 None, deleted=True)
         if cmd == "scan":
             prefix = str(inp.get("prefix", ""))
+            if prefix == APPS_ROOT:
+                folder = Path(ws.root) / "apps"
+                names = sorted(p.name for p in folder.iterdir()
+                               if p.is_dir() and not p.name.startswith(".")) if folder.is_dir() else []
+                return (f"Apps in this workspace: {', '.join(names)}. Scan one at a time, with prefix apps/<slug>/."
+                        if names else "No apps in this workspace yet.")
             db, p = _route(ws, prefix, prefix=True)
             app = prefix.startswith(APPS_ROOT)
             try: limit = max(1, int(inp.get("limit", 100)))
