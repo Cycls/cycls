@@ -31,7 +31,7 @@ def test_put_then_get_roundtrips_value(tmp_path):
     assert json.loads(out) == {"x": 42}
 
 
-def test_get_missing_key_returns_error_string(tmp_path):
+def test_get_missing_key_says_not_found(tmp_path):
     ws = _ws(tmp_path)
     out = _run(_exec_database({"command": "get", "key": "nope"}, ws))
     assert isinstance(out, str) and "not found" in out
@@ -487,3 +487,9 @@ def test_scan_of_apps_names_the_apps(tmp_path):
         (Path(ws.root) / "apps" / slug).mkdir(parents=True)
     out = _run(_exec_database({"command": "scan", "prefix": "apps/"}, ws))
     assert out.startswith("Apps in this workspace: crm, payroll.")
+
+
+def test_a_missing_key_is_not_an_error(tmp_path):
+    """A key that isn't there is an answer: as "Error: ..." it counted as a failed call."""
+    out = _run(_exec_database({"command": "get", "key": "memory/index"}, _ws_user(tmp_path)))
+    assert "not found" in out and not out.startswith("Error:")

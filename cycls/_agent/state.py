@@ -1239,7 +1239,7 @@ async def _exec_database(inp, ws, user=None, chat=None):
             else:
                 v, version = await db.get_gen(k)
                 _saw(ws, chat, key, version)   # "" when absent: a put may then create it
-            return _out(v) if v is not None else f"Error: key {key!r} not found"
+            return _out(v) if v is not None else f"Key {key!r} not found"
         if cmd == "put":
             db, k = _route(ws, key)
             await _may_write_app(ws, user, key)
