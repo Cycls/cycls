@@ -449,3 +449,14 @@ def test_a_limited_scan_counts_only_what_it_showed_as_read(tmp_path):
     assert _run(_exec_database({"command": "put", "key": "apps/inv/b", "value": 2}, ws, chat="c1"))["_model"].startswith("Stored")
     out = _run(_exec_database({"command": "put", "key": "apps/inv/c", "value": 9}, ws, chat="c1"))
     assert isinstance(out, str) and "not read" in out
+
+
+def test_fields_sent_as_null_count_as_left_out(tmp_path):
+    """A field sent as null raised TypeError or AttributeError."""
+    ws = _ws_user(tmp_path)
+    _run(_exec_database({"command": "put", "key": "notes/a", "value": 1}, ws))
+    assert json.loads(_run(_exec_database({"command": "scan", "prefix": "notes/", "limit": None}, ws))) == \
+        [{"key": "notes/a", "value": 1}]
+    assert _run(_exec_database({"command": "scan", "prefix": None}, ws)).startswith("[")
+    assert _run(_exec_database({"command": "get", "key": None}, ws)).startswith("Error:")
+    assert _run(_exec_database({"command": "scan", "prefix": "notes/", "limit": "lots"}, ws)).startswith("Error:")

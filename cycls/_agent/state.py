@@ -1216,7 +1216,8 @@ async def _exec_database(inp, ws, user=None, chat=None):
     str or content-blocks (each with a `type`); raw dicts/lists from JSON
     values would 400. JSON-encode the data ones. `chat` keys what the agent
     has read of an app's data, which its writes are checked against."""
-    cmd, key = inp.get("command"), inp.get("key", "")
+    inp = {k: v for k, v in (inp or {}).items() if v is not None}   # some models send a field they leave out as null
+    cmd, key = inp.get("command"), str(inp.get("key", ""))
     try:
         app_key = key.startswith(APPS_ROOT) and not key.endswith("/")
         if cmd == "get":
@@ -1265,10 +1266,11 @@ async def _exec_database(inp, ws, user=None, chat=None):
             return _app_changed(key, f"Deleted {key!r}" + ("; it is in the trash for 30 days" if app_key else ""),
                                 None, deleted=True)
         if cmd == "scan":
-            prefix = inp.get("prefix", "")
+            prefix = str(inp.get("prefix", ""))
             db, p = _route(ws, prefix, prefix=True)
             app = prefix.startswith(APPS_ROOT)
-            limit = max(1, int(inp.get("limit", 100)))
+            try: limit = max(1, int(inp.get("limit", 100)))
+            except (TypeError, ValueError): return f"Error: limit must be a whole number, got {inp.get('limit')!r}"
             # Versions listed BEFORE the values are read: one older than its value only costs a refused put.
             versions = await db.versions(prefix=p) if app else {}
             # Members' own rows are skipped before the limit counts: counted, they took shared keys' places and
