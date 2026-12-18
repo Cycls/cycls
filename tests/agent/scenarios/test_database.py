@@ -10,8 +10,9 @@ The conftest.py at tests/ resets the engine pool between tests so each
 scenario starts fresh.
 """
 import asyncio, json
+from pathlib import Path
 
-from cycls._agent.tools import _exec_database
+from cycls._agent.tools import _exec_database, dispatch, ToolContext
 from cycls._app.db import workspace, DB
 
 
@@ -30,7 +31,7 @@ def test_put_then_get_roundtrips_value(tmp_path):
     assert json.loads(out) == {"x": 42}
 
 
-def test_get_missing_key_returns_error_string(tmp_path):
+def test_get_missing_key_says_not_found(tmp_path):
     ws = _ws(tmp_path)
     out = _run(_exec_database({"command": "get", "key": "nope"}, ws))
     assert isinstance(out, str) and "not found" in out
@@ -397,3 +398,98 @@ def test_a_list_sent_as_text_to_an_app_is_stored_as_the_list(tmp_path):
     _run(_exec_database({"command": "put", "key": "plain", "value": "[not json"}, ws))
     assert json.loads(_run(_exec_database({"command": "get", "key": "note"}, ws))) == '{"a": 1}'
     assert json.loads(_run(_exec_database({"command": "get", "key": "plain"}, ws))) == "[not json"
+
+
+# ---- Each test below failed on 0.0.2.158 ----
+
+def _call(ws, inp, ctx, tid="t1"):
+    step, result = dispatch({"id": tid, "type": "tool_use", "name": "database", "input": inp}, ws, 30, ctx=ctx)
+    return step, _run(result)
+
+
+def test_a_whole_app_delete_is_refused_before_any_approval_card(tmp_path):
+    """The person was asked to approve deleting a whole app's data, said yes, and the call was refused after."""
+    ws = _ws_user(tmp_path)
+    ctx = ToolContext(user=None, workspace=ws, chat_id="c1")
+    step, out = _call(ws, {"command": "delete", "key": "apps/standup/"}, ctx)
+    assert isinstance(out, str) and out.startswith("Error:") and "one at a time" in out
+    assert step["ok"] is False
+    _, card = _call(ws, {"command": "delete", "key": "apps/standup/entries/"}, ctx, "t2")   # a group still asks first
+    assert isinstance(card, dict) and card["action"] == "confirm"
+
+
+def test_any_write_the_tool_would_refuse_asks_no_one(tmp_path):
+    ws = _ws_user(tmp_path)
+    ctx = ToolContext(user=None, workspace=ws, chat_id="c1")
+    for inp in ({"command": "delete", "key": "../escape"}, {"command": "delete", "key": None},
+                {"command": "delete", "key": "apps/standup/u/bob/"}):
+        _, out = _call(ws, inp, ctx)
+        assert isinstance(out, str) and out.startswith("Error:"), inp
+
+
+def test_scan_keeps_shared_keys_that_sort_after_members_rows(tmp_path):
+    """Members' own rows took shared keys' places, and the list said it was whole."""
+    ws, shelf = _ws_user(tmp_path), _shelf(tmp_path)
+    for i in range(3):
+        _run(shelf.put(f"standup/a{i}", i))
+    for i in range(5):
+        _run(shelf.put(f"standup/u/bob/k{i}", i))
+    _run(shelf.put("standup/z", "last"))
+    out = _run(_exec_database({"command": "scan", "prefix": "apps/standup/", "limit": 4}, ws))
+    assert [r["key"] for r in json.loads(out)] == [
+        "apps/standup/a0", "apps/standup/a1", "apps/standup/a2", "apps/standup/z"]
+    assert "truncated" in _run(_exec_database({"command": "scan", "prefix": "apps/standup/", "limit": 3}, ws))
+
+
+def test_a_limited_scan_counts_only_what_it_showed_as_read(tmp_path):
+    """The extra row fetched to know the list was cut counted as read, though the model never saw it."""
+    ws, shelf = _ws_user(tmp_path), _shelf(tmp_path)
+    for k in ("a", "b", "c"):
+        _run(shelf.put(f"inv/{k}", 1))
+    _run(_exec_database({"command": "scan", "prefix": "apps/inv/", "limit": 2}, ws, chat="c1"))
+    assert _run(_exec_database({"command": "put", "key": "apps/inv/b", "value": 2}, ws, chat="c1"))["_model"].startswith("Stored")
+    out = _run(_exec_database({"command": "put", "key": "apps/inv/c", "value": 9}, ws, chat="c1"))
+    assert isinstance(out, str) and "not read" in out
+
+
+def test_fields_sent_as_null_count_as_left_out(tmp_path):
+    """A field sent as null raised TypeError or AttributeError."""
+    ws = _ws_user(tmp_path)
+    _run(_exec_database({"command": "put", "key": "notes/a", "value": 1}, ws))
+    assert json.loads(_run(_exec_database({"command": "scan", "prefix": "notes/", "limit": None}, ws))) == \
+        [{"key": "notes/a", "value": 1}]
+    assert _run(_exec_database({"command": "scan", "prefix": None}, ws)).startswith("[")
+    assert _run(_exec_database({"command": "get", "key": None}, ws)).startswith("Error:")
+    assert _run(_exec_database({"command": "scan", "prefix": "notes/", "limit": "lots"}, ws)).startswith("Error:")
+
+
+def test_arabic_comes_back_as_arabic(tmp_path):
+    """Arabic came back as \\u escapes, 3-5x the tokens."""
+    ws = _ws_user(tmp_path)
+    _run(_exec_database({"command": "put", "key": "notes/ar", "value": {"name": "شركة الرياض"}}, ws))
+    assert "شركة الرياض" in _run(_exec_database({"command": "get", "key": "notes/ar"}, ws))
+    assert "شركة الرياض" in _run(_exec_database({"command": "scan", "prefix": "notes/"}, ws))
+
+
+def test_half_an_emoji_stays_escaped_so_the_models_request_can_be_sent(tmp_path):
+    ws = _ws_user(tmp_path)
+    half = json.loads('"cut \\ud83d"')   # what an app writes when it slices an emoji in two
+    _run(_shelf(tmp_path).put("notes/x", half))
+    out = _run(_exec_database({"command": "get", "key": "apps/notes/x"}, ws, chat="c1"))
+    out.encode("utf-8")   # raw, the half pair could not be encoded and the chat's next model call would fail
+    assert json.loads(out) == half
+
+
+def test_scan_of_apps_names_the_apps(tmp_path):
+    """`scan apps/` answered "invalid app: ''"."""
+    ws = _ws_user(tmp_path)
+    for slug in ("payroll", "crm", ".hidden"):
+        (Path(ws.root) / "apps" / slug).mkdir(parents=True)
+    out = _run(_exec_database({"command": "scan", "prefix": "apps/"}, ws))
+    assert out.startswith("Apps in this workspace: crm, payroll.")
+
+
+def test_a_missing_key_is_not_an_error(tmp_path):
+    """A key that isn't there is an answer: as "Error: ..." it counted as a failed call."""
+    out = _run(_exec_database({"command": "get", "key": "memory/index"}, _ws_user(tmp_path)))
+    assert "not found" in out and not out.startswith("Error:")

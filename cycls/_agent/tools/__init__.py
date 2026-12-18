@@ -11,7 +11,7 @@ from . import pdf, skills
 from .agent import TOOL as _AGENT_TOOL
 from ..connectors import approval_key
 from ..logs import log
-from ..state import _exec_database, app_shelf, apps_db
+from ..state import _exec_database, app_shelf, apps_db, db_refusal
 from .. import credentials, delegation, spill, trash
 from ..paths import _TMP_ERROR, MANAGED, _resolve_path, _safe_filename
 # the Design tool lives in cycls/_agent/design; its names are re-exported here
@@ -146,7 +146,8 @@ _DATABASE_TOOL = {
         "- put:    write `value` (any JSON-serializable type) at `key`. On an app's key, put only what you "
         "read with `get` (or `scan`) in this conversation, changed: it is refused if you never read the value, or "
         "if someone changed it in the app since — then `get` it again and apply your change to what is there.\n"
-        "- delete: remove `key`. Trailing slash wipes a namespace (`notes/` removes everything under it).\n"
+        "- delete: remove `key`. Trailing slash wipes a namespace (`notes/` removes everything under it); in an "
+        "app's data only a group below the slug (`apps/<slug>/<group>/`), never the whole app at once.\n"
         "- scan:   list {key, value} pairs whose key starts with `prefix`. "
         "Truncates at `limit` (default 100) so a huge prefix won't blow the context.\n\n"
         "Keys are slash-separated (e.g. `tasks/<id>`). Cannot start with `/` or contain `..`."
@@ -1675,6 +1676,10 @@ def dispatch(block, workspace, timeout, handlers=None, network=False, seen=None,
             if refused := guard.refusal(str(inp.get("command") or ""), workspace.root, ctx.office, ctx.built):
                 log("bash_refused", user=ctx.user, chat_id=ctx.chat_id, command=str(inp.get("command") or "")[:300])
                 return {**step, "ok": False}, asyncio.sleep(0, result=refused)
+        # A database write its own checks would refuse is refused here, before any approval card: the person was
+        # asked to approve deleting a whole app's data, said yes, and then the call was refused anyway.
+        if name == "database" and (refused := db_refusal(inp, workspace)):
+            return {**step, "ok": False}, asyncio.sleep(0, result=refused)
         if card := _gate(name, inp, ctx, step):
             return step, asyncio.sleep(0, result=card)
         return step, entry.run(inp, workspace, timeout=timeout, network=network, ctx=ctx and replace(ctx, call=bid))
