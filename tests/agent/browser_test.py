@@ -23,6 +23,7 @@ def _clear_env(monkeypatch):
     client._REST_SESSIONS.clear()
     from cycls._agent import tools
     tools._BROWSER_ON.clear()
+    tools._SIZED.clear()
 
 
 # ---- configured() gate ----
@@ -272,6 +273,9 @@ class _FakeSession:
     async def evaluate(self, script):
         self.calls.append(("evaluate", script))
         return {"result": "null", "truncated": False}
+
+    async def viewport(self, width, height):
+        self.calls.append(("viewport", width, height))
 
 
 def _use_fake(monkeypatch):
@@ -724,3 +728,39 @@ def test_open_refuses_an_app_so_it_is_never_screenshotted(tmp_path, monkeypatch)
     # a page that is not an app still opens
     (tmp_path / "apps.html").write_text("<h1>x</h1>", encoding="utf-8")
     assert not asyncio.run(_exec_browser({"action": "open", "url": "apps.html"}, _ws(tmp_path))).startswith("Error")
+
+
+def test_open_draws_the_page_at_the_size_asked_then_back_at_a_laptops(tmp_path, monkeypatch):
+    fake, _ = _use_fake(monkeypatch)
+    run = lambda inp: asyncio.run(_exec_browser(inp, _ws(tmp_path), chat_id="c1"))
+    run({"action": "open", "url": "https://x/", "size": "phone"})
+    assert fake.calls[-1] == ("viewport", 390, 844) and fake.calls[-2] == ("goto", "https://x/")
+    run({"action": "open", "url": "https://x/"})
+    assert fake.calls[-1] == ("viewport", 1280, 800)
+    fake.calls.clear()
+    run({"action": "open", "url": "https://x/"})
+    assert fake.calls == [("goto", "https://x/")]
+
+
+def test_a_service_that_cannot_resize_still_opens_the_page(tmp_path, monkeypatch):
+    fake, _ = _use_fake(monkeypatch)
+    async def _no(*a):
+        raise RuntimeError("this browser can't change its screen size yet")
+    monkeypatch.setattr(fake, "viewport", _no)
+    out = asyncio.run(_exec_browser({"action": "open", "url": "https://x/", "size": "phone"}, _ws(tmp_path)))
+    assert out.startswith("[this browser can't change its screen size yet") and '[1] button "Go"' in out
+
+
+def test_rest_viewport_on_an_older_service_is_said_not_retried():
+    posts = []
+
+    class _H:
+        async def post(self, url, headers=None, json=None):
+            posts.append(url)
+            return _FakeResp(404, {"detail": "Not Found"})
+
+    s = client.RestSession("https://svc", "sek", "u1")
+    s._http, s._sid = _H(), "sid-1"
+    with pytest.raises(RuntimeError, match="can't change its screen size"):
+        asyncio.run(s.viewport(390, 844))
+    assert posts == ["https://svc/v1/sessions/sid-1/viewport"]

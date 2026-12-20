@@ -266,6 +266,7 @@ _NATIVE_WEB_SEARCH = {"type": "web_search_20250305", "name": "web_search"}
 # to the model when the service is configured — else it's silently absent, like
 # an unconfigured office-render. The page persists BETWEEN calls in a turn, so
 # the model works step by step; it acts on elements by the number `read` prints.
+_SCREENS = {"phone": (390, 844), "tablet": (820, 1180), "laptop": (1280, 800), "desktop": (1920, 1080)}
 _BROWSER_TOOL = {
     "type": "custom",
     "name": "browser",
@@ -273,10 +274,10 @@ _BROWSER_TOOL = {
         "Drive a REAL web browser for things a plain fetch can't do: pages "
         "behind JavaScript, logins, search boxes, forms, multi-step flows. The "
         "page stays OPEN between calls this turn — work step by step:\n"
-        "- open {url}        go to a web page. A page you made (its workspace .html path) only to look into a "
-        "problem the person reported: it is drawn 1280 wide, wider than their screen, and has no localStorage. "
-        "The browser runs on another machine and gets only that file, so its images must be inlined. Never an "
-        "app (apps/<slug>/)\n"
+        "- open {url,size?}  go to a web page, drawn at a laptop's size unless `size` says phone, tablet or "
+        "desktop. A page you made (its workspace .html path) only to look into a problem the person reported; "
+        "it has no localStorage there. The browser runs on another machine and gets only that file, so its "
+        "images must be inlined. Never an app (apps/<slug>/)\n"
         "- read              get the page text + a NUMBERED list of the "
         "clickable/typable elements\n"
         "- click {ref}       click element number `ref` from the last read\n"
@@ -305,6 +306,7 @@ _BROWSER_TOOL = {
                             "screenshot", "download", "evaluate"],
                    "description": "What to do."},
         "url": {"type": "string", "description": "For `open`: an http(s) URL, or the path of a page you made that the person reported a problem with. For `download`: the full http(s) URL."},
+        "size": {"type": "string", "enum": list(_SCREENS), "description": "For `open`: the screen to draw the page at: phone (390 wide), tablet (820), laptop (1280, the default) or desktop (1920)."},
         "path": {"type": "string", "description": "For `screenshot`: where in the person's files to save it, only to show it to them (e.g. screenshots/home.png)."},
         "ref": {"type": "integer", "description": "For `click`/`type`/`download`: the element number from the last `read`."},
         "text": {"type": "string", "description": "For `type`: the text to enter."},
@@ -1248,6 +1250,7 @@ _WRITE_PAGE = ("() => new Promise((done) => { document.open(); document.write(%s
                "setTimeout(done, 15000); })")
 _PAGE_EXTS = {".html", ".htm", ".svg"}
 _BROWSER_ON: dict = {}   # (subject, chat) → its last `open` was a page the agent made
+_SIZED: set = set()      # sessions drawn at a size other than a laptop's
 
 
 def _workspace_page(url, workspace):
@@ -1295,18 +1298,28 @@ async def _exec_browser(inp, workspace, chat_id=None):
         _BROWSER_ON[(subject, chat_id)] = bool(page)
     own = _BROWSER_ON.get((subject, chat_id), False)
     nav_url = "about:blank" if page else url if action == "open" else None
+    key = (subject, chat_id, own)
     try:
         async with await browser.session(subject, nav_url=nav_url,
                                          chat_id=f"{chat_id or '-'}:page" if own else chat_id) as s:
             if action == "open":
                 if not url:
                     return "Error: `open` needs a `url`."
+                size = inp.get("size") if inp.get("size") in _SCREENS else None
                 if page:
                     await s.goto("about:blank")
                     await s.evaluate(_WRITE_PAGE % json.dumps(page.read_text(encoding="utf-8", errors="replace")))
                 else:
                     await s.goto(url)
-                return await _browser_read(s)
+                note = ""
+                if size or key in _SIZED:
+                    try:
+                        await s.viewport(*_SCREENS[size or "laptop"])
+                        if size and size != "laptop": _SIZED.add(key)
+                        else: _SIZED.discard(key)
+                    except RuntimeError as e:
+                        note = f"[{e}: it is drawn at a laptop's size]\n"
+                return note + await _browser_read(s)
             if action == "read":
                 return await _browser_read(s)
             if action == "click":

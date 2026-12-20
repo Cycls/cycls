@@ -270,6 +270,9 @@ class Session:
         """PNG bytes of the current page."""
         return await self._page.screenshot(full_page=full_page, timeout=_NAV_TIMEOUT)
 
+    async def viewport(self, width, height):
+        await self._page.set_viewport_size({"width": int(width), "height": int(height)})
+
     # ---- DOM snapshot the model drives (act-by-ref) ----
 
     async def snapshot(self, max_text=4000, max_refs=120):
@@ -456,6 +459,14 @@ class RestSession:
 
     async def screenshot(self, full_page=False):
         return (await self._act("/screenshot")).content
+
+    async def viewport(self, width, height):
+        # Not through _act: a service without this route answers 404 too, which is not an expired session.
+        r = await self._http.post(f"{self._base}/v1/sessions/{self._sid}/viewport", headers=self._headers(),
+                                  json={"width": int(width), "height": int(height)})
+        if r.status_code != 200:
+            raise RuntimeError("this browser can't change its screen size yet" if r.status_code == 404
+                               and "no such session" not in r.text else f"browser service {r.status_code}")
 
     async def download(self, ref=None, url=None):
         body = {}

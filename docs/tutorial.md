@@ -374,7 +374,8 @@ BROWSER_URL=https://cycls-browser.cycls.ai   # your deployed browser service
 BROWSER_SECRET=<the shared service secret>
 ```
 
-The model drives one stateful `browser` tool step by step, `open` a url, `read`
+The model drives one stateful `browser` tool step by step, `open` a url (at a phone's, tablet's, laptop's or
+desktop's size), `read`
 it (returns the page text + a numbered list of clickable/typable elements), then
 `click`/`type` by number, `press`, `back`, or `screenshot` (the picture comes back to the
 model; the person sees it only in the model's reply). The page persists between calls in the turn, so logins and forms work.
