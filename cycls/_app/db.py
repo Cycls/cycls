@@ -399,8 +399,10 @@ class DB:
         else:
             await self._store.remove(target)
 
-    async def items(self, *, prefix=None, glob=None, limit=None):
+    async def items(self, *, prefix=None, glob=None, limit=None, where=None):
+        """`where(key)` drops keys before `limit` counts them, so a skipped key never takes a kept one's place."""
         keys = sorted(await self._store.list_keys(prefix=prefix, glob=glob))
+        if where is not None: keys = [k for k in keys if where(k)]
         if limit is not None: keys = keys[:limit]
         gate = asyncio.Semaphore(FETCH_WIDTH)   # a wide prefix is one GET per key
         async def _fetch(k):

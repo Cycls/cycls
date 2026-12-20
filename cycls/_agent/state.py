@@ -1186,12 +1186,50 @@ def _value(v):
     return v
 
 
+def _out(v):
+    """A value as the model reads it: Arabic as Arabic, where `\\u0634` escapes cost it 3-5x the tokens. A value
+    holding half a surrogate pair (an app that cut an emoji in two) stays escaped: the model's request could
+    not be encoded with it, and the chat would fail on every turn after."""
+    s = json.dumps(v, ensure_ascii=False)
+    try:
+        s.encode("utf-8")
+        return s
+    except UnicodeEncodeError:
+        return json.dumps(v)
+
+
+def _whole_app(key):
+    """`apps/<slug>/` — an app's whole shelf, which holds its members' own rows too."""
+    return key.startswith(APPS_ROOT) and key.endswith("/") and key[len(APPS_ROOT):-1].count("/") == 0
+
+
+_WHOLE_APP = ("Error: an app's whole data can't be deleted at once, since it holds its members' own rows too. "
+              "Delete its keys one at a time (each goes to the trash), or a group of them with apps/<slug>/<group>/.")
+
+
+def db_refusal(inp, ws):
+    """What `_exec_database` would refuse a write with before touching anything, or None. The tool's dispatch
+    asks it first, so the person is never shown an approval card for a call that cannot run."""
+    cmd, key = inp.get("command"), inp.get("key")
+    if cmd not in ("put", "delete"):
+        return None
+    key = "" if key is None else str(key)
+    if cmd == "delete" and _whole_app(key):
+        return _WHOLE_APP
+    try:
+        _route(ws, key)
+    except ValueError as e:
+        return f"Error: {e}"
+    return None
+
+
 async def _exec_database(inp, ws, user=None, chat=None):
     """All returns are strings — Anthropic tool_result.content accepts
     str or content-blocks (each with a `type`); raw dicts/lists from JSON
     values would 400. JSON-encode the data ones. `chat` keys what the agent
     has read of an app's data, which its writes are checked against."""
-    cmd, key = inp.get("command"), inp.get("key", "")
+    inp = {k: v for k, v in (inp or {}).items() if v is not None}   # some models send a field they leave out as null
+    cmd, key = inp.get("command"), str(inp.get("key", ""))
     try:
         app_key = key.startswith(APPS_ROOT) and not key.endswith("/")
         if cmd == "get":
@@ -1201,7 +1239,7 @@ async def _exec_database(inp, ws, user=None, chat=None):
             else:
                 v, version = await db.get_gen(k)
                 _saw(ws, chat, key, version)   # "" when absent: a put may then create it
-            return json.dumps(v) if v is not None else f"Error: key {key!r} not found"
+            return _out(v) if v is not None else f"Key {key!r} not found"
         if cmd == "put":
             db, k = _route(ws, key)
             await _may_write_app(ws, user, key)
@@ -1223,6 +1261,8 @@ async def _exec_database(inp, ws, user=None, chat=None):
             await _app_noted(ws, key, chat)
             return _app_changed(key, f"Stored {key!r}", version)
         if cmd == "delete":
+            if _whole_app(key):
+                return _WHOLE_APP
             db, k = _route(ws, key)
             await _may_write_app(ws, user, key)
             if app_key:
@@ -1238,22 +1278,31 @@ async def _exec_database(inp, ws, user=None, chat=None):
             return _app_changed(key, f"Deleted {key!r}" + ("; it is in the trash for 30 days" if app_key else ""),
                                 None, deleted=True)
         if cmd == "scan":
-            prefix = inp.get("prefix", "")
+            prefix = str(inp.get("prefix", ""))
+            if prefix == APPS_ROOT:
+                folder = Path(ws.root) / "apps"
+                names = sorted(p.name for p in folder.iterdir()
+                               if p.is_dir() and not p.name.startswith(".")) if folder.is_dir() else []
+                return (f"Apps in this workspace: {', '.join(names)}. Scan one at a time, with prefix apps/<slug>/."
+                        if names else "No apps in this workspace yet.")
             db, p = _route(ws, prefix, prefix=True)
             app = prefix.startswith(APPS_ROOT)
-            limit = max(1, int(inp.get("limit", 100)))
+            try: limit = max(1, int(inp.get("limit", 100)))
+            except (TypeError, ValueError): return f"Error: limit must be a whole number, got {inp.get('limit')!r}"
             # Versions listed BEFORE the values are read: one older than its value only costs a refused put.
             versions = await db.versions(prefix=p) if app else {}
+            # Members' own rows are skipped before the limit counts: counted, they took shared keys' places and
+            # those keys went missing from a list that said it was whole.
             pairs = [{"key": APPS_ROOT + k if app else k, "value": v}
-                     async for k, v in db.items(prefix=p, limit=limit + 1)
-                     if not (app and k.split("/")[1:2] == [USER_MARK])]
-            for k in versions if app else ():
-                if APPS_ROOT + k in {x["key"] for x in pairs}:
-                    _saw(ws, chat, APPS_ROOT + k, versions[k])
+                     async for k, v in db.items(prefix=p, limit=limit + 1,
+                                                where=(lambda rk: rk.split("/")[1:2] != [USER_MARK]) if app else None)]
             truncated = len(pairs) > limit
             if truncated: pairs = pairs[:limit]
+            for x in pairs if app else ():   # only what the model is shown counts as read; the extra row it never saw
+                if (v := versions.get(x["key"][len(APPS_ROOT):])) is not None:
+                    _saw(ws, chat, x["key"], v)
             if not pairs: return f"No keys with prefix {prefix!r}"
-            result = json.dumps(pairs)
+            result = _out(pairs)
             return f"{result}\n[truncated at {limit}; use a narrower prefix or higher limit]" if truncated else result
         return f"Error: unknown command {cmd!r}"
     except ValueError as e:
