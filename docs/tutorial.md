@@ -376,8 +376,8 @@ BROWSER_SECRET=<the shared service secret>
 
 The model drives one stateful `browser` tool step by step, `open` a url, `read`
 it (returns the page text + a numbered list of clickable/typable elements), then
-`click`/`type` by number, `press`, `back`, or `screenshot` (which renders on the
-canvas). The page persists between calls in the turn, so logins and forms work.
+`click`/`type` by number, `press`, `back`, or `screenshot` (the picture comes back to the
+model; the person sees it only in the model's reply). The page persists between calls in the turn, so logins and forms work.
 Unset the env and the tool isn't offered at all, with no crash, exactly like the
 office fallback.
 

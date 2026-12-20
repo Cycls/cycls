@@ -21,6 +21,8 @@ def _clear_env(monkeypatch):
         monkeypatch.delenv(k, raising=False)
     client._STEEL_SESSIONS.clear()   # module-level session caches — isolate tests
     client._REST_SESSIONS.clear()
+    from cycls._agent import tools
+    tools._BROWSER_ON.clear()
 
 
 # ---- configured() gate ----
@@ -313,7 +315,8 @@ def test_open_a_workspace_page_writes_it_into_a_blank_tab(tmp_path, monkeypatch)
         fake.calls.clear()
         out = asyncio.run(_exec_browser({"action": "open", "url": url}, _ws(tmp_path)))
         assert fake.calls[0] == ("goto", "about:blank") and fake.calls[1][0] == "evaluate"
-        assert json.dumps("<h1>من أنا</h1>") in fake.calls[1][1] and sess.nav_url is None
+        assert json.dumps("<h1>من أنا</h1>") in fake.calls[1][1]
+        assert sess.nav_url == "about:blank" and sess.chat_id == "-:page"
         assert '[1] button "Go"' in out
 
 
@@ -332,17 +335,40 @@ def test_click_and_type_by_ref(tmp_path, monkeypatch):
     assert ("type", 0, "hi") in fake.calls and ("click", 1) in fake.calls
 
 
-def test_screenshot_saves_and_opens_on_canvas(tmp_path, monkeypatch):
+def test_screenshot_comes_back_to_the_model_and_shows_the_person_nothing(tmp_path, monkeypatch):
     _use_fake(monkeypatch)
     out = asyncio.run(_exec_browser({"action": "screenshot"}, _ws(tmp_path)))
-    shots = list((tmp_path / "screenshots").glob("*.png"))
+    assert "_ui" not in out
+    text, picture = out["_model"]
+    assert "shown nothing" in text["text"] and picture["type"] == "image"
+    assert picture["source"]["media_type"] == "image/png"
+    shots = list((tmp_path / ".tmp" / "screenshots").glob("*.png"))
     assert len(shots) == 1 and shots[0].read_bytes().startswith(b"\x89PNG")
-    # model channel: a text ack; ui channel: an open_canvas event for the PNG
-    assert "saved to screenshots/" in out["_model"] and "canvas" in out["_model"]
-    ui = out["_ui"]
-    assert ui["type"] == "ui" and ui["action"] == "open_canvas"
-    assert ui["path"].startswith("screenshots/") and ui["path"].endswith(".png")
-    assert ui["path"].rsplit("/", 1)[-1] == ui["name"]
+    assert not (tmp_path / "screenshots").exists()
+
+
+def test_screenshot_to_show_the_person_goes_where_the_model_says(tmp_path, monkeypatch):
+    _use_fake(monkeypatch)
+    out = asyncio.run(_exec_browser({"action": "screenshot", "path": "screenshots/home"}, _ws(tmp_path)))
+    assert "_ui" not in out and "saved to screenshots/home.png" in out["_model"][0]["text"]
+    assert (tmp_path / "screenshots" / "home.png").read_bytes().startswith(b"\x89PNG")
+    out = asyncio.run(_exec_browser({"action": "screenshot", "path": "../outside.png"}, _ws(tmp_path)))
+    assert isinstance(out, str) and out.startswith("Error")
+
+
+def test_own_page_and_websites_keep_separate_sessions(tmp_path, monkeypatch):
+    _, sess = _use_fake(monkeypatch)
+    (tmp_path / "page.html").write_text("<h1>x</h1>", encoding="utf-8")
+    run = lambda inp: asyncio.run(_exec_browser(inp, _ws(tmp_path), chat_id="c1"))
+    run({"action": "open", "url": "https://my.gov.sa/"})
+    assert (sess.chat_id, sess.nav_url) == ("c1", "https://my.gov.sa/")
+    run({"action": "open", "url": "page.html"})
+    assert (sess.chat_id, sess.nav_url) == ("c1:page", "about:blank")
+    run({"action": "read"})
+    assert (sess.chat_id, sess.nav_url) == ("c1:page", None)
+    run({"action": "open", "url": "https://my.gov.sa/x"})
+    run({"action": "read"})
+    assert sess.chat_id == "c1"
 
 
 def test_action_arg_validation(tmp_path, monkeypatch):

@@ -645,7 +645,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
         setWorkingPaths((ws) => ws.filter((x) => x !== done));
         const app = appsRef.current.find((a) => a.entry === ev.path);
         if (app) openApp(app);
-        // A picture shows in the chat, drawn from the card this event puts there; a click opens it in the panel.
+        // A picture shows in the chat; a click opens it here.
         // A design the agent is making opens live: the person watches it in the editor until the turn ends.
         else if (!IMAGE_FILE.test(ev.path)) openFileInCanvas(ev.path, typeof ev.name === "string" ? ev.name : undefined, isDesignEditor(ev.path) ? { live: true } : undefined);
       } else if (ev.action === "design_command" && typeof ev.path === "string" && typeof ev.script === "string") {

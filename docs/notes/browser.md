@@ -137,15 +137,17 @@ Managed providers also win for anti-bot sites (they bring stealth + proxies).
 - **DOM/text-first, not pixels.** `read` returns the page as text + an indexed
   list of interactive elements (`ref`s), and the model acts by `ref`. This works
   for **text-only models** and is far cheaper in tokens than screenshot-loops.
-  `screenshot` is for humans (renders on the canvas) and vision models.
+  `screenshot` comes back to a vision model as a picture; the person is shown nothing unless the
+  model saves it in their files (`path`) and puts it in its reply.
 - **State lives in the remote page.** Executors are stateless per call; the open
   page/DOM/cookies persist in the remote browser (or the Steel session) between
   the connect→act→disconnect cycles, and `ref`s are re-resolved by re-snapshotting
   each action. So a login/search/fill flow works step by step within a turn.
-- **Streaming**: each action emits a `step` event; `screenshot` uses the
-  two-channel `{"_model","_ui"}` result — the model gets a text ack, the client
-  gets an `open_canvas` event; the chat shows the PNG, and a click opens it in the side panel
-  (the same path office files use).
+- **Streaming**: each action emits a `step` event; `screenshot` returns its PNG
+  to the model (text + an image block), kept in `.tmp/screenshots/` or at `path`.
+- **A page the agent made** (`open` with a workspace .html path) is written into a
+  blank tab, in its own session made with `about:blank`, so the service skips the
+  proxy (web fonts failed there).
 
 ## Pieces & files
 

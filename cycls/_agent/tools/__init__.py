@@ -273,16 +273,18 @@ _BROWSER_TOOL = {
         "Drive a REAL web browser for things a plain fetch can't do: pages "
         "behind JavaScript, logins, search boxes, forms, multi-step flows. The "
         "page stays OPEN between calls this turn — work step by step:\n"
-        "- open {url}        go to a page; or a workspace .html file by its path (e.g. deck.html), to see a page you "
-        "wrote. The browser runs on another machine and gets only that file, so its images must be inlined, and "
-        "file:// or localhost addresses never reach it. Not an app (apps/<slug>/): it runs only beside the chat\n"
+        "- open {url}        go to a web page. A page you made (its workspace .html path) only to look into a "
+        "problem the person reported: it is drawn 1280 wide, wider than their screen, and has no localStorage. "
+        "The browser runs on another machine and gets only that file, so its images must be inlined. Never an "
+        "app (apps/<slug>/)\n"
         "- read              get the page text + a NUMBERED list of the "
         "clickable/typable elements\n"
         "- click {ref}       click element number `ref` from the last read\n"
         "- type {ref,text}   type text into element `ref`\n"
         "- press {key}       press a key, e.g. 'Enter'\n"
         "- back              go back\n"
-        "- screenshot        save a PNG of the page into the workspace\n"
+        "- screenshot {path?} a picture of the page, for you: nothing is shown to the person. To show them a "
+        "page, give `path` in their files (e.g. screenshots/home.png) and put it in your reply as an image\n"
         "- download {ref|url} save a file the page offers into the workspace — "
         "a download button/link `ref` (from the last read), or a direct file "
         "`url` (uses the page's session, so files behind a login work); then "
@@ -302,7 +304,8 @@ _BROWSER_TOOL = {
                    "enum": ["open", "read", "click", "type", "press", "back",
                             "screenshot", "download", "evaluate"],
                    "description": "What to do."},
-        "url": {"type": "string", "description": "For `open`: an http(s) URL, or a workspace .html file's path. For `download`: the full http(s) URL."},
+        "url": {"type": "string", "description": "For `open`: an http(s) URL, or the path of a page you made that the person reported a problem with. For `download`: the full http(s) URL."},
+        "path": {"type": "string", "description": "For `screenshot`: where in the person's files to save it, only to show it to them (e.g. screenshots/home.png)."},
         "ref": {"type": "integer", "description": "For `click`/`type`/`download`: the element number from the last `read`."},
         "text": {"type": "string", "description": "For `type`: the text to enter."},
         "key": {"type": "string", "description": "For `press`: the key, e.g. 'Enter'."},
@@ -1244,6 +1247,7 @@ _WRITE_PAGE = ("() => new Promise((done) => { document.open(); document.write(%s
                "if (document.readyState === 'complete') return done(); addEventListener('load', () => done()); "
                "setTimeout(done, 15000); })")
 _PAGE_EXTS = {".html", ".htm", ".svg"}
+_BROWSER_ON: dict = {}   # (subject, chat) → its last `open` was a page the agent made
 
 
 def _workspace_page(url, workspace):
@@ -1252,8 +1256,8 @@ def _workspace_page(url, workspace):
     if url.startswith(("http://", "https://")):
         host = (url.split("//", 1)[1].split("/", 1)[0].rsplit("@", 1)[-1].split(":", 1)[0]).strip("[]")
         if host not in ("localhost", "127.0.0.1", "0.0.0.0", "::1"): return None
-        return ("Error: the browser runs on another machine and cannot reach this sandbox. To see a page you "
-                "wrote, open it by its workspace path, e.g. deck.html.")
+        return ("Error: the browser runs on another machine and cannot reach this sandbox. A page you made "
+                "opens by its workspace path, e.g. deck.html.")
     raw = url.removeprefix("file://")
     try: path = _resolve_path(raw, workspace.root)
     except ValueError as e: return f"Error: {e}"
@@ -1286,9 +1290,14 @@ async def _exec_browser(inp, workspace, chat_id=None):
     url = str(inp.get("url") or "")
     page = _workspace_page(url, workspace) if action == "open" and url else None
     if isinstance(page, str): return page
-    nav_url = url if action == "open" and not page else None
+    # A page the agent made gets its own session, made with "about:blank" so the service skips the proxy (web fonts failed there).
+    if action == "open" and url:
+        _BROWSER_ON[(subject, chat_id)] = bool(page)
+    own = _BROWSER_ON.get((subject, chat_id), False)
+    nav_url = "about:blank" if page else url if action == "open" else None
     try:
-        async with await browser.session(subject, nav_url=nav_url, chat_id=chat_id) as s:
+        async with await browser.session(subject, nav_url=nav_url,
+                                         chat_id=f"{chat_id or '-'}:page" if own else chat_id) as s:
             if action == "open":
                 if not url:
                     return "Error: `open` needs a `url`."
@@ -1317,18 +1326,19 @@ async def _exec_browser(inp, workspace, chat_id=None):
                 await s.back()
                 return await _browser_read(s)
             if action == "screenshot":
+                want = str(inp.get("path") or "").strip()
+                try: dst = _resolve_path(want, workspace.root).with_suffix(".png") if want else None
+                except ValueError as e: return f"Error: {e}"
                 png = await s.screenshot(full_page=bool(inp.get("full_page")))
-                info = await s.info()
-                rel = f"screenshots/{uuid.uuid4().hex[:12]}.png"
-                dst = pathlib.Path(workspace.root) / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst = dst or pathlib.Path(workspace.root) / spill.DIR / "screenshots" / f"{uuid.uuid4().hex[:12]}.png"
+                await asyncio.to_thread(dst.parent.mkdir, parents=True, exist_ok=True)
                 await asyncio.to_thread(dst.write_bytes, png)
-                name = rel.rsplit("/", 1)[-1]
-                # Two channels: the model reads the ack; the client opens the PNG
-                # on the canvas (same open_canvas event the Canvas tool uses).
-                return {"_model": f"Screenshot of {info['url']} saved to {rel} "
-                                  f"({len(png) // 1024} KB) and opened on the canvas.",
-                        "_ui": {"type": "ui", "action": "open_canvas", "path": rel, "name": name}}
+                rel = dst.resolve().relative_to(pathlib.Path(workspace.root).resolve()).as_posix()
+                said = (f"Screenshot saved to {rel}. The person sees it only if you put it in your reply as an image."
+                        if want else "Screenshot, for you; the person is shown nothing.")
+                return {"_model": [{"type": "text", "text": said},
+                                   {"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                                "data": base64.b64encode(png).decode()}}]}
             if action == "download":
                 ref, url = inp.get("ref"), inp.get("url")
                 if ref is None and not url:
