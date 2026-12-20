@@ -76,8 +76,8 @@ _BASH_TOOL = {
         "Execute a shell command in the workspace sandbox.\n\n"
         "Usage:\n"
         "- Working directory is /workspace. Never prefix commands with `cd /workspace`.\n"
-        "- Scratch goes in `.tmp/`: downloads, intermediate data, pictures you make to check your work "
-        "(then `read` them there), anything the user should not see in their files — it is hidden and cleaned up. Files the user "
+        "- Scratch goes in `.tmp/`: downloads, intermediate data, anything the user should not see in their files — it "
+        "is hidden and cleaned up. Files the user "
         "keeps go in the workspace root. Never /tmp: every command gets its own, gone when it exits.\n"
         "- Installed: python-docx, openpyxl, python-pptx, pymupdf, pdfplumber, pypdf, weasyprint, pillow, pillow-heif, "
         "numpy, pandas, resvg_py (SVG to PNG: `svg_to_bytes(svg_string=...)`), arabic-reshaper, python-bidi, hijridate, "
@@ -1134,6 +1134,18 @@ async def _exec_build_app(inp, ws):
     return out
 
 
+_EDIT_LOCKS = {}
+
+
+async def _edit_in_turn(inp, root):
+    # Edits to one file sent in the same step run one after another: in parallel, each read the file before the
+    # others wrote it, and changes were lost while each answered "Replaced".
+    try: key = (id(asyncio.get_running_loop()), str(_resolve_path(inp.get("path", ""), root)))
+    except ValueError: return await asyncio.to_thread(_exec_edit, inp, root)
+    async with _EDIT_LOCKS.setdefault(key, asyncio.Lock()):
+        return await asyncio.to_thread(_exec_edit, inp, root)
+
+
 def _exec_edit(inp, workspace):
     # Echo the model's own relative path back — resolved paths leak the
     # tenant dir and the model reuses them verbatim (e.g. in canvas calls).
@@ -1412,7 +1424,7 @@ _TOOLS = {
                        lambda inp: {"tool_name": "Bash", "step": inp.get("description") or inp.get("command", "")}),
     "read":       Tool(lambda inp, ws, ctx=None, **_: _read_noted(inp, ws, ctx),
                        lambda inp: {"tool_name": "Reading", "step": inp.get("path", "")}),
-    "edit":       Tool(lambda inp, ws, **_: asyncio.to_thread(_exec_edit, inp, ws.root),
+    "edit":       Tool(lambda inp, ws, **_: _edit_in_turn(inp, ws.root),
                        lambda inp: {"tool_name": "Editing", "step": inp.get("path", "")}),
     "database":   Tool(lambda inp, ws, ctx=None, **_: _exec_database(inp, ws, getattr(ctx, "user", None),
                                                                      getattr(ctx, "chat_id", None)),

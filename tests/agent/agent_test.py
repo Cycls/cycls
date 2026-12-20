@@ -593,6 +593,24 @@ def test_exec_edit_str_replace(tmp_path):
     assert (ws / "f.txt").read_text() == "goodbye world"
 
 
+def test_edits_to_one_file_in_one_step_all_land(tmp_path):
+    from cycls._agent.tools import _TOOLS
+    ws = types.SimpleNamespace(root=str(tmp_path))
+    (tmp_path / "page.html").write_text("\n".join(f"MARK{i}:old" + "x" * 60000 for i in range(6)))
+
+    async def step():
+        calls = [_TOOLS["edit"].run({"path": "page.html", "command": "str_replace", "old_str": f"MARK{i}:old",
+                                     "new_str": f"MARK{i}:NEW"}, ws) for i in range(6)]
+        return await asyncio.gather(*[asyncio.create_task(c) for c in calls])
+
+    for _ in range(5):
+        out = asyncio.run(step())
+        assert all(o.startswith("Replaced") for o in out)
+        text = (tmp_path / "page.html").read_text()
+        assert all(f"MARK{i}:NEW" in text for i in range(6))
+        (tmp_path / "page.html").write_text(text.replace(":NEW", ":old"))
+
+
 def test_exec_edit_create(tmp_path):
     ws = tmp_path / "workspace"
     ws.mkdir()
