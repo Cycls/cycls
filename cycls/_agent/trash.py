@@ -63,7 +63,8 @@ def trash_path(ws, rel, by="user", reason="delete"):
 
 
 def trash_row(ws, key, value, by="agent"):
-    """An app's row the agent deleted, kept as an entry of its own: `kind: "row"`, its key as `path`."""
+    """An app's row the agent deleted, kept as an entry of its own: `kind: "row"`, its key as `path`. A group of rows
+    (`apps/<slug>/<group>/`) is one entry too: its `path` ends in `/` and `value` holds the rows by key."""
     tid = new_id()
     entry = _root(ws) / tid
     entry.mkdir(parents=True)

@@ -1272,15 +1272,21 @@ def files_router(cycls_app, ws_dep, user_dep, volume, base):
 
     @r.post("/trash/{tid}/restore")
     async def restore_trash(tid: str, ws: Workspace = ws_dep, user: Any = user_dep):
-        if row := await asyncio.to_thread(trash.take_row, ws.root, tid):   # an app's row the agent deleted
+        if row := await asyncio.to_thread(trash.take_row, ws.root, tid):   # an app's row the agent deleted, or a group of them
             meta, value = row
-            db, k = state._route(ws, meta["path"])
+            rows = value if meta["path"].endswith("/") else {meta["path"]: value}
+
+            async def back(key, v):   # never over a newer value: a row saved since keeps it
+                db, k = state._route(ws, key)
+                try: await db.put(k, v, meta=state.app_stamp(ws), create=True)
+                except Conflict: return False
+                return True
             try:
                 await state._may_write_app(ws, user, meta["path"])
-                await db.put(k, value, meta=state.app_stamp(ws), create=True)   # never over a newer value
+                put = await asyncio.gather(*(back(k, v) for k, v in rows.items()))
             except ValueError as e:
                 raise HTTPException(status_code=403, detail=str(e))
-            except Conflict:
+            if not any(put):
                 raise HTTPException(status_code=409, detail="Something new was saved there since, so this was not put back")
             await asyncio.to_thread(trash.purge, ws.root, tid)
             return {"ok": True, "path": meta["path"]}

@@ -669,6 +669,29 @@ def test_an_app_row_the_agent_deletes_waits_in_the_trash(tmp_path):
         ["write", "destructive", "destructive"]
 
 
+def test_a_group_of_app_rows_the_agent_deletes_waits_in_the_trash_as_one_entry(tmp_path):
+    """A group (apps/<slug>/<group>/) went for good: its rows now wait in the trash together and come back together,
+    each never over something saved since."""
+    from cycls._agent.tools import _exec_database
+    from cycls._app.db import workspace as _workspace
+    client = _client(tmp_path)
+    ws = _workspace("org_1:user_1", tmp_path, base=f"file://{tmp_path}", ws="u-user_1")
+    delete = lambda key: asyncio.run(_exec_database({"command": "delete", "key": key}, ws))
+    for k, title in (("open/a", "Call"), ("open/b", "Email"), ("done/c", "Ship")):
+        client.put(f"/apps/tasks/data/{k}", json={"title": title})
+    assert delete("apps/tasks/open/")["_model"] == "Deleted 'apps/tasks/open/' (2 rows); they are in the trash for 30 days"
+    assert client.get("/apps/tasks/data/open/a").status_code == 404
+    assert client.get("/apps/tasks/data/done/c").json()["value"] == {"title": "Ship"}   # another group stays
+    (row,) = client.get("/trash").json()
+    assert (row["kind"], row["path"], row["by"]) == ("row", "apps/tasks/open/", "agent")
+    client.put("/apps/tasks/data/open/b", json={"title": "A new one"})
+    assert client.post(f"/trash/{row['id']}/restore").json()["path"] == "apps/tasks/open/"
+    assert client.get("/apps/tasks/data/open/a").json()["value"] == {"title": "Call"}
+    assert client.get("/apps/tasks/data/open/b").json()["value"] == {"title": "A new one"}   # saved since: kept
+    assert client.get("/trash").json() == []
+    assert delete("apps/tasks/none/") == "No keys with prefix 'apps/tasks/none/'" and client.get("/trash").json() == []
+
+
 def test_app_delete_and_purge_are_admin_only(tmp_path):
     client = _client(tmp_path)
     ws_id = _mk_team(client)

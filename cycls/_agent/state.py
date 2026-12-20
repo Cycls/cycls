@@ -1204,7 +1204,7 @@ def _whole_app(key):
 
 
 _WHOLE_APP = ("Error: an app's whole data can't be deleted at once, since it holds its members' own rows too. "
-              "Delete its keys one at a time (each goes to the trash), or a group of them with apps/<slug>/<group>/.")
+              "Delete its keys one at a time, or a group of them with apps/<slug>/<group>/: both go to the trash.")
 
 
 def db_refusal(inp, ws):
@@ -1265,6 +1265,7 @@ async def _exec_database(inp, ws, user=None, chat=None):
                 return _WHOLE_APP
             db, k = _route(ws, key)
             await _may_write_app(ws, user, key)
+            rows = None
             if app_key:
                 seen, now = _READ.get(_read_key(ws, chat, key)), (await db.get_gen(k))[1]
                 if now and seen != now:
@@ -1272,10 +1273,16 @@ async def _exec_database(inp, ws, user=None, chat=None):
                 _saw(ws, chat, key, None)
                 if (v := await db.get(k)) is not None:   # kept in the trash first, so this delete asks no one (tools.risk)
                     await asyncio.to_thread(trash.trash_row, ws.root, key, v)
-            await db.delete(k)
+            elif key.startswith(APPS_ROOT):   # a group of an app's rows: one trash entry holds them all
+                if not (rows := {rk: v async for rk, v in db.items(prefix=k)}):
+                    return f"No keys with prefix {key!r}"
+                await asyncio.to_thread(trash.trash_row, ws.root, key, {APPS_ROOT + rk: v for rk, v in rows.items()})
+            if rows: await asyncio.gather(*(db.delete(rk) for rk in rows))   # only what the trash holds: a row added since stays
+            else: await db.delete(k)
             if key.startswith(APPS_ROOT):
                 await _app_noted(ws, key, chat)
-            return _app_changed(key, f"Deleted {key!r}" + ("; it is in the trash for 30 days" if app_key else ""),
+            said = f" ({len(rows)} rows); they are" if rows else "; it is" if app_key else ""
+            return _app_changed(key, f"Deleted {key!r}" + (f"{said} in the trash for 30 days" if said else ""),
                                 None, deleted=True)
         if cmd == "scan":
             prefix = str(inp.get("prefix", ""))
