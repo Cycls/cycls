@@ -191,19 +191,14 @@ _CANVAS_TOOL = {
     "type": "custom",
     "name": "canvas",
     "description": (
-        "Show a FINISHED deliverable to the user in the canvas viewer (a side "
-        "panel). Renders markdown, HTML, PDF, images, audio/video, code/text, CSV, "
-        "Excel (xlsx/xls/ods), and 3D models (glb/gltf); other types offer a download.\n\n"
-        "Use ONLY for a final artifact the user is actually expecting to view — the "
-        "report, document, dashboard, sheet, or chart they asked you to produce, "
-        "and only once it is complete.\n"
-        "It shows YOU nothing, and the person sees every call in the chat: to check your own work, "
-        "`read` the file (a picture, or a PDF's pages, comes back to you).\n"
-        "Do NOT open transient or intermediate files: scripts you run, scratch or "
-        "work-in-progress notes, intermediate/partial markdown, helper or config "
-        "files, pictures made to check your work, or anything you are still editing. When unsure, don't open it.\n"
-        "Once per reply, after the deliverable is ready; link any other file in the reply. Give the "
-        "workspace-relative path."
+        "Show a FINISHED file to the person in the canvas (a side panel). Renders markdown, HTML, PDF, "
+        "images, audio/video, code/text, CSV, Excel (xlsx/xls/ods) and 3D models (glb/gltf); other types "
+        "offer a download.\n\n"
+        "Call it once, when a deliverable you made is complete. A file that is open updates by itself after "
+        "your edits. `docs`, `sheets` and `design` open a file on the canvas when they create it: don't call "
+        "`canvas` after them, except to show an existing file of theirs that this chat hasn't opened yet.\n"
+        "Never for scratch: scripts, notes, drafts, helper or config files, or anything you are still "
+        "editing. Give the workspace-relative path; link any other file in your reply."
     ),
     "input_schema": {"type": "object", "properties": {
         "path": {"type": "string", "description": "Relative path of the file to display (e.g. report.xlsx)."},

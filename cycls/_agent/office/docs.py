@@ -299,7 +299,7 @@ async def exec_docs(inp, workspace, ctx=None):
                 await write_fig(root, rel, result["bytes"], base="", by="agent", reason="agent", intent=inp.get("intent"))
             except Stale:
                 return _err(f"{rel} appeared while it was being created: read it, then edit.")
-            return {"_model": f"Created {rel}.\n{result['report']}".strip(),
+            return {"_model": f"Created {rel}; it is open on the canvas.\n{result['report']}".strip(),
                     "_ui": {"type": "ui", "action": "open_canvas", "path": rel}}
 
         # edit

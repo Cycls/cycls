@@ -191,7 +191,7 @@ def test_create_makes_a_new_document_from_markdown_and_opens_it(monkeypatch, tmp
     out = _run({"action": "create", "path": "new/notes.docx", "ops": [], "content": "# Notes\n- one", "rtl": False}, _ws(tmp_path))
     assert seen[0]["create"] == {"content": "# Notes\n- one", "rtl": False}
     assert (tmp_path / "new" / "notes.docx").read_bytes() == PATCHED
-    assert out["_model"].startswith("Created new/notes.docx.\nnotes.docx — 3 paragraphs")
+    assert out["_model"].startswith("Created new/notes.docx; it is open on the canvas.\nnotes.docx — 3 paragraphs")
     assert out["_ui"] == {"type": "ui", "action": "open_canvas", "path": "new/notes.docx"}
     assert "already exists" in _run({"action": "create", "path": "new/notes.docx", "ops": [], "content": "x"}, _ws(tmp_path))
     assert "needs `content`" in _run({"action": "create", "path": "new/other.docx", "ops": []}, _ws(tmp_path))

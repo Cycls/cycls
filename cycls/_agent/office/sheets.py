@@ -425,7 +425,7 @@ async def exec_sheets(inp, workspace, ctx=None):
                 await write_fig(root, rel, result["bytes"], base="", by="agent", reason="agent", intent=inp.get("intent"))
             except Stale:
                 return _err(f"{rel} appeared while it was being created: read it, then edit.")
-            ack = f"Created {rel}.\n{said}{result['report']}".strip()
+            ack = f"Created {rel}; it is open on the canvas.\n{said}{result['report']}".strip()
             return {"_model": ack, "_ui": {"type": "ui", "action": "open_canvas", "path": rel}}
 
         # edit

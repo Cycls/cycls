@@ -144,8 +144,8 @@ Managed providers also win for anti-bot sites (they bring stealth + proxies).
   each action. So a login/search/fill flow works step by step within a turn.
 - **Streaming**: each action emits a `step` event; `screenshot` uses the
   two-channel `{"_model","_ui"}` result — the model gets a text ack, the client
-  gets an `open_canvas` event that renders the PNG in the side panel (the same
-  path office files use — no FE change).
+  gets an `open_canvas` event; the chat shows the PNG, and a click opens it in the side panel
+  (the same path office files use).
 
 ## Pieces & files
 

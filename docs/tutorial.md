@@ -200,7 +200,7 @@ Supported actions:
 | Action | Fields | Behavior |
 |--------|--------|----------|
 | `open_plan_modal` |, | Opens the pricing modal. FE auto-picks `user` vs `organization` based on the active Clerk org. |
-| `open_canvas` | `path`, `name?` | Opens a workspace file in the canvas viewer. An `apps/<slug>/index.html` path opens under its manifest name and icon. |
+| `open_canvas` | `path`, `name?` | Opens a workspace file in the canvas viewer; a picture shows in the chat instead, and a click opens it there. An `apps/<slug>/index.html` path opens under its manifest name and icon. |
 | `suggest` | `text` | One follow-up chip above the composer; click sends it, `↑` in an empty composer edits it. Users switch the chips off in Settings. |
 | `ask` | `questions` | A question card above the composer (up to 3 questions, each with `options` and optional `header`/`multi_select`). Answers arrive as the next user message; the options are shortcuts, not a gate, and typing any reply answers too. Users switch the card off in Settings. |
 
