@@ -447,6 +447,8 @@ async def relay(o, ws, path, *, method="GET", headers=None, body=None, timeout=3
     import httpx2
     if not o.api:
         return 400, b'{"error":"this connector has no API base"}', "application/json"
+    if o.api_allows and not o.api_allows(str(method or "GET").upper(), str(path or "").lstrip("/")):
+        return 403, b'{"error":"this connector does not allow that path"}', "application/json"
     if not (token := await o.bearer(ws)):
         return 401, b'{"error":"not connected"}', "application/json"
     path = str(path or "")
@@ -519,7 +521,8 @@ class Connector:
 
     def __init__(self, name, *, scope="user", description=None, icon=None, prompts=(), developer=None, category=None,
                  website=None, title=None, about=None, use_cases=(), skills=(), privacy=None, terms=None, docs=None,
-                 api=None, api_headers=None, relay=True, auth="bearer", auth_name=None, relay_mode="allow"):
+                 api=None, api_headers=None, relay=True, auth="bearer", auth_name=None, relay_mode="allow",
+                 api_allows=None):
         if scope not in ("user", "workspace", "either"):
             raise ValueError(f'scope must be "user", "workspace" or "either"; got {scope!r}')
         if auth not in self.AUTH:
@@ -534,6 +537,7 @@ class Connector:
         self.relay = relay   # False for a fixed app whose console we would rather not touch — it keeps its own callback
         self.api = str(api).rstrip("/") if api else None   # REST base an app may reach through the relay
         self.api_headers = dict(api_headers or {})          # fixed headers that base requires, e.g. Notion-Version
+        self.api_allows = api_allows   # fn(method, path with query) -> bool: what the relay may send under `api`; None, anything
         self.name, self.scope = name, scope
         self.description, self.icon, self.prompts = description, icon, list(prompts)   # the directory card and detail page
         self.developer, self.category, self.website = developer, category, website

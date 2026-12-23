@@ -633,6 +633,25 @@ def test_the_relay_says_not_connected_rather_than_calling_anonymously(key, tmp_p
     assert asyncio.run(c.relay(c.Key("nope"), ws, "/api/x"))[0] == 400   # no api base declared
 
 
+def test_a_connector_can_limit_what_is_sent_under_its_api(key, tmp_path):
+    """One hook, asked with the method and the path as it will be sent, before the grant is even read."""
+    import sys
+    asked, got = [], {}
+    def allows(method, path):
+        asked.append((method, path))
+        return path.startswith("api/")
+    o, ws = c.Key("svc", api="https://svc.dev", api_allows=allows), _relay_ws(tmp_path)
+    with patch.dict(sys.modules, {"httpx2": _fake_httpx(got)}):
+        assert asyncio.run(c.relay(o, ws, "/admin?x=1", method="post"))[0] == 403   # not connected: still 403
+        asyncio.run(credentials.put(ws, "svc", {"key": "k"}))
+        assert asyncio.run(c.relay(o, ws, "/admin"))[0] == 403 and not got
+        assert asyncio.run(c.relay(o, ws, "/api/x?y=1"))[0] == 200
+        _, call, _, _ = c.api_tool(o)   # the model's tool takes the same road
+        assert "403" in asyncio.run(call({"path": "admin"}, SimpleNamespace(workspace=ws)))
+    assert got["url"] == "https://svc.dev/api/x?y=1"
+    assert asked == [("POST", "admin?x=1"), ("GET", "admin"), ("GET", "api/x?y=1"), ("GET", "admin")]
+
+
 def test_an_api_base_must_be_https():
     with pytest.raises(ValueError):
         c.Key("posthog", api="http://us.posthog.com")
@@ -877,6 +896,16 @@ def test_the_fetch_route_carries_an_apps_call_to_the_relay(key, tmp_path):
     assert r.status_code == 200 and r.json() == {"ok": True}
     assert got["url"] == "https://us.posthog.com/api/projects/1/"
     assert got["headers"]["Authorization"] == "Bearer phx_live"
+
+
+def test_an_apps_call_meets_the_connectors_path_limit(key, tmp_path):
+    got = {}
+    o = c.Key("posthog", api="https://us.posthog.com", api_allows=lambda method, path: path.startswith("api/"))
+    client, _, fake = _relay_app(tmp_path, o, got)
+    with fake:
+        for path in ("admin", "api%2f..%2fadmin"):
+            assert client.get(f"/connectors/posthog/fetch/{path}").status_code in (400, 403) and not got
+        assert client.get("/connectors/posthog/fetch/api/x").status_code == 200
 
 
 def test_a_person_can_shut_their_apps_out_of_a_connector(key, tmp_path):
