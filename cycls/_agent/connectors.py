@@ -452,7 +452,8 @@ async def relay(o, ws, path, *, method="GET", headers=None, body=None, timeout=3
     if not (token := await o.bearer(ws)):
         return 401, b'{"error":"not connected"}', "application/json"
     path = str(path or "")
-    if ".." in path or "\\" in path or "\0" in path or "://" in path or path.startswith("//"):
+    route = path.split("?", 1)[0]   # only this part can climb or name a host: a query value may hold `..` or a url
+    if ".." in route or "\\" in route or "\0" in path or "://" in route or route.startswith("//"):
         return 400, b'{"error":"bad path"}', "application/json"
     url = f"{o.api}/{path.lstrip('/')}"
     if not url.startswith(o.api + "/") or urlparse(url).netloc != urlparse(o.api).netloc:

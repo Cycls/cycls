@@ -2735,8 +2735,11 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
             raise HTTPException(status_code=403, detail="Apps may only read through this connector")
         if not _relay_budget(ws.subject, name):
             raise HTTPException(status_code=429, detail="Too many connector calls from this app")
+        # the query goes on as the app wrote it (filters, paging, dates); the log below keeps to the path
+        query = request.url.query
+        target = f"{path}{'&' if '?' in path else '?'}{query}" if query else path
         status, body, ctype = await oauth.relay(
-            o, ws, path, method=request.method, headers=dict(request.headers),
+            o, ws, target, method=request.method, headers=dict(request.headers),
             body=await request.body() if request.method != "GET" else None)
         log("relay", user=getattr(ws, "subject", None), connector=name, method=request.method,
             path=path[:200], status=status, bytes=len(body or b""))

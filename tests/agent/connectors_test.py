@@ -4,6 +4,7 @@ import asyncio, sys, time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
+import httpx
 import pytest
 import cycls
 from cycls._agent import connectors as c, credentials
@@ -906,6 +907,60 @@ def test_an_apps_call_meets_the_connectors_path_limit(key, tmp_path):
         for path in ("admin", "api%2f..%2fadmin"):
             assert client.get(f"/connectors/posthog/fetch/{path}").status_code in (400, 403) and not got
         assert client.get("/connectors/posthog/fetch/api/x").status_code == 200
+
+
+_QUERIES = [
+    "me/messages?$top=5&$skip=10&$filter=isRead%20eq%20false&$orderby=receivedDateTime%20desc",
+    "me/messages?$skiptoken=a%3D%3D&$count=true",
+    "me/calendarView?startDateTime=2027-01-01T00:00:00Z&endDateTime=2027-01-02T00:00:00Z",
+    "me/drive/root/children?$select=id,name&$top=20&$skiptoken=x",
+    "me/messages?$expand=attachments($select=name)",
+    "me/messages?%24top=5&$search=%22a..b%22",
+    "me/messages?$filter=webLink%20eq%20'https://x/y'&next=//a\\b&again=1&again=2",
+    "me/messages?q=%2e%2e%2F%23%26",
+    "me/messages",
+]
+
+
+@pytest.mark.parametrize("target", _QUERIES)
+def test_an_apps_query_string_reaches_the_api_as_written(key, tmp_path, target):
+    got = {}
+    client, _, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
+    with fake:
+        assert client.get(f"/connectors/posthog/fetch/{target}").status_code == 200
+    sent = httpx.URL(got["url"])   # what the client library puts on the wire
+    assert sent.raw_path.decode() == str(httpx.URL(f"https://us.posthog.com/{target}").raw_path.decode())
+    assert got["url"].count("?") == ("?" in target)
+
+
+def test_an_empty_query_adds_nothing_and_an_encoded_one_is_joined_not_repeated(key, tmp_path):
+    got = {}
+    client, _, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
+    with fake:
+        client.get("/connectors/posthog/fetch/api/x?")
+        assert got["url"] == "https://us.posthog.com/api/x"
+        client.get("/connectors/posthog/fetch/api/x%3Fa=1?b=2")   # a `?` already in the path
+        assert got["url"] == "https://us.posthog.com/api/x?a=1&b=2"
+
+
+def test_the_path_limit_is_asked_about_the_query_too(key, tmp_path):
+    """The policy sees exactly what would be sent, so a query cannot slip past it."""
+    def allows(method, path):
+        route, _, query = path.partition("?")
+        return route.startswith("me/") and all(
+            v == "attachments" for k, v in parse_qs(query).items() if k.lower().lstrip("$") == "expand" for v in v)
+
+    got = {}
+    client, _, fake = _relay_app(tmp_path, c.Key("posthog", api="https://graph.example", api_allows=allows), got)
+    with fake:
+        for target in ("me/x?$expand=drive", "me/x?%24expand=drive", "me/x?%24%65xpand=%64rive",
+                       "me/x?$expand=attachments&$expand=drive", "me/x%3F$expand=attachments?$expand=drive",
+                       "drive?a=me/", "me%2f..%2fdrive?$expand=attachments", "me/..%2F..?x=1"):
+            got.clear()
+            assert client.get(f"/connectors/posthog/fetch/{target}").status_code in (400, 403, 404), target
+            assert not got, target
+        for target in ("me/x?%24expand=attachments", "me/x?$top=1"):
+            assert client.get(f"/connectors/posthog/fetch/{target}").status_code == 200, target
 
 
 def test_a_person_can_shut_their_apps_out_of_a_connector(key, tmp_path):
