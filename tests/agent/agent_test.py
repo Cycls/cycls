@@ -1816,6 +1816,20 @@ def test_agent_md_injected_into_system(agent_env):
     assert "Answer in pirate speak." in _system_text(captured)
 
 
+def test_base_false_sends_the_agents_prompt_alone(agent_env):
+    from cycls._agent.harness.prompts import DEFAULT_SYSTEM
+    ws, ctx = agent_env
+    captured, stream = _capture_stream(_make_response([_text_block()]))
+    mock_client = MagicMock()
+    mock_client.messages.stream = stream
+
+    with _mock_anthropic(mock_client):
+        asyncio.run(_drain(_run(context=ctx, system="Only mine.", base=False)))
+
+    assert "Only mine." in _system_text(captured)
+    assert DEFAULT_SYSTEM[:40] not in _system_text(captured)
+
+
 def test_agent_md_lowercase_fallback(agent_env):
     """Users write agent.md as often as AGENT.md — the loader tolerates it
     (prod filesystems are case-sensitive)."""

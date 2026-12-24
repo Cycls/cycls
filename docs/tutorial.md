@@ -613,7 +613,7 @@ async for ev in llm.run(context=context):
 | Method | Purpose |
 |---|---|
 | `.model(str)` | `provider/model` string: `anthropic/...`, `openai/...`, `groq/...`, etc. |
-| `.system(str)` | System prompt |
+| `.system(str, base=True)` | System prompt, after the harness's own; `base=False` uses it alone |
 | `.tools(list)` | Custom tool JSON schemas |
 | `.defer(name, tools, about=)` | Custom tools kept out of every request until a chat needs them: one index line (`name`, `about`), `find_tools` loads them for the rest of the chat (matched on `name` and `about` only); a call to one loads it too. Handlers are registered with `.on` as usual |
 | `.on(name, fn, label=)` | Register async handler for a custom tool; `label` (input → str) renders the step line in the UI, like `Bash(command)`; the default is the input's first string value |

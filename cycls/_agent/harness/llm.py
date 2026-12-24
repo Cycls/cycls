@@ -76,7 +76,9 @@ class LLM:
     # ---- Fluent builders ----
 
     def model(self, name):          return self._copy(_model=name)
-    def system(self, text):         return self._copy(_system=text)
+    def system(self, text, base=True):
+        """The agent's prompt, after the harness's own; `base=False`: this prompt alone."""
+        return self._copy(_system=text, _base=base)
     def tools(self, tools):         return self._copy(_tools=list(tools))
     def defer(self, name, tools, about=""):
         """Custom tools kept out of every request until a chat needs them, as a connector's are: one line in the
@@ -258,6 +260,7 @@ class LLM:
             context_window=self._context,
             extra_body=self._extra_body,
         )
+        if loop is _run and not getattr(self, "_base", True): kw["base"] = False
         deferred = getattr(self, "_deferred", {})   # only when set: a custom loop written before it still runs
         if consult := getattr(context, "delegation", None):   # another agent asks: read-only, nothing needing the person
             keep = set(consult.get("tools") or ())

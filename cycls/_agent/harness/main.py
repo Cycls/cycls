@@ -583,7 +583,7 @@ async def _run(*, context, system="", tools=None, allowed_tools=[],
                thinking="adaptive", vision=True, web_search="brave",
                instructions="AGENT.md", skills=[], price=None, context_window=None,
                extra_body=None, approvals=(), declined=(), mentions=(), auto=True, api_connectors=(),
-               team=None, me=None, deferred_tools=None):
+               team=None, me=None, deferred_tools=None, base=True):
     prelude.mark("agent function")   # the deployment's own code before it calls run (Super: its usage count)
     vendor, bare_model = model.split("/", 1)
     provider = make_provider(model, client=client, base_url=base_url, api_key=api_key,
@@ -695,7 +695,7 @@ async def _run(*, context, system="", tools=None, allowed_tools=[],
             naming.add_done_callback(_NAMING.discard)
     prelude.mark("chat meta")
 
-    system_text = DEFAULT_SYSTEM + ("\n\n" + system if system else "")
+    system_text = "\n\n".join(p for p in (DEFAULT_SYSTEM if base else "", system) if p)
     if instructions:
         try:
             agent_md = await asyncio.to_thread(workspace_instructions, workspace.root, instructions)

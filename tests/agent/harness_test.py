@@ -401,6 +401,27 @@ def test_llm_price_and_context_reach_the_loop():
     assert seen["context_window"] == 1_000_000
 
 
+def test_system_follows_the_harness_prompt_unless_base_is_off():
+    from unittest.mock import patch
+    from cycls._agent.harness import main
+    seen = []
+    async def fake_run(**kw):
+        seen.append(kw)
+        yield "ok"
+    async def drain(llm):
+        return [ev async for ev in llm.run(context=None)]
+    with patch.object(main, "_run", fake_run):
+        asyncio.run(drain(cycls.LLM().model("openai/gpt-x").system("Mine.")))
+        asyncio.run(drain(cycls.LLM().model("openai/gpt-x").system("Mine.", base=False)))
+    assert "base" not in seen[0] and seen[1]["base"] is False
+
+    async def custom(**kw):
+        seen.append(kw)
+        yield "ok"
+    asyncio.run(drain(cycls.LLM().model("openai/gpt-x").system("Mine.", base=False).loop(custom)))
+    assert "base" not in seen[2]   # a custom loop makes its own prompt
+
+
 def test_llm_honours_the_persons_tool_switches():
     """Settings can switch a tool off for one person: the request carries
     disabled_tools, and .run() drops those from allowed_tools for the turn
