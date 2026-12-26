@@ -116,7 +116,6 @@ class MCP:
         self._limit = None       # most tools one listing keeps; None: all
         self._anonymous = True   # list for a caller with no grant (shows the Connect card's tools)
         self._local = ()         # ((Tool, ...), run, grant) this server implements itself
-        self._confirm = frozenset()   # tools that ask every time, whatever Auto or Always allow says
 
     def _copy(self, **updates):
         new = MCP.__new__(MCP)
@@ -169,11 +168,6 @@ class MCP:
         for a server that answers only to a signed-in person. (Tools from `.local()` that need no grant stay.)"""
         return self._copy(_anonymous=bool(allowed))
 
-    def confirm(self, *tool_names):
-        """These tools always ask for the person's approval of the exact call — under Auto and Always allow too —
-        and show an ordinary write card (not a deletion's). The person's Never still turns them off."""
-        return self._copy(_confirm=self._confirm | frozenset(tool_names))
-
     def local(self, tools, run, *, grant=True):
         """Tools this server implements itself, listed and run through the same pipeline as its remote ones
         (policy, approvals, strict selection, hooks): for a connector whose API is plain REST, or one action
@@ -187,14 +181,14 @@ class MCP:
             raise ValueError(f"local tool(s) declared twice: {sorted(clash)}")
         return self._copy(_local=(*self._local, (tools, run, bool(grant))))
 
-    def hooks(self, *, tools=None, prompts=None, handler=None):
+    def hooks(self, *, tools=None, prompts=True, handler=None):
         """Narrow what this server shows or wrap how its calls run, over the SDK's own pipeline.
         `tools(found, *, url, connected) -> list` filters what discovery found, `url` being the address
         it came from and `connected` whether the caller holds a grant (never the token); `.allow()` still applies
-        after. `prompts(found) -> list` does the same for prompt templates; `prompts=False` asks for none at all.
+        after. `prompts=False` asks the server for no prompt templates at all.
         `handler(raw_name, call) -> call` wraps the SDK's call `async (inp, ctx)`. Approvals, per-tool policy and
         a connector's grant wrap the result, so a hook cannot skip them."""
-        given = {k: v for k, v in (("tools", tools), ("prompts", prompts), ("handler", handler)) if v is not None}
+        given = {k: v for k, v in (("tools", tools), ("prompts", None if prompts else False), ("handler", handler)) if v is not None}
         return self._copy(_hooks={**self._hooks, **given})
 
     def connector(self, oauth):
@@ -244,8 +238,7 @@ class MCP:
             except Exception:
                 found = []
             _prompts[key] = hit = (time.monotonic() + DISCOVERY_TTL, found)
-        h = self._hooks.get("prompts")   # after the cache: the kept list is the server's, never one hook's view of it
-        return list(h(hit[1])) if h else hit[1]
+        return hit[1]
 
     @property
     def label(self):

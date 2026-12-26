@@ -100,7 +100,7 @@ def to_ui_messages(raw):
         answer = decided.get(card.get("key"))
         if answer != "approved":
             return answer or "waiting"
-        ids = calls.get(str(card.get("key")).partition("|")[0]) or []   # a confirm card's key is the call, then its ticket
+        ids = calls.get(card.get("key")) or []
         after = ids[ids.index(card["id"]) + 1:] if card.get("id") in ids else ids[1:]
         return ("failed" if after[0] in errored else "done") if after else "approved"
 
@@ -2568,7 +2568,7 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         admin = any(o.scope != "user" for o in reg.values()) and await _admin(cycls_app, user, ws, volume, base)
         off, org_admin = await oauth.blocked(ws), _org_admin(user)   # members never see what an admin switched off
         mine = await oauth.off(ws)   # what this person switched off: still listed, still connected, just not in a turn
-        rows = await oauth.cms_rows(cms.get("connectors"), cms_headers)   # copy the team edits, code still wins
+        rows = await oauth.cms_rows(cms.get("connectors"), cms_headers)   # copy the team edits: it wins, the code's is the fallback
         team = None   # the team workspace's name — the button says where a shared grant lands
         if _team(ws):
             row = await state.org_db(state.org_of(user), volume, base).get(f"workspaces/{ws.ws}")
@@ -2580,17 +2580,17 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
             grant, shared = await credentials.find(ws, n)
             row = rows.get(n, {})
             out.append({"name": n, "kind": o.kind, "hint": o.hint, "scope": o.scope,
-                        "title": oauth.bilingual(o.title, row.get("title")),
-                        "description": oauth.bilingual(o.description, row.get("description")),
-                        "category": oauth.bilingual(o.category, row.get("category")),
+                        "title": oauth.bilingual(row.get("title"), o.title),
+                        "description": oauth.bilingual(row.get("description"), o.description),
+                        "category": oauth.bilingual(row.get("category"), o.category),
                         "about": o.about, "story": oauth.bilingual(row.get("story")),   # plain from code, html from the CMS
-                        "icon": o.icon or row.get("icon") or None,
-                        "prompts": [p for p in (oauth.bilingual(x) for x in (o.prompts or row.get("prompts") or [])) if p],
+                        "icon": row.get("icon") or o.icon or None,
+                        "prompts": [p for p in (oauth.bilingual(x) for x in (row.get("prompts") or o.prompts or [])) if p],
                         "showcase": row.get("showcase") or "prompts", "gallery": row.get("gallery") or [],
                         "actions": [a for a in (row.get("actions") or []) if isinstance(a, dict)],   # the confirm card's words
                         "gradient": row.get("gradient") or None, "links": oauth.links_of(row, o),
                         "use_cases": o.use_cases, "skills": o.skills,
-                        "developer": o.developer or row.get("developer") or None, "website": o.website,
+                        "developer": row.get("developer") or o.developer or None, "website": o.website,
                         "privacy": o.privacy, "terms": o.terms, "docs": o.docs, "team": team,
                         "admin": admin, "allowed": n not in off, "org_admin": org_admin, "connected": grant is not None,
                         "on": n not in mine, "connected_as": ("workspace" if shared else "user") if grant else None})
@@ -2733,12 +2733,8 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         if name in (await oauth.blocked(ws) | await oauth.off(ws)):
             raise HTTPException(status_code=403, detail="Connector is switched off")
         # the model's path is gated per tool; an app's is gated by the reserved `_relay` key
-        relay_mode = (await oauth.permissions(ws, name)).get(oauth.RELAY_KEY, o.relay_mode)
-        if relay_mode == "ask": relay_mode = "allow"   # accepted before `read_only` existed, and it always ran as allow
-        if relay_mode not in oauth.RELAY_MODES or relay_mode == "never":   # an unknown value is refused, never allowed
+        if (await oauth.permissions(ws, name)).get(oauth.RELAY_KEY) == "never":
             raise HTTPException(status_code=403, detail="Apps may not use this connector")
-        if relay_mode == "read_only" and request.method != "GET":
-            raise HTTPException(status_code=403, detail="Apps may only read through this connector")
         if not _relay_budget(ws.subject, name):
             raise HTTPException(status_code=429, detail="Too many connector calls from this app")
         # the query goes on as the app wrote it (filters, paging, dates); the log below keeps to the path
@@ -2762,7 +2758,7 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
     async def set_tools(name: str, request: Request, ws: Workspace = ws_dep, user: Any = user_dep):
         _get(name)
         tools = (await request.json()).get("tools") or {}
-        if not all(isinstance(k, str) and m in (oauth.RELAY_MODES if k == oauth.RELAY_KEY else oauth.MODES) for k, m in tools.items()):
+        if not all(isinstance(k, str) and m in oauth.MODES for k, m in tools.items()):
             raise HTTPException(status_code=400, detail="each tool maps to allow, ask or never")
         kept = (await oauth.permissions(ws, name)).get(oauth.RELAY_KEY)   # the relay choice is not a tool: a save that omits it keeps it
         if kept is not None and oauth.RELAY_KEY not in tools: tools = {**tools, oauth.RELAY_KEY: kept}
@@ -2775,7 +2771,7 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
     async def set_tool(name: str, tool: str, request: Request, ws: Workspace = ws_dep, user: Any = user_dep):
         _get(name)
         m = (await request.json()).get("mode")
-        if m not in (oauth.RELAY_MODES if tool == oauth.RELAY_KEY else oauth.MODES):
+        if m not in oauth.MODES:
             raise HTTPException(status_code=400, detail="mode is allow, ask or never")
         await oauth.set_permissions(ws, name, {**await oauth.permissions(ws, name), tool: m})
         log("connector", user=user, action="permissions", connector=name, tools={tool: m})

@@ -823,6 +823,11 @@ Secrets in a declaration are `cycls.env("NAME")` references, resolved from the
 deployment environment when used and never pickled. Storing a grant needs
 `CYCLS_SECRET_KEY` in the container.
 
+A name keys a connector's grants and settings, so two connectors may not share
+one: `Web.connectors` refuses the second. With `Web.cms(connectors=…)` the
+directory's words (title, description, category, icon, prompts) come from the
+CMS, in both languages; what the code declares fills in where the CMS has none.
+
 **MCP servers.** `cycls.MCP` connects a remote MCP server. The harness speaks
 Streamable HTTP itself, so every provider gets MCP, not only Anthropic. Tools are
 discovered once per url and token and cached; a session opens only when a tool is
@@ -869,17 +874,12 @@ caller's grant, the approval card and the person's allow / ask / never.
   same address differently never share a catalogue.
 - `MCP.hooks(tools=, prompts=, handler=)`. `tools(found, *, url, connected)` filters what
   discovery found (`.allow()` still applies after), told the address it came from and
-  whether the caller holds a grant, never the token. `prompts(found)` does the same, and
-  `prompts=False` asks the server for none. `handler(raw_name, call) -> call` wraps a call;
+  whether the caller holds a grant, never the token. `prompts=False` asks the server for
+  no prompt templates. `handler(raw_name, call) -> call` wraps a call;
   approvals, per-tool policy and the grant wrap the result, so a hook cannot skip them.
 - `MCP.limit(n)` keeps at most `n` tools from a listing and asks for no page past them.
   `MCP.anonymous(False)` is for a server that answers only a signed-in person: a caller
   with no grant sees none of its tools and nothing is sent to it for them.
-- `MCP.confirm(*tool_names)` makes those tools ask for the person's approval of the exact call every
-  time, under Auto and Always allow too, with an ordinary write card and an audit line that says
-  asked. The card's key carries a signed ticket bound to the call, the person, the workspace and the chat, good once and
-  for 30 minutes (`cycls.connect.issue_approval`): the same call again, or the same request sent again, asks again. The person's Never still turns
-  them off. It matches the server's own tool names.
 - `MCP.local(tools, run, grant=True)` serves tools the package implements itself, a REST
   API with no MCP server or one action the agent runs, through the same pipeline. `tools`
   are `mcp.types.Tool` objects and `run(name, inp, ctx, token, url)` is awaited with what the
@@ -892,9 +892,8 @@ caller's grant, the approval card and the person's allow / ask / never.
   caller, and a connector whose address changed in between yields neither, so a token is
   never sent to an address other than the one it was read with. `bearer` must answer only for
   the connector's current address.
-- `cycls.connect` is the supported surface for the rest: `sign_state` / `verify_state`,
-  `approval_key`, `issue_approval`, `not_connected`, `shape_result`, `get_grant` / `put_secret` /
-  `delete_grant`, `open_workspace`, `org_db`, `CLIENT_NAME`. Anything else under
+- `cycls.connect` is the supported surface for the rest: `verify_state`, `approval_key`,
+  `get_grant` / `put_secret` / `delete_grant`, `open_workspace`, `org_db`, `CLIENT_NAME`. Anything else under
   `cycls._agent` is internal.
 
 **Provider refusals.** If a provider sends the person back with `?error=…`, the callback

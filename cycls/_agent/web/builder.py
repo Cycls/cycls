@@ -273,8 +273,13 @@ class Web:
         return self._copy(_examples=out or None)
 
     def connectors(self, *oauths):
-        """Connectors the directory offers and the connect routes serve (cycls.OAuth2)."""
-        return self._copy(_connectors=[*self._connectors, *oauths])
+        """Connectors the directory offers and the connect routes serve (cycls.OAuth2). A name is the key of its
+        grants and settings, so two connectors may not share one."""
+        out = {o.name: o for o in self._connectors}
+        for o in oauths:
+            if out.setdefault(o.name, o) is not o:
+                raise ValueError(f"two connectors are named {o.name!r}: give one of them another name")
+        return self._copy(_connectors=list(out.values()))
 
     def delegation(self, callers, *, tools=(), timeout=300):
         """Other Cycls agents that may consult this one, by deployment name (required: no list, no consults), and

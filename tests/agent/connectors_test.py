@@ -475,14 +475,12 @@ def test_a_person_can_switch_a_connector_off_without_losing_the_grant(tmp_path):
     assert asyncio.run(c.off(ws)) == set()
 
 
-def test_the_cms_fills_the_page_and_the_code_still_wins(tmp_path):
-    """Bilingual copy from the CMS, overridden field by field by whatever the agent declared — and a CMS
-    that is unreachable leaves the page rendering what the code says."""
-    from types import SimpleNamespace as NS
-    o = c.OAuth2("salla", mcp="https://mcp.x/mcp", title="Salla")   # title declared in code, the rest is the CMS's
+def test_the_cms_wins_and_the_code_fills_in(tmp_path):
+    """Bilingual copy from the CMS wins field by field; what the agent declared fills a field the CMS
+    left empty, and a CMS that is unreachable leaves the page rendering what the code says."""
+    o = c.OAuth2("salla", mcp="https://mcp.x/mcp", title="Salla", category="Shopping")   # code's defaults
     record = {"name": "salla", "title": {"en": "Salla Store", "ar": "سلة"},
               "description": {"en": "Orders and products", "ar": "الطلبات والمنتجات"},
-              "category": {"en": "Commerce", "ar": "تجارة"},
               "story": {"en": "<p>What it does</p>", "ar": "<p>ما تفعله</p>"},
               "prompts": [{"en": "Top products?", "ar": "أفضل المنتجات؟"}],
               "icon": "https://cdn/salla.png", "showcase": "gallery",
@@ -494,8 +492,9 @@ def test_the_cms_fills_the_page_and_the_code_still_wins(tmp_path):
     with patch.object(c, "cms_rows", fake):
         client, _ = _app(tmp_path, o)
         row = client.get("/connectors").json()[0]
-    assert row["title"] == {"en": "Salla", "ar": "Salla"}                     # code wins, both languages
-    assert row["description"]["ar"] == "الطلبات والمنتجات"                    # the CMS fills what code left out
+    assert row["title"] == {"en": "Salla Store", "ar": "سلة"}                 # the CMS wins, in both languages
+    assert row["category"] == {"en": "Shopping", "ar": "Shopping"}            # the code fills what the CMS left out
+    assert row["description"]["ar"] == "الطلبات والمنتجات"
     assert row["story"]["en"] == "<p>What it does</p>" and row["about"] is None
     assert row["prompts"] == [{"en": "Top products?", "ar": "أفضل المنتجات؟"}]
     assert (row["showcase"], row["gradient"], row["icon"]) == ("gallery", ["#111", "#222", "#333"], "https://cdn/salla.png")
@@ -571,8 +570,17 @@ def test_the_model_reads_the_same_copy_the_page_does():
                                  "description": {"en": "Orders, products and customers", "ar": "الطلبات"}}}
     assert c.copy_of(o) == ("Salla", "Orders, products and customers")
     assert c.index_line(o, 12) == "- salla: Salla — Orders, products and customers (12 tools)"
-    o.title, o.description = "Salla Store", "What the code says"       # code still wins where it speaks
-    assert c.copy_of(o) == ("Salla Store", "What the code says")
+    o.title, o.description = "Salla Store", "What the code says"       # the CMS still wins where it speaks
+    assert c.copy_of(o) == ("Salla", "Orders, products and customers")
+    c._copy["rows"] = {}
+    assert c.copy_of(o) == ("Salla Store", "What the code says")       # and the code where it is silent
+
+
+def test_two_connectors_may_not_share_a_name():
+    a, b = c.Key("posthog"), c.Key("posthog")
+    assert cycls.Web().connectors(a, a)._connectors == [a]   # the same one twice is kept once
+    with pytest.raises(ValueError, match="posthog"):
+        cycls.Web().connectors(a).connectors(b)
 
 
 def test_bilingual_prefers_what_came_first_and_fills_the_other_language():
@@ -981,17 +989,6 @@ def _relay_calls(client, methods=("GET", *_WRITES)):
     return {m: client.request(m, "/connectors/posthog/fetch/api/x").status_code for m in methods}
 
 
-def test_read_only_lets_an_app_read_and_nothing_else(key, tmp_path):
-    got = {}
-    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
-    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: "read_only"}))
-    with fake:
-        assert _relay_calls(client, ("GET",)) == {"GET": 200} and got["method"] == "GET"
-        got.clear()
-        assert _relay_calls(client, _WRITES) == dict.fromkeys(_WRITES, 403)
-    assert not got   # no request left for any refused method
-
-
 def test_never_still_blocks_every_method_and_allow_still_lets_every_method_through(key, tmp_path):
     got = {}
     client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
@@ -1003,58 +1000,17 @@ def test_never_still_blocks_every_method_and_allow_still_lets_every_method_throu
             assert set(_relay_calls(client).values()) == {200}
 
 
-@pytest.mark.parametrize("value", ["READ_ONLY", "read-only", "", "write", None, 1, ["read_only"], {"a": 1}])
-def test_an_unknown_relay_value_is_refused_not_allowed(key, tmp_path, value):
-    got = {}
-    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
-    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: value}))
-    with fake:
-        assert set(_relay_calls(client).values()) == {403}
-    assert not got
-
-
 def test_each_person_keeps_their_own_relay_choice(key, tmp_path):
     from cycls._app.auth import User
     o, got = c.Key("posthog", api="https://us.posthog.com"), {}
     a_client, a_ws, fake = _relay_app(tmp_path, o, got)
     b_client, b_ws = _app(tmp_path, o, user=User(id="u2"))
     asyncio.run(credentials.put(b_ws, "posthog", {"key": "phx_live"}))
-    asyncio.run(c.set_permissions(a_ws, "posthog", {c.RELAY_KEY: "read_only"}))
+    asyncio.run(c.set_permissions(a_ws, "posthog", {c.RELAY_KEY: "never"}))
     asyncio.run(c.set_permissions(b_ws, "posthog", {c.RELAY_KEY: "allow"}))
     with fake:
-        assert _relay_calls(a_client, ("GET", "POST")) == {"GET": 200, "POST": 403}
+        assert _relay_calls(a_client, ("GET", "POST")) == {"GET": 403, "POST": 403}
         assert _relay_calls(b_client, ("GET", "POST")) == {"GET": 200, "POST": 200}
-
-
-def test_a_connector_defaults_to_allow_unless_it_declares_otherwise(key, tmp_path):
-    assert c.Key("posthog").relay_mode == "allow" and c.OAuth2("g", authorize="a", token="t", client_id="i").relay_mode == "allow"
-    with pytest.raises(ValueError, match="relay_mode"):
-        c.Key("posthog", relay_mode="write")
-    got = {}
-    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
-    with fake:
-        assert set(_relay_calls(client).values()) == {200}   # no declaration, no choice: unchanged
-
-
-def test_a_declared_read_only_default_applies_until_the_person_chooses(key, tmp_path):
-    got = {}
-    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com", relay_mode="read_only"), got)
-    with fake:
-        assert _relay_calls(client) == {"GET": 200, **dict.fromkeys(_WRITES, 403)} and [got["method"]] == ["GET"]
-        for choice, expected in (("allow", {200}), ("never", {403}), ("read_only", None)):   # a choice always wins
-            asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: choice}))
-            seen = set(_relay_calls(client).values())
-            assert seen == expected if expected else seen == {200, 403}
-        asyncio.run(c.set_permissions(ws, "posthog", {}))   # a choice removed: the default again
-        assert _relay_calls(client, ("GET", "POST")) == {"GET": 200, "POST": 403}
-
-
-def test_a_stored_ask_still_runs_as_allow(key, tmp_path):
-    got = {}
-    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com", relay_mode="read_only"), got)
-    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: "ask"}))
-    with fake:
-        assert set(_relay_calls(client).values()) == {200}   # what it always did, whatever the connector's default
 
 
 def test_a_bulk_tool_save_keeps_the_relay_choice_unless_it_names_one(key, tmp_path):
@@ -1062,26 +1018,15 @@ def test_a_bulk_tool_save_keeps_the_relay_choice_unless_it_names_one(key, tmp_pa
     o = c.Key("posthog", api="https://us.posthog.com")
     client, ws = _app(tmp_path, o)
     other, other_ws = _app(tmp_path, o, user=User(id="u2"))
-    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: "read_only", "old_tool": "never"}))
+    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: "never", "old_tool": "never"}))
     asyncio.run(c.set_permissions(other_ws, "posthog", {c.RELAY_KEY: "allow"}))
     put = lambda cl, body: cl.put("/connectors/posthog/tools", json={"tools": body}).status_code   # noqa: E731
     assert put(client, {"some_tool": "ask"}) == 200
-    assert asyncio.run(c.permissions(ws, "posthog")) == {"some_tool": "ask", c.RELAY_KEY: "read_only"}   # tools replaced, relay kept
-    assert put(client, {}) == 200 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "read_only"}
-    assert put(client, {c.RELAY_KEY: "never"}) == 200 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "never"}
-    assert put(client, {c.RELAY_KEY: "ask"}) == 400 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "never"}
+    assert asyncio.run(c.permissions(ws, "posthog")) == {"some_tool": "ask", c.RELAY_KEY: "never"}   # tools replaced, relay kept
+    assert put(client, {}) == 200 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "never"}
+    assert put(client, {c.RELAY_KEY: "allow"}) == 200 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "allow"}
     assert asyncio.run(c.permissions(other_ws, "posthog")) == {c.RELAY_KEY: "allow"}   # nobody else's is touched
     assert put(other, {"t": "allow"}) == 200 and asyncio.run(c.permissions(other_ws, "posthog")) == {"t": "allow", c.RELAY_KEY: "allow"}
-
-
-def test_only_the_relay_key_takes_read_only_and_only_its_three_values(key, tmp_path):
-    client, ws = _app(tmp_path, c.Key("posthog", api="https://us.posthog.com"))
-    put = lambda body: client.put("/connectors/posthog/tools", json={"tools": body}).status_code   # noqa: E731
-    assert put({c.RELAY_KEY: "read_only"}) == 200 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "read_only"}
-    assert put({c.RELAY_KEY: "ask"}) == 400 and put({"some_tool": "read_only"}) == 400
-    assert put({"some_tool": "ask", c.RELAY_KEY: "never"}) == 200
-    one = lambda tool, mode: client.put(f"/connectors/posthog/tools/{tool}", json={"mode": mode}).status_code   # noqa: E731
-    assert one(c.RELAY_KEY, "read_only") == 200 and one(c.RELAY_KEY, "ask") == 400 and one("some_tool", "read_only") == 400
 
 
 def test_the_route_refuses_a_connector_that_is_switched_off(key, tmp_path):

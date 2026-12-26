@@ -7,11 +7,10 @@ credential store's key and names the user and workspace — the callback carries
 `cycls.env("NAME")` references, resolved when used, never pickled. An org admin can switch a connector off;
 each person sets allow / ask / never per tool, and `ask` stops the model with a confirm card.
 """
-import asyncio, base64, hashlib, hmac, json, os, re, secrets, time
+import asyncio, base64, hashlib, hmac, json, os, re, time
 from dataclasses import dataclass
 from urllib.parse import urlencode, urlparse
 from . import credentials, state
-from .._app.db import Conflict
 from .logs import log
 
 
@@ -124,7 +123,7 @@ async def set_off(ws, name, value):
     await credentials.put(ws, "_off", {"connectors": sorted(names)})
 
 
-# ---- Directory copy from a CMS: bilingual, and whatever the code declares wins ----
+# ---- Directory copy from a CMS: bilingual, and it wins over what the code declares ----
 CMS_TTL = 300   # how long a container serves the connector copy it last read
 CMS_RETRY = 10  # how soon it tries again after a read that did not land
 _copy = {"at": 0.0, "tried": 0.0, "rows": {}, "task": None}
@@ -164,15 +163,15 @@ async def cms_rows(url, headers=None):
 
 
 def copy_of(o):
-    """A connector's name and blurb for the loop — what the code declared, else the copy this container
-    last read from the CMS. The directory renders those rows; the model's connector index is built from
+    """A connector's name and blurb for the loop — the copy this container last read from the CMS, else
+    what the code declared. The directory renders those rows; the model's connector index is built from
     the same cache, so a connector the catalog only names still reaches the model described."""
     row = _copy["rows"].get(o.name) or {}
 
     def one(v):
         return v if isinstance(v, str) else ((v or {}).get("en") or (v or {}).get("ar") or "")
 
-    return o.title or one(row.get("title")), o.description or one(row.get("description"))
+    return one(row.get("title")) or o.title or "", one(row.get("description")) or o.description or ""
 
 
 def bilingual(*values):
@@ -199,8 +198,7 @@ def links_of(row, o):
 
 # ---- Tool permissions: allow / ask / never, per user, per connector ----
 MODES = ("allow", "ask", "never")
-RELAY_KEY = "_relay"   # reserved: the app relay's own allow / read_only / never, stored beside the tool choices
-RELAY_MODES = ("allow", "read_only", "never")   # `read_only`: GET only
+RELAY_KEY = "_relay"   # reserved: the app relay's own allow/never, stored beside the tool choices
 _WRITES = re.compile(r"^(create|write|update|delete|remove|send|post|put|patch|upload|copy|move|rename|set|add|insert|share|publish|execute|run|edit|modify|trash|archive|cancel|refund)")
 
 
@@ -215,7 +213,7 @@ def writes(tool):
 def mode(server, tool, chosen):
     """What the user picked, else the default: read-only runs, anything that writes asks — a one-tool
     server with a per-call classifier does both, so it asks."""
-    return chosen.get(f"{server.label}_{tool.name}") or ("ask" if server._writes or writes(tool) or tool.name in getattr(server, "_confirm", ()) else "allow")
+    return chosen.get(f"{server.label}_{tool.name}") or ("ask" if server._writes or writes(tool) else "allow")
 
 
 async def permissions(ws, name):
@@ -244,43 +242,7 @@ def approval_key(tool, inp):
     return f"{tool}:{hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode()).hexdigest()[:12]}"
 
 
-APPROVAL_TTL = 1800   # a confirm card's approval is good this long, and once
-_UNVERIFIED = "Error: this approval could not be checked, so nothing was done. Try again, and tell the user if it repeats."
-
-
-def _bound(tool, connector, inp, ctx):
-    """What one approval is for: this person's call of this tool, with these arguments, in this workspace and chat."""
-    return {"t": approval_key(tool, inp), "o": connector, "u": str(getattr(ctx.user, "id", ctx.user)),
-            "w": ctx.workspace.path, "c": ctx.chat_id}
-
-
-def issue_approval(tool, inp, ctx, connector):
-    """The key of a `MCP.confirm` card: what the call is (`approval_key`) and a signed, expiring ticket bound to it
-    and to who is asking, with a nonce of its own, so two cards for the same call are two approvals."""
-    return f"{approval_key(tool, inp)}|{sign({**_bound(tool, connector, inp, ctx), 'n': secrets.token_hex(8)}, APPROVAL_TTL, key=state_key())}"
-
-
-async def _consume(tool, inp, ctx, connector):
-    """Whether `ctx.approvals` holds an unused, unexpired ticket issued for exactly this call, and if so, use it up:
-    the org store's create-only write makes that one winner across processes, turns and concurrent requests."""
-    want = _bound(tool, connector, inp, ctx)
-    for a in ctx.approvals:
-        ticket = str(a).partition("|")[2]
-        try:
-            got = verify(ticket, key=state_key())
-        except Exception:   # not ours, forged or expired
-            continue
-        if any(got.get(k) != v for k, v in want.items()):
-            continue
-        try:
-            await _orgdb(ctx.workspace).put(f"approvals/{got['n']}", {"at": time.time()}, create=True)
-        except Conflict:   # used already
-            continue
-        return True
-    return False
-
-
-def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, danger=False, single=False):
+def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, danger=False):
     """Runs with the person's approval for this exact call, or under Auto or Always allow unless the call is
     hard (the person set Ask) or destroys something: a delete asks even after Always allow. With a classifier,
     a call it deems a read passes. Otherwise the confirm card, and the model stops. Every decision but a read
@@ -288,14 +250,8 @@ def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, 
     async def call(inp, ctx):
         key, args = approval_key(tool, inp), inp or {}
         risky = danger or bool(classify and _DESTRUCTIVE.search(json.dumps(args).lower()))
-        if single:   # `MCP.confirm`: only a ticket this server issued for exactly this call, used once, runs it
-            try:
-                how = "approved" if ctx.approvals and await _consume(tool, inp, ctx, connector) else "asked"
-            except Exception:   # no way to establish that it is unused: nothing runs
-                return _UNVERIFIED
-        else:
-            how = ("approved" if key in ctx.approvals else "read" if classify and not classify(tool, args)
-                   else "auto" if (ctx.auto or allowed) and not hard and not risky else "asked")
+        how = ("approved" if key in ctx.approvals else "read" if classify and not classify(tool, args)
+               else "auto" if (ctx.auto or allowed) and not hard and not risky else "asked")
         if how != "read":
             log("approval", user=ctx.user, chat_id=ctx.chat_id, tool=tool, connector=connector, how=how)
         if how in ("approved", "auto"):
@@ -305,9 +261,6 @@ def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, 
         if how != "asked":
             return await fn(inp, ctx)
         from .tools import tool_step   # the tools module imports this one
-        if single:
-            try: key = issue_approval(tool, inp, ctx, connector)
-            except Exception: return _UNVERIFIED
         return {**tool_step(tool, inp), "type": "ui", "action": "confirm", "tool": tool, "key": key,
                 "connector": connector, "label": label, "args": inp, "risk": "destructive" if risky else "write",
                 "ack": f"{label} needs the user's approval — a card is asking them. End your turn now. "
@@ -386,12 +339,11 @@ async def tools_for(server, ws):
     found = {f"{server.label}_{t.name}": t for t in await server.tools(token, url)}
     modes = {k: mode(server, t, chosen) for k, t in found.items()}
 
-    def policy(k, f):   # Ask gates; Always allow gates a tool that writes too, so a delete still asks; `.confirm()` always asks
+    def policy(k, f):   # Ask gates; Always allow gates a tool that writes too, so a delete still asks
         t, m = found.get(k), modes.get(k)
-        sure = bool(t and t.name in getattr(server, "_confirm", ()))
-        if m == "ask" or (m == "allow" and t and (server._writes or writes(t) or sure)):
-            return gated(f, k, names[k], o.name, server._writes, hard=sure or chosen.get(k) == "ask",
-                         allowed=m == "allow", danger=bool(t and destructive(t)), single=sure)
+        if m == "ask" or (m == "allow" and t and (server._writes or writes(t))):
+            return gated(f, k, names[k], o.name, server._writes, hard=chosen.get(k) == "ask",
+                         allowed=m == "allow", danger=bool(t and destructive(t)))
         return f
     return ([s for s in schemas if modes.get(s["name"]) != "never"],
             {k: policy(k, f) for k, f in fns.items() if modes.get(k) != "never"},
@@ -522,15 +474,11 @@ class Connector:
 
     def __init__(self, name, *, scope="user", description=None, icon=None, prompts=(), developer=None, category=None,
                  website=None, title=None, about=None, use_cases=(), skills=(), privacy=None, terms=None, docs=None,
-                 api=None, api_headers=None, relay=True, auth="bearer", auth_name=None, relay_mode="allow",
-                 api_allows=None):
+                 api=None, api_headers=None, relay=True, auth="bearer", auth_name=None, api_allows=None):
         if scope not in ("user", "workspace", "either"):
             raise ValueError(f'scope must be "user", "workspace" or "either"; got {scope!r}')
         if auth not in self.AUTH:
             raise ValueError(f"auth must be one of {self.AUTH}; got {auth!r}")
-        if relay_mode not in RELAY_MODES:
-            raise ValueError(f"relay_mode must be one of {RELAY_MODES}; got {relay_mode!r}")
-        self.relay_mode = relay_mode   # what an app may do through the relay for a person who has made no `_relay` choice
         self.auth = auth
         self.auth_name = auth_name or ("X-API-Key" if auth == "header" else "api_key")
         if api and not str(api).startswith("https://"):

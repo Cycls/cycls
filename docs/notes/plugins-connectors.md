@@ -258,9 +258,9 @@ google = cycls.OAuth2("google",
     scope="user",                                   # or "workspace": one grant, every member
     extra={"access_type": "offline", "prompt": "consent"})
 # Behaviour only. The page's copy — title, description, icon, story, prompts, links — is the CMS's row
-# for "google", bilingual, changed without a redeploy. Every copy field below still exists and still
-# wins field by field, for an agent with no CMS: title=, description=, icon=, about=, use_cases=,
-# developer=, category=, website=, privacy=, terms=, docs=, prompts=.
+# for "google", bilingual, changed without a redeploy. Every copy field below still exists and fills in,
+# field by field, where the CMS has none (an agent with no CMS, a connector not written up yet): title=,
+# description=, icon=, about=, use_cases=, developer=, category=, website=, privacy=, terms=, docs=, prompts=.
 
 web = cycls.Web().auth(cycls.Clerk()).connectors(google)
 
@@ -476,13 +476,11 @@ tool takes the page's *Allow / Ask / Never* like any other.
 An app is a second, non-LLM caller of one person's grant, so the relay carries what the tool path
 carries: a `relay` audit line naming connector, caller, method, path and status; the org and
 personal switches (`blocked` / `off`); a per-minute budget; and the reserved `_relay` permission key,
-per person: `never` (apps may not reach the connector at all), `read_only` (GET only; every other
-method is refused before any request is made) or `allow` (every method, no approval — an HTTP route
-has no chat to ask in). A person's own choice wins; where they have made none, the connector's
-`relay_mode` applies (declared on the connector, default `allow`, so an agent opts a connector into
-`read_only` or `never`). A stored `ask` (accepted before `read_only` existed) still runs as `allow`
-and cannot be saved again; any other stored value is refused, never allowed. A bulk tool-permission
-save that does not name `_relay` keeps the stored one.
+per person: `never` (apps may not reach the connector at all) or `allow` (every method, no approval —
+an HTTP route has no chat to ask in). A bulk tool-permission save that does not name `_relay` keeps the
+stored one. A connector may declare `api_allows(method, path) -> bool`, which the relay asks before
+anything is sent, for apps and the model's `{name}_request` tool alike; the query goes on as the app
+wrote it (filters, paging), and only the path is checked for `..` or a host.
 
 `RELAY_PER_MINUTE` is counted **per instance**, and Cloud Run runs several, so it bounds a runaway
 loop rather than a determined caller.
@@ -688,9 +686,10 @@ decision 12 owns storage.
 ## The directory copy comes from the CMS
 
 A connector's page is copy, and copy belongs to whoever writes it, not to whoever deploys the agent.
-`Web.cms(connectors="https://cms.cycls.ai/connectors")` reads the CMS's connector records, following
-the same rule `.cms(brand=…)` already follows: **what the code declares wins, field by field**, the CMS
-fills the rest, and with no `cms=` nothing is fetched at all. The browser never talks to the CMS: it
+`Web.cms(connectors="https://cms.cycls.ai/connectors")` reads the CMS's connector records: **the CMS
+wins, field by field**, and what the code declares fills in where the CMS has nothing (an agent with no
+CMS, a connector not written up yet, such as a package's English defaults). With no `cms=` nothing is
+fetched at all. The browser never talks to the CMS: it
 asks the agent for `/connectors`, and the container holds one copy of the records for every person it
 serves. The first request waits so the first directory is already right; after that a stale copy is
 served as it stands and re-read behind the request, on a 300s TTL. A CMS that is down leaves the page
