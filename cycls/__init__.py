@@ -9,7 +9,7 @@ _EXPORTS = {
     "._function.remote": ("remote", "local_entrypoint", "RemoteError"),
     "._app": ("app", "App", "AppleIAP", "Clerk", "GCP", "JWT", "User",
               "Sandbox", "SandboxResult", "DB", "Workspace"),
-    "._agent": ("LLM", "Subagent", "MCP", "OAuth2", "Key", "Endpoint", "env", "agent", "Agent", "events", "to_ui"),
+    "._agent": ("connect", "LLM", "Subagent", "MCP", "OAuth2", "Key", "Endpoint", "env", "agent", "Agent", "events", "to_ui"),
     "._agent.web": ("Web", "PostHog", "GTM", "OneSignal", "WebPush"),
     "._agent.logs": ("log",),
     "._agent.delegation": ("AgentRef",),

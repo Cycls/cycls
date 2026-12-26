@@ -29,6 +29,12 @@ from cycls._agent.web.office_routes import office_router, office_views
 DEFAULT_MAX_UPLOAD_MB = 512   # per-file upload cap when not configured
 
 
+# The OAuth error codes (RFC 6749 4.1.2.1, 5.2; OpenID Connect) a callback may name to the person, plus our own.
+_OAUTH_ERRORS = frozenset({
+    "invalid_request", "unauthorized_client", "access_denied", "unsupported_response_type", "invalid_scope", "server_error",
+    "temporarily_unavailable", "invalid_client", "invalid_grant", "unsupported_grant_type", "interaction_required",
+    "login_required", "consent_required", "account_selection_required", "exchange_failed"})
+
 def _search_rows(body):
     """Citation rows out of a stored `web_search` tool_result. The tool writes
     its results as JSON, so this reads back exactly what the live stream sent
@@ -94,7 +100,7 @@ def to_ui_messages(raw):
         answer = decided.get(card.get("key"))
         if answer != "approved":
             return answer or "waiting"
-        ids = calls.get(card.get("key")) or []
+        ids = calls.get(str(card.get("key")).partition("|")[0]) or []   # a confirm card's key is the call, then its ticket
         after = ids[ids.index(card["id"]) + 1:] if card.get("id") in ids else ids[1:]
         return ("failed" if after[0] in errored else "done") if after else "approved"
 
@@ -2646,7 +2652,7 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         return {"url": o.authorize_url(client, redirect, state_, verifier)}
 
     @r.get("/connectors/{name}/callback")
-    async def callback(name: str, code: str, state: str):
+    async def callback(name: str, state: str, code: str | None = None, error: str | None = None):
         try:
             p = oauth.verify(state, key=oauth.state_key())
         except ValueError as e:
@@ -2654,11 +2660,26 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         if p["c"] != name:
             raise HTTPException(status_code=400, detail="bad state")
         o, ws = _get(name), workspace(p["s"], volume, base=base, ws=p["w"])
+        if not await credentials.claim(ws, f"_pending/{p['n']}.claimed"):   # a duplicate callback: the state is spent once, atomically
+            raise HTTPException(status_code=400, detail="unknown or used state")
         pending = await credentials.get(ws, f"_pending/{p['n']}")
         if not pending:
             raise HTTPException(status_code=400, detail="unknown or used state")
         await credentials.delete(ws, f"_pending/{p['n']}")
-        grant = await o.exchange(pending["client"], code, pending["redirect"], pending["verifier"])
+        grant = None
+        if code and not error:
+            try:
+                grant = await o.exchange(pending["client"], code, pending["redirect"], pending["verifier"])
+            except Exception as exc:   # the provider refused the code or was unreachable: never its text, never a 500
+                if isinstance(exc, HTTPException) and getattr(exc, "safe", False):
+                    raise   # a refusal the connector marked as its own plain words (`exc.safe = True`); nothing else is shown
+                error = "exchange_failed"
+        if not grant:   # the provider said no (access_denied…) or the exchange failed: a signed, spent state, and a popup that tells its opener
+            reason = error if error in _OAUTH_ERRORS else "error"   # a recognized code, never the provider's free text
+            log("connector", action="connect_failed", connector=name, reason=reason, subject=p["s"], ws=p["w"])
+            return HTMLResponse(f"<p>Couldn't connect ({reason}) — you can close this tab.</p><script>"   # stays open: it is where the person reads why
+                                f"window.opener&&window.opener.postMessage({{type:'cycls:connect_failed',connector:{json.dumps(name)},reason:{json.dumps(reason)}}},location.origin)</script>",
+                                status_code=400)
         await credentials.put(ws, name, grant, shared=p["k"] == "workspace")
         log("connector", action="connected", connector=name, scope=p["k"], subject=p["s"], ws=p["w"])
         await _kept(activity.audit(ws, activity.change(ws, "connector_connected", scope=p["k"]), name))
@@ -2693,8 +2714,7 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
     @r.get("/connectors/{name}/tools")
     async def tools(name: str, ws: Workspace = ws_dep):
         o, chosen = _get(name), await oauth.permissions(ws, name)
-        token, out = await o.bearer(ws), []
-        url = await o.endpoint(ws) if o.addressed else None
+        (token, url), out = await oauth.resolve(o, ws), []
         for s in o.servers:
             try:
                 found = await s.tools(token, url)
@@ -2713,12 +2733,19 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         if name in (await oauth.blocked(ws) | await oauth.off(ws)):
             raise HTTPException(status_code=403, detail="Connector is switched off")
         # the model's path is gated per tool; an app's is gated by the reserved `_relay` key
-        if (await oauth.permissions(ws, name)).get(oauth.RELAY_KEY) == "never":
+        relay_mode = (await oauth.permissions(ws, name)).get(oauth.RELAY_KEY, o.relay_mode)
+        if relay_mode == "ask": relay_mode = "allow"   # accepted before `read_only` existed, and it always ran as allow
+        if relay_mode not in oauth.RELAY_MODES or relay_mode == "never":   # an unknown value is refused, never allowed
             raise HTTPException(status_code=403, detail="Apps may not use this connector")
+        if relay_mode == "read_only" and request.method != "GET":
+            raise HTTPException(status_code=403, detail="Apps may only read through this connector")
         if not _relay_budget(ws.subject, name):
             raise HTTPException(status_code=429, detail="Too many connector calls from this app")
+        # the query goes on as the app wrote it (filters, paging, dates); the log below keeps to the path
+        query = request.url.query
+        target = f"{path}{'&' if '?' in path else '?'}{query}" if query else path
         status, body, ctype = await oauth.relay(
-            o, ws, path, method=request.method, headers=dict(request.headers),
+            o, ws, target, method=request.method, headers=dict(request.headers),
             body=await request.body() if request.method != "GET" else None)
         log("relay", user=getattr(ws, "subject", None), connector=name, method=request.method,
             path=path[:200], status=status, bytes=len(body or b""))
@@ -2727,7 +2754,7 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
     @r.get("/connectors/{name}/prompts")
     async def prompts(name: str, ws: Workspace = ws_dep):
         o = _get(name)
-        token, url = await o.bearer(ws), (await o.endpoint(ws) if o.addressed else None)
+        token, url = await oauth.resolve(o, ws)
         return [{"name": p.name, "title": p.title or p.name.replace("_", " "), "description": p.description}
                 for s in o.servers for p in await s.prompts(token, url)]
 
@@ -2735,8 +2762,10 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
     async def set_tools(name: str, request: Request, ws: Workspace = ws_dep, user: Any = user_dep):
         _get(name)
         tools = (await request.json()).get("tools") or {}
-        if not all(isinstance(k, str) and m in oauth.MODES for k, m in tools.items()):
+        if not all(isinstance(k, str) and m in (oauth.RELAY_MODES if k == oauth.RELAY_KEY else oauth.MODES) for k, m in tools.items()):
             raise HTTPException(status_code=400, detail="each tool maps to allow, ask or never")
+        kept = (await oauth.permissions(ws, name)).get(oauth.RELAY_KEY)   # the relay choice is not a tool: a save that omits it keeps it
+        if kept is not None and oauth.RELAY_KEY not in tools: tools = {**tools, oauth.RELAY_KEY: kept}
         await oauth.set_permissions(ws, name, tools)
         log("connector", user=user, action="permissions", connector=name, tools=tools)
         await _kept(activity.audit(ws, activity.change(ws, "connector_permissions", tools=json.dumps(tools)), name))
@@ -2746,7 +2775,7 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
     async def set_tool(name: str, tool: str, request: Request, ws: Workspace = ws_dep, user: Any = user_dep):
         _get(name)
         m = (await request.json()).get("mode")
-        if m not in oauth.MODES:
+        if m not in (oauth.RELAY_MODES if tool == oauth.RELAY_KEY else oauth.MODES):
             raise HTTPException(status_code=400, detail="mode is allow, ask or never")
         await oauth.set_permissions(ws, name, {**await oauth.permissions(ws, name), tool: m})
         log("connector", user=user, action="permissions", connector=name, tools={tool: m})

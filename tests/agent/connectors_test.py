@@ -4,6 +4,7 @@ import asyncio, sys, time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
+import httpx
 import pytest
 import cycls
 from cycls._agent import connectors as c, credentials
@@ -633,6 +634,25 @@ def test_the_relay_says_not_connected_rather_than_calling_anonymously(key, tmp_p
     assert asyncio.run(c.relay(c.Key("nope"), ws, "/api/x"))[0] == 400   # no api base declared
 
 
+def test_a_connector_can_limit_what_is_sent_under_its_api(key, tmp_path):
+    """One hook, asked with the method and the path as it will be sent, before the grant is even read."""
+    import sys
+    asked, got = [], {}
+    def allows(method, path):
+        asked.append((method, path))
+        return path.startswith("api/")
+    o, ws = c.Key("svc", api="https://svc.dev", api_allows=allows), _relay_ws(tmp_path)
+    with patch.dict(sys.modules, {"httpx2": _fake_httpx(got)}):
+        assert asyncio.run(c.relay(o, ws, "/admin?x=1", method="post"))[0] == 403   # not connected: still 403
+        asyncio.run(credentials.put(ws, "svc", {"key": "k"}))
+        assert asyncio.run(c.relay(o, ws, "/admin"))[0] == 403 and not got
+        assert asyncio.run(c.relay(o, ws, "/api/x?y=1"))[0] == 200
+        _, call, _, _ = c.api_tool(o)   # the model's tool takes the same road
+        assert "403" in asyncio.run(call({"path": "admin"}, SimpleNamespace(workspace=ws)))
+    assert got["url"] == "https://svc.dev/api/x?y=1"
+    assert asked == [("POST", "admin?x=1"), ("GET", "admin"), ("GET", "api/x?y=1"), ("GET", "admin")]
+
+
 def test_an_api_base_must_be_https():
     with pytest.raises(ValueError):
         c.Key("posthog", api="http://us.posthog.com")
@@ -879,6 +899,70 @@ def test_the_fetch_route_carries_an_apps_call_to_the_relay(key, tmp_path):
     assert got["headers"]["Authorization"] == "Bearer phx_live"
 
 
+def test_an_apps_call_meets_the_connectors_path_limit(key, tmp_path):
+    got = {}
+    o = c.Key("posthog", api="https://us.posthog.com", api_allows=lambda method, path: path.startswith("api/"))
+    client, _, fake = _relay_app(tmp_path, o, got)
+    with fake:
+        for path in ("admin", "api%2f..%2fadmin"):
+            assert client.get(f"/connectors/posthog/fetch/{path}").status_code in (400, 403) and not got
+        assert client.get("/connectors/posthog/fetch/api/x").status_code == 200
+
+
+_QUERIES = [
+    "me/messages?$top=5&$skip=10&$filter=isRead%20eq%20false&$orderby=receivedDateTime%20desc",
+    "me/messages?$skiptoken=a%3D%3D&$count=true",
+    "me/calendarView?startDateTime=2027-01-01T00:00:00Z&endDateTime=2027-01-02T00:00:00Z",
+    "me/drive/root/children?$select=id,name&$top=20&$skiptoken=x",
+    "me/messages?$expand=attachments($select=name)",
+    "me/messages?%24top=5&$search=%22a..b%22",
+    "me/messages?$filter=webLink%20eq%20'https://x/y'&next=//a\\b&again=1&again=2",
+    "me/messages?q=%2e%2e%2F%23%26",
+    "me/messages",
+]
+
+
+@pytest.mark.parametrize("target", _QUERIES)
+def test_an_apps_query_string_reaches_the_api_as_written(key, tmp_path, target):
+    got = {}
+    client, _, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
+    with fake:
+        assert client.get(f"/connectors/posthog/fetch/{target}").status_code == 200
+    sent = httpx.URL(got["url"])   # what the client library puts on the wire
+    assert sent.raw_path.decode() == str(httpx.URL(f"https://us.posthog.com/{target}").raw_path.decode())
+    assert got["url"].count("?") == ("?" in target)
+
+
+def test_an_empty_query_adds_nothing_and_an_encoded_one_is_joined_not_repeated(key, tmp_path):
+    got = {}
+    client, _, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
+    with fake:
+        client.get("/connectors/posthog/fetch/api/x?")
+        assert got["url"] == "https://us.posthog.com/api/x"
+        client.get("/connectors/posthog/fetch/api/x%3Fa=1?b=2")   # a `?` already in the path
+        assert got["url"] == "https://us.posthog.com/api/x?a=1&b=2"
+
+
+def test_the_path_limit_is_asked_about_the_query_too(key, tmp_path):
+    """The policy sees exactly what would be sent, so a query cannot slip past it."""
+    def allows(method, path):
+        route, _, query = path.partition("?")
+        return route.startswith("me/") and all(
+            v == "attachments" for k, v in parse_qs(query).items() if k.lower().lstrip("$") == "expand" for v in v)
+
+    got = {}
+    client, _, fake = _relay_app(tmp_path, c.Key("posthog", api="https://graph.example", api_allows=allows), got)
+    with fake:
+        for target in ("me/x?$expand=drive", "me/x?%24expand=drive", "me/x?%24%65xpand=%64rive",
+                       "me/x?$expand=attachments&$expand=drive", "me/x%3F$expand=attachments?$expand=drive",
+                       "drive?a=me/", "me%2f..%2fdrive?$expand=attachments", "me/..%2F..?x=1"):
+            got.clear()
+            assert client.get(f"/connectors/posthog/fetch/{target}").status_code in (400, 403, 404), target
+            assert not got, target
+        for target in ("me/x?%24expand=attachments", "me/x?$top=1"):
+            assert client.get(f"/connectors/posthog/fetch/{target}").status_code == 200, target
+
+
 def test_a_person_can_shut_their_apps_out_of_a_connector(key, tmp_path):
     """`_relay: never` is the app's own switch — the model's tools keep working."""
     got = {}
@@ -888,6 +972,116 @@ def test_a_person_can_shut_their_apps_out_of_a_connector(key, tmp_path):
     with fake:
         r = client.get("/connectors/posthog/fetch/api/x")
     assert r.status_code == 403 and not got
+
+
+_WRITES = ("POST", "PUT", "PATCH", "DELETE")
+
+
+def _relay_calls(client, methods=("GET", *_WRITES)):
+    return {m: client.request(m, "/connectors/posthog/fetch/api/x").status_code for m in methods}
+
+
+def test_read_only_lets_an_app_read_and_nothing_else(key, tmp_path):
+    got = {}
+    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
+    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: "read_only"}))
+    with fake:
+        assert _relay_calls(client, ("GET",)) == {"GET": 200} and got["method"] == "GET"
+        got.clear()
+        assert _relay_calls(client, _WRITES) == dict.fromkeys(_WRITES, 403)
+    assert not got   # no request left for any refused method
+
+
+def test_never_still_blocks_every_method_and_allow_still_lets_every_method_through(key, tmp_path):
+    got = {}
+    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
+    with fake:
+        asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: "never"}))
+        assert set(_relay_calls(client).values()) == {403} and not got
+        for explicit in ("allow", None):   # an explicit allow, and no choice at all
+            asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: explicit} if explicit else {}))
+            assert set(_relay_calls(client).values()) == {200}
+
+
+@pytest.mark.parametrize("value", ["READ_ONLY", "read-only", "", "write", None, 1, ["read_only"], {"a": 1}])
+def test_an_unknown_relay_value_is_refused_not_allowed(key, tmp_path, value):
+    got = {}
+    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
+    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: value}))
+    with fake:
+        assert set(_relay_calls(client).values()) == {403}
+    assert not got
+
+
+def test_each_person_keeps_their_own_relay_choice(key, tmp_path):
+    from cycls._app.auth import User
+    o, got = c.Key("posthog", api="https://us.posthog.com"), {}
+    a_client, a_ws, fake = _relay_app(tmp_path, o, got)
+    b_client, b_ws = _app(tmp_path, o, user=User(id="u2"))
+    asyncio.run(credentials.put(b_ws, "posthog", {"key": "phx_live"}))
+    asyncio.run(c.set_permissions(a_ws, "posthog", {c.RELAY_KEY: "read_only"}))
+    asyncio.run(c.set_permissions(b_ws, "posthog", {c.RELAY_KEY: "allow"}))
+    with fake:
+        assert _relay_calls(a_client, ("GET", "POST")) == {"GET": 200, "POST": 403}
+        assert _relay_calls(b_client, ("GET", "POST")) == {"GET": 200, "POST": 200}
+
+
+def test_a_connector_defaults_to_allow_unless_it_declares_otherwise(key, tmp_path):
+    assert c.Key("posthog").relay_mode == "allow" and c.OAuth2("g", authorize="a", token="t", client_id="i").relay_mode == "allow"
+    with pytest.raises(ValueError, match="relay_mode"):
+        c.Key("posthog", relay_mode="write")
+    got = {}
+    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com"), got)
+    with fake:
+        assert set(_relay_calls(client).values()) == {200}   # no declaration, no choice: unchanged
+
+
+def test_a_declared_read_only_default_applies_until_the_person_chooses(key, tmp_path):
+    got = {}
+    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com", relay_mode="read_only"), got)
+    with fake:
+        assert _relay_calls(client) == {"GET": 200, **dict.fromkeys(_WRITES, 403)} and [got["method"]] == ["GET"]
+        for choice, expected in (("allow", {200}), ("never", {403}), ("read_only", None)):   # a choice always wins
+            asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: choice}))
+            seen = set(_relay_calls(client).values())
+            assert seen == expected if expected else seen == {200, 403}
+        asyncio.run(c.set_permissions(ws, "posthog", {}))   # a choice removed: the default again
+        assert _relay_calls(client, ("GET", "POST")) == {"GET": 200, "POST": 403}
+
+
+def test_a_stored_ask_still_runs_as_allow(key, tmp_path):
+    got = {}
+    client, ws, fake = _relay_app(tmp_path, c.Key("posthog", api="https://us.posthog.com", relay_mode="read_only"), got)
+    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: "ask"}))
+    with fake:
+        assert set(_relay_calls(client).values()) == {200}   # what it always did, whatever the connector's default
+
+
+def test_a_bulk_tool_save_keeps_the_relay_choice_unless_it_names_one(key, tmp_path):
+    from cycls._app.auth import User
+    o = c.Key("posthog", api="https://us.posthog.com")
+    client, ws = _app(tmp_path, o)
+    other, other_ws = _app(tmp_path, o, user=User(id="u2"))
+    asyncio.run(c.set_permissions(ws, "posthog", {c.RELAY_KEY: "read_only", "old_tool": "never"}))
+    asyncio.run(c.set_permissions(other_ws, "posthog", {c.RELAY_KEY: "allow"}))
+    put = lambda cl, body: cl.put("/connectors/posthog/tools", json={"tools": body}).status_code   # noqa: E731
+    assert put(client, {"some_tool": "ask"}) == 200
+    assert asyncio.run(c.permissions(ws, "posthog")) == {"some_tool": "ask", c.RELAY_KEY: "read_only"}   # tools replaced, relay kept
+    assert put(client, {}) == 200 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "read_only"}
+    assert put(client, {c.RELAY_KEY: "never"}) == 200 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "never"}
+    assert put(client, {c.RELAY_KEY: "ask"}) == 400 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "never"}
+    assert asyncio.run(c.permissions(other_ws, "posthog")) == {c.RELAY_KEY: "allow"}   # nobody else's is touched
+    assert put(other, {"t": "allow"}) == 200 and asyncio.run(c.permissions(other_ws, "posthog")) == {"t": "allow", c.RELAY_KEY: "allow"}
+
+
+def test_only_the_relay_key_takes_read_only_and_only_its_three_values(key, tmp_path):
+    client, ws = _app(tmp_path, c.Key("posthog", api="https://us.posthog.com"))
+    put = lambda body: client.put("/connectors/posthog/tools", json={"tools": body}).status_code   # noqa: E731
+    assert put({c.RELAY_KEY: "read_only"}) == 200 and asyncio.run(c.permissions(ws, "posthog")) == {c.RELAY_KEY: "read_only"}
+    assert put({c.RELAY_KEY: "ask"}) == 400 and put({"some_tool": "read_only"}) == 400
+    assert put({"some_tool": "ask", c.RELAY_KEY: "never"}) == 200
+    one = lambda tool, mode: client.put(f"/connectors/posthog/tools/{tool}", json={"mode": mode}).status_code   # noqa: E731
+    assert one(c.RELAY_KEY, "read_only") == 200 and one(c.RELAY_KEY, "ask") == 400 and one("some_tool", "read_only") == 400
 
 
 def test_the_route_refuses_a_connector_that_is_switched_off(key, tmp_path):
@@ -909,3 +1103,94 @@ def test_a_runaway_app_is_cut_off(key, tmp_path, monkeypatch):
     with fake:
         codes = [client.get("/connectors/posthog/fetch/api/x").status_code for _ in range(4)]
     assert codes == [200, 200, 429, 429]
+
+
+# --- a token with no lifetime and no refresh token (a GitHub OAuth-app token) -----------------------------
+
+def _token(response, permanent=False, **form):
+    class H(_HTTP):
+        async def post(self, url, data=None, json=None, headers=None): return _Resp(response)
+    g = c.OAuth2("google", authorize="https://a/auth", token="https://t/token", client_id=c.env("GID"), secret=c.env("GSECRET"), permanent=permanent)
+    with patch("httpx2.AsyncClient", H):
+        return asyncio.run(g._token({"token": "https://t/token", "client_id": "cid", "resource": None}, **form))
+
+
+def test_only_a_provider_that_documents_permanent_tokens_gets_one_and_only_for_a_sign_in_that_names_no_lifetime_and_no_refresh_token():
+    sign_in = {"grant_type": "authorization_code", "code": "c"}
+    bare = {"access_token": "a"}
+    assert _token(bare, permanent=True, **sign_in)["expires_at"] is None
+    assert _token(bare, **sign_in)["expires_at"] > time.time() + 3000                                  # any other provider: the default, as before
+    assert _token({**bare, "refresh_token": "r"}, permanent=True, **sign_in)["expires_at"] > time.time() + 3000   # expiring (GitHub's opt-in): refreshed as usual
+    assert abs(_token({**bare, "expires_in": 100}, permanent=True, **sign_in)["expires_at"] - time.time() - 100) < 5   # named: kept
+    assert _token(bare, permanent=True, grant_type="refresh_token", refresh_token="r")["expires_at"] is not None   # a refresh never makes it permanent
+
+
+def test_a_token_refusal_names_a_code_and_never_the_providers_text():
+    with pytest.raises(RuntimeError) as err:
+        _token({"error": "invalid_grant", "error_description": "user jane@x.com code 123 expired"})
+    assert str(err.value) == "google: invalid_grant"
+    with pytest.raises(RuntimeError) as err:
+        _token({"error": "Something went wrong for jane@x.com", "ok": False})
+    assert str(err.value) == "google: token request failed"
+
+
+def test_such_a_grant_is_used_as_it_is_and_never_refreshed(tmp_path):
+    ws = workspace("org:u1", tmp_path, base=f"file://{tmp_path}")
+    g = _google()
+    asyncio.run(credentials.put(ws, "google", {"access_token": "gho", "refresh_token": None, "expires_at": None}))
+    with patch.object(c.OAuth2, "_token", AsyncMock()) as tok:
+        assert asyncio.run(g.bearer(ws)) == "gho"
+    tok.assert_not_awaited()
+
+
+def test_a_run_out_grant_with_no_refresh_token_asks_to_connect_again_instead_of_failing_a_refresh(tmp_path):
+    ws = workspace("org:u1", tmp_path, base=f"file://{tmp_path}")
+    g = _google()
+    for stale in ({"access_token": "t", "refresh_token": None, "expires_at": time.time() - 1},   # a named lifetime that ran out
+                  {"access_token": "t", "expires_at": time.time() - 1}):                          # a grant stored before this fix
+        asyncio.run(credentials.put(ws, "google", stale))
+        with patch.object(c.OAuth2, "_token", AsyncMock()) as tok:
+            assert asyncio.run(g.bearer(ws)) is None
+        tok.assert_not_awaited()
+
+
+# ---- a callback spends its state once, even when duplicates arrive together ----
+
+@pytest.mark.parametrize("relayed", [False, True])
+def test_simultaneous_duplicate_callbacks_exchange_once(tmp_path, monkeypatch, relayed):
+    """Five callbacks for one authorization (direct, or bounced by the relay): one token exchange, one
+    connected grant; the rest are refused, and a late one neither exchanges nor replaces the grant."""
+    import httpx
+    from fastapi import Depends, FastAPI
+    from cycls._agent.web.routers import connectors_router
+    from cycls._app.auth import User
+    if relayed:
+        _relay_env(monkeypatch, origins="https://agent.example.com")
+    user = User(id="u1")
+    ws = workspace(user, tmp_path, base=f"file://{tmp_path}", ws=None)
+    app = FastAPI()
+    app.include_router(connectors_router(SimpleNamespace(connectors=[_google()]), Depends(lambda: ws),
+                                         Depends(lambda: user), tmp_path, f"file://{tmp_path}"))
+    calls = []
+
+    async def slow_exchange(self, client, code, redirect_uri, verifier):
+        calls.append((code, redirect_uri))
+        await asyncio.sleep(0.2)
+        return {"access_token": f"tok-{code}", "refresh_token": "r", "expires_at": time.time() + 3600}
+
+    async def go():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="https://agent.example.com") as http:
+            url = (await http.post("/connectors/google/authorize")).json()["url"]
+            q = parse_qs(urlparse(url).query)
+            assert q["redirect_uri"] == (["https://connect.cycls.ai/callback"] if relayed
+                                         else ["https://agent.example.com/connectors/google/callback"])
+            hit = lambda code: http.get("/connectors/google/callback", params={"code": code, "state": q["state"][0]})
+            first = await asyncio.gather(*[hit("c1") for _ in range(5)])
+            return first, await hit("late"), q["redirect_uri"][0]
+
+    with patch.object(c.OAuth2, "exchange", slow_exchange):
+        first, late, redirect = asyncio.run(go())
+    assert sorted(r.status_code for r in first) == [200, 400, 400, 400, 400]
+    assert late.status_code == 400
+    assert calls == [("c1", redirect)]                                           # one exchange, the authorization's redirect
+    assert asyncio.run(credentials.get(ws, "google"))["access_token"] == "tok-c1"

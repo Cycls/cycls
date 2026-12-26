@@ -7,10 +7,11 @@ credential store's key and names the user and workspace — the callback carries
 `cycls.env("NAME")` references, resolved when used, never pickled. An org admin can switch a connector off;
 each person sets allow / ask / never per tool, and `ask` stops the model with a confirm card.
 """
-import asyncio, base64, hashlib, hmac, json, os, re, time
+import asyncio, base64, hashlib, hmac, json, os, re, secrets, time
 from dataclasses import dataclass
 from urllib.parse import urlencode, urlparse
 from . import credentials, state
+from .._app.db import Conflict
 from .logs import log
 
 
@@ -198,7 +199,8 @@ def links_of(row, o):
 
 # ---- Tool permissions: allow / ask / never, per user, per connector ----
 MODES = ("allow", "ask", "never")
-RELAY_KEY = "_relay"   # reserved: the app relay's own allow/never, stored beside the tool choices
+RELAY_KEY = "_relay"   # reserved: the app relay's own allow / read_only / never, stored beside the tool choices
+RELAY_MODES = ("allow", "read_only", "never")   # `read_only`: GET only
 _WRITES = re.compile(r"^(create|write|update|delete|remove|send|post|put|patch|upload|copy|move|rename|set|add|insert|share|publish|execute|run|edit|modify|trash|archive|cancel|refund)")
 
 
@@ -213,7 +215,7 @@ def writes(tool):
 def mode(server, tool, chosen):
     """What the user picked, else the default: read-only runs, anything that writes asks — a one-tool
     server with a per-call classifier does both, so it asks."""
-    return chosen.get(f"{server.label}_{tool.name}") or ("ask" if server._writes or writes(tool) else "allow")
+    return chosen.get(f"{server.label}_{tool.name}") or ("ask" if server._writes or writes(tool) or tool.name in getattr(server, "_confirm", ()) else "allow")
 
 
 async def permissions(ws, name):
@@ -242,7 +244,43 @@ def approval_key(tool, inp):
     return f"{tool}:{hashlib.sha256(json.dumps(args, sort_keys=True, default=str).encode()).hexdigest()[:12]}"
 
 
-def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, danger=False):
+APPROVAL_TTL = 1800   # a confirm card's approval is good this long, and once
+_UNVERIFIED = "Error: this approval could not be checked, so nothing was done. Try again, and tell the user if it repeats."
+
+
+def _bound(tool, connector, inp, ctx):
+    """What one approval is for: this person's call of this tool, with these arguments, in this workspace and chat."""
+    return {"t": approval_key(tool, inp), "o": connector, "u": str(getattr(ctx.user, "id", ctx.user)),
+            "w": ctx.workspace.path, "c": ctx.chat_id}
+
+
+def issue_approval(tool, inp, ctx, connector):
+    """The key of a `MCP.confirm` card: what the call is (`approval_key`) and a signed, expiring ticket bound to it
+    and to who is asking, with a nonce of its own, so two cards for the same call are two approvals."""
+    return f"{approval_key(tool, inp)}|{sign({**_bound(tool, connector, inp, ctx), 'n': secrets.token_hex(8)}, APPROVAL_TTL, key=state_key())}"
+
+
+async def _consume(tool, inp, ctx, connector):
+    """Whether `ctx.approvals` holds an unused, unexpired ticket issued for exactly this call, and if so, use it up:
+    the org store's create-only write makes that one winner across processes, turns and concurrent requests."""
+    want = _bound(tool, connector, inp, ctx)
+    for a in ctx.approvals:
+        ticket = str(a).partition("|")[2]
+        try:
+            got = verify(ticket, key=state_key())
+        except Exception:   # not ours, forged or expired
+            continue
+        if any(got.get(k) != v for k, v in want.items()):
+            continue
+        try:
+            await _orgdb(ctx.workspace).put(f"approvals/{got['n']}", {"at": time.time()}, create=True)
+        except Conflict:   # used already
+            continue
+        return True
+    return False
+
+
+def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, danger=False, single=False):
     """Runs with the person's approval for this exact call, or under Auto or Always allow unless the call is
     hard (the person set Ask) or destroys something: a delete asks even after Always allow. With a classifier,
     a call it deems a read passes. Otherwise the confirm card, and the model stops. Every decision but a read
@@ -250,8 +288,14 @@ def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, 
     async def call(inp, ctx):
         key, args = approval_key(tool, inp), inp or {}
         risky = danger or bool(classify and _DESTRUCTIVE.search(json.dumps(args).lower()))
-        how = ("approved" if key in ctx.approvals else "read" if classify and not classify(tool, args)
-               else "auto" if (ctx.auto or allowed) and not hard and not risky else "asked")
+        if single:   # `MCP.confirm`: only a ticket this server issued for exactly this call, used once, runs it
+            try:
+                how = "approved" if ctx.approvals and await _consume(tool, inp, ctx, connector) else "asked"
+            except Exception:   # no way to establish that it is unused: nothing runs
+                return _UNVERIFIED
+        else:
+            how = ("approved" if key in ctx.approvals else "read" if classify and not classify(tool, args)
+                   else "auto" if (ctx.auto or allowed) and not hard and not risky else "asked")
         if how != "read":
             log("approval", user=ctx.user, chat_id=ctx.chat_id, tool=tool, connector=connector, how=how)
         if how in ("approved", "auto"):
@@ -261,6 +305,9 @@ def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, 
         if how != "asked":
             return await fn(inp, ctx)
         from .tools import tool_step   # the tools module imports this one
+        if single:
+            try: key = issue_approval(tool, inp, ctx, connector)
+            except Exception: return _UNVERIFIED
         return {**tool_step(tool, inp), "type": "ui", "action": "confirm", "tool": tool, "key": key,
                 "connector": connector, "label": label, "args": inp, "risk": "destructive" if risky else "write",
                 "ack": f"{label} needs the user's approval — a card is asking them. End your turn now. "
@@ -303,14 +350,24 @@ async def warm(server):
         await _anonymous(server, None, server._url)
 
 
+async def resolve(o, ws):
+    """(token, address) for one caller. The address is read, then the token, then the address again: a connector
+    that changed address in between yields neither, never a token for the old address sent to the new. Both come
+    from this workspace's own storage, and an addressed connector's `bearer` answers only for its current address."""
+    url = await o.endpoint(ws) if o.addressed else None
+    token = await o.bearer(ws)
+    if o.addressed and await o.endpoint(ws) != url:
+        return None, None
+    return token, url
+
+
 async def tools_for(server, ws):
     """One server's tools for the caller, and whether they hold a token for it: discovered with their grant, then
     their policy — `never` drops a tool, `ask` gates it. A key connector with no key contributes nothing, silently;
     an OAuth server still lists anonymously so the connect card can appear. A refusal is asked again behind a turn,
     never in front of one: most people have connected nothing, and six refusals in a row were ~3.5 s a turn."""
     o = server._connector
-    token = await o.bearer(ws) if o else None
-    url = await o.endpoint(ws) if o and o.addressed else None
+    token, url = await resolve(o, ws) if o else (None, None)
     if o and o.kind == "key" and token is None and url is None:
         return [], {}, {}, False
     at = url or getattr(server, "_url", None)
@@ -329,11 +386,12 @@ async def tools_for(server, ws):
     found = {f"{server.label}_{t.name}": t for t in await server.tools(token, url)}
     modes = {k: mode(server, t, chosen) for k, t in found.items()}
 
-    def policy(k, f):   # Ask gates; Always allow gates a tool that writes too, so a delete still asks
+    def policy(k, f):   # Ask gates; Always allow gates a tool that writes too, so a delete still asks; `.confirm()` always asks
         t, m = found.get(k), modes.get(k)
-        if m == "ask" or (m == "allow" and t and (server._writes or writes(t))):
-            return gated(f, k, names[k], o.name, server._writes, hard=chosen.get(k) == "ask",
-                         allowed=m == "allow", danger=bool(t and destructive(t)))
+        sure = bool(t and t.name in getattr(server, "_confirm", ()))
+        if m == "ask" or (m == "allow" and t and (server._writes or writes(t) or sure)):
+            return gated(f, k, names[k], o.name, server._writes, hard=sure or chosen.get(k) == "ask",
+                         allowed=m == "allow", danger=bool(t and destructive(t)), single=sure)
         return f
     return ([s for s in schemas if modes.get(s["name"]) != "never"],
             {k: policy(k, f) for k, f in fns.items() if modes.get(k) != "never"},
@@ -389,10 +447,13 @@ async def relay(o, ws, path, *, method="GET", headers=None, body=None, timeout=3
     import httpx2
     if not o.api:
         return 400, b'{"error":"this connector has no API base"}', "application/json"
+    if o.api_allows and not o.api_allows(str(method or "GET").upper(), str(path or "").lstrip("/")):
+        return 403, b'{"error":"this connector does not allow that path"}', "application/json"
     if not (token := await o.bearer(ws)):
         return 401, b'{"error":"not connected"}', "application/json"
     path = str(path or "")
-    if ".." in path or "\\" in path or "\0" in path or "://" in path or path.startswith("//"):
+    route = path.split("?", 1)[0]   # only this part can climb or name a host: a query value may hold `..` or a url
+    if ".." in route or "\\" in route or "\0" in path or "://" in route or route.startswith("//"):
         return 400, b'{"error":"bad path"}', "application/json"
     url = f"{o.api}/{path.lstrip('/')}"
     if not url.startswith(o.api + "/") or urlparse(url).netloc != urlparse(o.api).netloc:
@@ -461,11 +522,15 @@ class Connector:
 
     def __init__(self, name, *, scope="user", description=None, icon=None, prompts=(), developer=None, category=None,
                  website=None, title=None, about=None, use_cases=(), skills=(), privacy=None, terms=None, docs=None,
-                 api=None, api_headers=None, relay=True, auth="bearer", auth_name=None):
+                 api=None, api_headers=None, relay=True, auth="bearer", auth_name=None, relay_mode="allow",
+                 api_allows=None):
         if scope not in ("user", "workspace", "either"):
             raise ValueError(f'scope must be "user", "workspace" or "either"; got {scope!r}')
         if auth not in self.AUTH:
             raise ValueError(f"auth must be one of {self.AUTH}; got {auth!r}")
+        if relay_mode not in RELAY_MODES:
+            raise ValueError(f"relay_mode must be one of {RELAY_MODES}; got {relay_mode!r}")
+        self.relay_mode = relay_mode   # what an app may do through the relay for a person who has made no `_relay` choice
         self.auth = auth
         self.auth_name = auth_name or ("X-API-Key" if auth == "header" else "api_key")
         if api and not str(api).startswith("https://"):
@@ -473,6 +538,7 @@ class Connector:
         self.relay = relay   # False for a fixed app whose console we would rather not touch — it keeps its own callback
         self.api = str(api).rstrip("/") if api else None   # REST base an app may reach through the relay
         self.api_headers = dict(api_headers or {})          # fixed headers that base requires, e.g. Notion-Version
+        self.api_allows = api_allows   # fn(method, path with query) -> bool: what the relay may send under `api`; None, anything
         self.name, self.scope = name, scope
         self.description, self.icon, self.prompts = description, icon, list(prompts)   # the directory card and detail page
         self.developer, self.category, self.website = developer, category, website
@@ -577,15 +643,21 @@ async def _register(meta, redirect, name):
     return {"client_id": r.json()["client_id"], "redirect": redirect, "issuer": meta.get("issuer"), "name": CLIENT_NAME}
 
 
+def _due(grant):
+    """A grant that names its expiry and is within a minute of it; `expires_at: None` never expires."""
+    return grant.get("expires_at") is not None and grant["expires_at"] < time.time() + 60
+
+
 class OAuth2(Connector):
     kind = "oauth"
 
-    def __init__(self, name, *, authorize=None, token=None, client_id=None, secret=None, scopes=(), extra=None, mcp=None, **kw):
+    def __init__(self, name, *, authorize=None, token=None, client_id=None, secret=None, scopes=(), extra=None, mcp=None, permanent=False, **kw):
         super().__init__(name, **kw)
         if not mcp and not (authorize and token and client_id):
             raise ValueError("OAuth2 needs authorize, token and client_id — or mcp=<server url> to discover them")
         self.authorize, self.token = authorize, token
         self.client_id, self.secret, self.scopes = client_id, secret, list(scopes)
+        self.permanent = permanent   # the provider documents tokens that never expire (GitHub OAuth apps): a sign-in naming no lifetime and no refresh token is kept as is
         self.extra, self.mcp = dict(extra or {}), mcp   # mcp: a server that publishes its auth server and registers clients on the fly
 
     async def client(self, ws, redirect):
@@ -618,8 +690,10 @@ class OAuth2(Connector):
         r.raise_for_status()
         t = r.json()
         if "access_token" not in t:   # Slack answers 200 with {"ok": false, "error": …} — a KeyError would hide why
-            raise RuntimeError(f"{self.name}: {t.get('error') or t.get('error_description') or t}")
-        return {"access_token": t["access_token"], "refresh_token": t.get("refresh_token"), "expires_at": time.time() + t.get("expires_in", 3600),
+            error = t.get("error")   # a code, never the provider's free text or body
+            raise RuntimeError(f"{self.name}: {error if isinstance(error, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', error) else 'token request failed'}")
+        unrenewable = self.permanent and "expires_in" not in t and not t.get("refresh_token") and form.get("grant_type") == "authorization_code"
+        return {"access_token": t["access_token"], "refresh_token": t.get("refresh_token"), "expires_at": None if unrenewable else time.time() + t.get("expires_in", 3600),
                 "token_endpoint": client["token"], "client_id": client["client_id"], "resource": client["resource"]}
 
     async def exchange(self, client, code, redirect_uri, verifier):
@@ -636,7 +710,9 @@ class OAuth2(Connector):
         at a time per grant — a refresh token may work once (GitHub's does) — and it saves even if the turn that
         started it stops, so the new token is never lost."""
         grant, _ = await credentials.find(ws, self.name)
-        if grant and grant["expires_at"] < time.time() + 60:
+        if grant and _due(grant):
+            if not grant.get("refresh_token"):
+                return None   # nothing can renew it, and asking only fails: the person connects again
             key = (self.name, grant.get("refresh_token") or grant["access_token"])
             if not (job := _renewing.get(key)):
                 job = _renewing[key] = asyncio.ensure_future(self._renew(ws))
@@ -646,7 +722,7 @@ class OAuth2(Connector):
 
     async def _renew(self, ws):
         grant, shared = await credentials.find(ws, self.name)   # another container may have refreshed it already
-        if grant and grant["expires_at"] < time.time() + 60:
+        if grant and _due(grant):
             grant = await self.refresh(grant)
             await credentials.put(ws, self.name, grant, shared=shared)
         return grant
