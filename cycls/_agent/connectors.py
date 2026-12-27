@@ -661,7 +661,7 @@ class OAuth2(Connector):
         if grant and _due(grant):
             if not grant.get("refresh_token"):
                 return None   # nothing can renew it, and asking only fails: the person connects again
-            key = (self.name, grant.get("refresh_token") or grant["access_token"])
+            key = (self.name, grant["refresh_token"])
             if not (job := _renewing.get(key)):
                 job = _renewing[key] = asyncio.ensure_future(self._renew(ws))
                 job.add_done_callback(lambda t: (_renewing.pop(key, None), t.cancelled() or t.exception()))

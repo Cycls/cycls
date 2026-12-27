@@ -628,6 +628,22 @@ def test_a_successful_exchange_still_stores_the_grant(tmp_path):
     assert asyncio.run(credentials.get(ws, "google"))["access_token"] == "a"
 
 
+def test_a_sign_in_leaves_nothing_pending_and_a_replay_is_still_refused(tmp_path):
+    client, ws = _app(tmp_path, _google())
+
+    async def pending():
+        return [k async for k, _ in credentials._db(ws, False).items(prefix="_pending/")]
+
+    with patch.object(c.OAuth2, "exchange", AsyncMock(return_value={"access_token": "a", "refresh_token": "r", "expires_at": 9e12})):
+        for params in ({"code": "c"}, {"error": "access_denied"}):   # connected, and refused
+            st = _state(client)
+            r = client.get("/connectors/google/callback", params={**params, "state": st})
+            assert r.status_code in (200, 400) and "you can close this tab" not in r.text and "\u2014" not in r.text
+            assert "إغلاق هذه الصفحة" in r.text and asyncio.run(pending()) == []   # no marker kept, nothing waiting
+            assert client.get("/connectors/google/callback", params={"code": "c", "state": st}).status_code == 400
+            assert asyncio.run(pending()) == []
+
+
 def test_a_connectors_own_plain_refusal_passes_through_and_still_spends_the_state(tmp_path):
     from fastapi import HTTPException
     client, ws = _app(tmp_path, _google())

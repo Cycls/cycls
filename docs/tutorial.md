@@ -871,7 +871,8 @@ caller's grant, the approval card and the person's allow / ask / never.
   call: `fn(url=, headers=, timeout=)` returns an `httpx2.AsyncClient`, `url` being the
   address it is for (a person's own, when the connector carries one). The SDK enters and
   closes it and adds the bearer. A listing is kept per client, so two servers that reach the
-  same address differently never share a catalogue.
+  same address differently never share a catalogue, and the factory must be hashable (a function
+  or a frozen dataclass).
 - `MCP.hooks(tools=, prompts=, handler=)`. `tools(found, *, url, connected)` filters what
   discovery found (`.allow()` still applies after), told the address it came from and
   whether the caller holds a grant, never the token. `prompts=False` asks the server for

@@ -156,7 +156,8 @@ class MCP:
         """Choose the http client this server's discovery and calls use: `factory(url=, headers=, timeout=)`
         returns an `httpx2.AsyncClient`, `url` being the address it is for (a per-person one when the
         connector carries it). Only the client is yours — the SDK enters and closes it, adds the bearer
-        and speaks MCP over it, for the tool list, the prompts and every call."""
+        and speaks MCP over it, for the tool list, the prompts and every call. Kept listings are filed under the
+        factory, so it must be hashable: a function, or a frozen dataclass."""
         return self._copy(_client=factory)
 
     def limit(self, tools: int):
@@ -282,8 +283,6 @@ class MCP:
         OAuth connector needs both, read as a pair for this caller (`connectors.resolve`): the token is only
         ever sent to the address it was read with."""
         o = self._connector
-        if not o:
-            return None, self._url
         token, url = await resolve(o, ws)
         if o.addressed:   # an address alone is the credential of a key; an OAuth one needs its token too
             return None if not url or (o.kind == "oauth" and not token) else (token, url)

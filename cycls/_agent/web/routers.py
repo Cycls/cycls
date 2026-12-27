@@ -11,7 +11,7 @@ from typing import Any, Optional
 from urllib.parse import urljoin, urlsplit, parse_qs
 from fastapi import APIRouter, Depends, Request, Response, HTTPException
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 
 from cycls._app.db import DB, Conflict, Workspace, workspace
 from cycls._agent import catalog, connectors as oauth, credentials, spill, state, trash
@@ -34,6 +34,12 @@ _OAUTH_ERRORS = frozenset({
     "invalid_request", "unauthorized_client", "access_denied", "unsupported_response_type", "invalid_scope", "server_error",
     "temporarily_unavailable", "invalid_client", "invalid_grant", "unsupported_grant_type", "interaction_required",
     "login_required", "consent_required", "account_selection_required", "exchange_failed"})
+
+
+def _popup(en, ar, script, status_code=200):
+    """The connect popup's last page: one line in each language, then the script that tells the page that opened it."""
+    return HTMLResponse(f'<body style="font:16px system-ui,sans-serif;text-align:center;padding:3em 1em"><p>{en}</p>'
+                        f'<p dir="rtl" lang="ar">{ar}</p><script>{script}</script></body>', status_code=status_code)
 
 def _search_rows(body):
     """Citation rows out of a stored `web_search` tool_result. The tool writes
@@ -2545,7 +2551,6 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
     """Connect, list and disconnect grants. The callback is reached by the
     provider's redirect — no JWT — so it trusts the signed state, which names
     the user and workspace; the PKCE verifier waits in the user's own slot."""
-    from fastapi.responses import HTMLResponse
     r = APIRouter()
     reg = {o.name: o for o in cycls_app.connectors}
 
@@ -2660,12 +2665,14 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         if p["c"] != name:
             raise HTTPException(status_code=400, detail="bad state")
         o, ws = _get(name), workspace(p["s"], volume, base=base, ws=p["w"])
-        if not await credentials.claim(ws, f"_pending/{p['n']}.claimed"):   # a duplicate callback: the state is spent once, atomically
+        claimed = f"_pending/{p['n']}.claimed"
+        if not await credentials.claim(ws, claimed):   # a duplicate callback: the state is spent once, atomically
             raise HTTPException(status_code=400, detail="unknown or used state")
         pending = await credentials.get(ws, f"_pending/{p['n']}")
+        await credentials.delete(ws, f"_pending/{p['n']}")
+        await credentials.delete(ws, claimed)   # with the pending row gone, a late duplicate is refused all the same
         if not pending:
             raise HTTPException(status_code=400, detail="unknown or used state")
-        await credentials.delete(ws, f"_pending/{p['n']}")
         grant = None
         if code and not error:
             try:
@@ -2677,15 +2684,13 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
         if not grant:   # the provider said no (access_denied…) or the exchange failed: a signed, spent state, and a popup that tells its opener
             reason = error if error in _OAUTH_ERRORS else "error"   # a recognized code, never the provider's free text
             log("connector", action="connect_failed", connector=name, reason=reason, subject=p["s"], ws=p["w"])
-            return HTMLResponse(f"<p>Couldn't connect ({reason}) — you can close this tab.</p><script>"   # stays open: it is where the person reads why
-                                f"window.opener&&window.opener.postMessage({{type:'cycls:connect_failed',connector:{json.dumps(name)},reason:{json.dumps(reason)}}},location.origin)</script>",
-                                status_code=400)
+            return _popup("Couldn't connect. You can close this tab.", "تعذّر الربط، يمكنك إغلاق هذه الصفحة",   # stays open: it is where the person reads it failed
+                          f"window.opener&&window.opener.postMessage({{type:'cycls:connect_failed',connector:{json.dumps(name)},reason:{json.dumps(reason)}}},location.origin)", 400)
         await credentials.put(ws, name, grant, shared=p["k"] == "workspace")
         log("connector", action="connected", connector=name, scope=p["k"], subject=p["s"], ws=p["w"])
         await _kept(activity.audit(ws, activity.change(ws, "connector_connected", scope=p["k"]), name))
-        return HTMLResponse("<p>Connected — you can close this tab.</p><script>"
-                            f"window.opener&&window.opener.postMessage({{type:'cycls:connected',connector:{json.dumps(name)}}},location.origin);"
-                            "window.close()</script>")
+        return _popup("Connected. You can close this tab.", "تم الربط، يمكنك إغلاق هذه الصفحة",
+                      f"window.opener&&window.opener.postMessage({{type:'cycls:connected',connector:{json.dumps(name)}}},location.origin);window.close()")
 
     @r.delete("/connectors/{name}")
     async def disconnect(name: str, scope: str | None = None, ws: Workspace = ws_dep, user: Any = user_dep):
