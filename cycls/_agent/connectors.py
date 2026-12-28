@@ -250,7 +250,10 @@ def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, 
     async def call(inp, ctx):
         key, args = approval_key(tool, inp), inp or {}
         risky = danger or bool(classify and _DESTRUCTIVE.search(json.dumps(args).lower()))
-        how = ("approved" if key in ctx.approvals else "read" if classify and not classify(tool, args)
+        # A connector's own card may send the key with `|` and its own request id after it: the SDK reads the call's
+        # part, and the connector, inside this gate, decides which request the whole string answers.
+        approved = any(a.partition("|")[0] == key for a in ctx.approvals)
+        how = ("approved" if approved else "read" if classify and not classify(tool, args)
                else "auto" if (ctx.auto or allowed) and not hard and not risky else "asked")
         if how != "read":
             log("approval", user=ctx.user, chat_id=ctx.chat_id, tool=tool, connector=connector, how=how)
