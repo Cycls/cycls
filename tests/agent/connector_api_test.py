@@ -747,3 +747,32 @@ def test_only_a_recognized_oauth_error_code_is_shown_from_the_callback(tmp_path)
     for given, shown in (("invalid_scope", "invalid_scope"), ("please_call_555_0100", "error"), ("access_denied", "access_denied")):
         r = client.get("/connectors/google/callback", params={"error": given, "state": _state(client)})
         assert r.status_code == 400 and f'reason:"{shown}"' in r.text and "555" not in r.text
+
+
+def test_the_audit_log_records_calls_that_were_made_and_never_cards(tmp_path, monkeypatch):
+    from cycls._agent import activity
+    from cycls._agent.tools import ToolContext
+    rows = []
+
+    async def acted(ctx, tool, connector, how):
+        rows.append(how)
+
+    monkeypatch.setattr(activity, "acted", acted)
+    ws = workspace("org:nobody", tmp_path, base=f"file://{tmp_path}")
+
+    def run(result, approved=False, auto=True):
+        async def fn(inp, ctx):
+            if isinstance(result, Exception):
+                raise result
+            return result
+        keys = [c.approval_key("t", {})] if approved else []
+        return asyncio.run(c.gated(fn, "t", "T", "x")({}, ToolContext("u", ws, "c", frozenset(keys), auto=auto)))
+
+    for card in ({"type": "ui", "action": "confirm"}, {"type": "ui", "action": "connect"}):
+        assert run(card) == card and run(card, approved=True) == card   # a package's own card, or Connect
+    assert run("sent", auto=False)["action"] == "confirm"   # the SDK's own card
+    assert rows == []
+    assert run("sent") == "sent" and run("sent", approved=True) == "sent" and run("Error: 500") == "Error: 500"
+    with pytest.raises(TimeoutError):
+        run(TimeoutError())
+    assert rows == ["auto", "approved", "auto", "auto"]

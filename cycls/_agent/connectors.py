@@ -246,7 +246,7 @@ def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, 
     """Runs with the person's approval for this exact call, or under Auto or Always allow unless the call is
     hard (the person set Ask) or destroys something: a delete asks even after Always allow. With a classifier,
     a call it deems a read passes. Otherwise the confirm card, and the model stops. Every decision but a read
-    is an audit line."""
+    is a log line; the audit log gets a row for a call that was made, not for one that ended on a card."""
     async def call(inp, ctx):
         key, args = approval_key(tool, inp), inp or {}
         risky = danger or bool(classify and _DESTRUCTIVE.search(json.dumps(args).lower()))
@@ -256,8 +256,14 @@ def gated(fn, tool, label, connector, classify=None, hard=False, allowed=False, 
             log("approval", user=ctx.user, chat_id=ctx.chat_id, tool=tool, connector=connector, how=how)
         if how in ("approved", "auto"):
             from . import activity
-            try: await activity.acted(ctx, tool, connector, how)
-            except Exception as e: log("warn", message=f"connector action not in the audit log: {e}")
+            out = None
+            try:
+                out = await fn(inp, ctx)
+                return out
+            finally:   # a call that raised may still have reached the provider; a card means nothing was sent
+                if not (isinstance(out, dict) and out.get("type") == "ui"):
+                    try: await activity.acted(ctx, tool, connector, how)
+                    except Exception as e: log("warn", message=f"connector action not in the audit log: {e}")
         if how != "asked":
             return await fn(inp, ctx)
         from .tools import tool_step   # the tools module imports this one
