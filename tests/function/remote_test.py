@@ -141,6 +141,16 @@ def test_bind_converts_by_signature():
     assert _bind(fn, ["--name", "abc"]) == {"name": "abc"}            # unparseable → str
     assert _bind(fn, ["--data", "[1, 2]", "--flag", "False"]) == {"data": [1, 2], "flag": False}
 
+    def typed(dry_run: bool = True, ids: list[int] = None, scale: float = 1.0):
+        pass
+
+    assert _bind(typed, ["--dry_run", "False"]) == {"dry_run": False}       # bool("False") would be True
+    assert _bind(typed, ["--dry_run", "true"]) == {"dry_run": True}
+    assert _bind(typed, ["--ids", "[1, 2]"]) == {"ids": [1, 2]}             # a generic literal-evals
+    assert _bind(typed, ["--scale", "2"]) == {"scale": 2.0}
+    with pytest.raises(SystemExit):                                   # not a yes or no
+        _bind(typed, ["--dry_run", "maybe"])
+
     def required(x):
         pass
 
