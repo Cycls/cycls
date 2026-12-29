@@ -2695,7 +2695,7 @@ def connectors_router(cycls_app, ws_dep, user_dep, volume, base):
     @r.delete("/connectors/{name}")
     async def disconnect(name: str, scope: str | None = None, ws: Workspace = ws_dep, user: Any = user_dep):
         chosen = await _slot_or_4xx(_get(name), scope, user, ws)
-        await credentials.delete(ws, name, shared=chosen == "workspace")
+        await credentials.forget(ws, name, shared=chosen == "workspace")   # and its notes
         log("connector", user=user, action="disconnected", connector=name, scope=chosen)
         await _kept(activity.audit(ws, activity.change(ws, "connector_disconnected", scope=chosen), name))
         return {"ok": True}

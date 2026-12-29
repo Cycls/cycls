@@ -1,6 +1,7 @@
 """The connector-facing seams: MCP.client_factory / MCP.hooks, the cycls.connect surface, and the OAuth
 callback's handling of a provider's refusal."""
 import asyncio
+import time
 import types
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -125,7 +126,7 @@ def test_a_handler_hook_sits_inside_the_connector_grant_and_per_tool_policy(tmp_
 # --- cycls.connect ---------------------------------------------------------------------------
 
 def test_connect_surface_is_narrow_and_aliases_the_sdk(tmp_path):
-    assert set(cycls.connect.__all__) == {"CLIENT_NAME", "approval_key", "verify_state", "open_workspace", "org_db",
+    assert set(cycls.connect.__all__) == {"CLIENT_NAME", "approval_key", "verify_state", "open_workspace", "notes",
                                           "get_grant", "put_secret", "delete_grant"}
     assert cycls.connect.approval_key is c.approval_key
     assert cycls.connect.verify_state(c.sign({"c": "x"}, 600, key=c.state_key()))["c"] == "x"   # the state the SDK signed
@@ -140,6 +141,81 @@ def test_connect_surface_is_narrow_and_aliases_the_sdk(tmp_path):
         return got, await cycls.connect.get_grant(ws, "n")
 
     assert asyncio.run(go()) == (({"k": 1}, False), (None, False))
+    for name in ("_permissions/gmail", "_notes/gmail/x", "_pending/x", "a/b", "../x", ""):   # the SDK's own rows, or no name
+        with pytest.raises(ValueError):
+            asyncio.run(cycls.connect.put_secret(ws, name, {}))
+        with pytest.raises(ValueError):
+            asyncio.run(cycls.connect.get_grant(ws, name))
+
+
+def _ws(tmp_path, ws_id=None):
+    return workspace("org:u1", tmp_path, base=f"file://{tmp_path}", ws=ws_id)
+
+
+def _files(tmp_path):
+    return sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*.json"))
+
+
+def test_a_connectors_notes_stay_in_its_own_corner_encrypted(tmp_path):
+    notes = cycls.connect.notes(_ws(tmp_path), "gmail")
+    asyncio.run(notes.put("confirm/7f2a", {"state": "s3cret"}, ttl=600))
+    assert asyncio.run(notes.get("confirm/7f2a")) == {"state": "s3cret"}
+    assert _files(tmp_path) == ["org/.secrets/u1/_notes/gmail/confirm/7f2a.json"]     # in the person's own folder
+    assert "s3cret" not in (tmp_path / _files(tmp_path)[0]).read_text()               # encrypted like a sign-in
+    for bad in ("../x", "/x", "a/../b", ".hidden", "a//b", "x" * 200, "a/b/c/d/e"):
+        with pytest.raises(ValueError):
+            asyncio.run(notes.get(bad))
+    for bad in ("../gmail", "_permissions", "a/b", ""):
+        with pytest.raises(ValueError):
+            cycls.connect.notes(_ws(tmp_path), bad)
+    for ttl in (0, -1, 8 * 86400):                                                    # every note ends, within a week
+        with pytest.raises(ValueError):
+            asyncio.run(notes.put("k", 1, ttl=ttl))
+    with pytest.raises(TypeError):
+        asyncio.run(notes.put("k", 1))
+
+
+def test_notes_are_gone_by_their_time_and_a_write_clears_the_expired(tmp_path):
+    notes = cycls.connect.notes(_ws(tmp_path), "gmail")
+    asyncio.run(notes.put("old", 1, ttl=600))
+    asyncio.run(notes.put("older", 2, ttl=600))
+    with patch.object(credentials.time, "time", return_value=time.time() + 601):
+        assert asyncio.run(notes.get("old")) is None                                  # past its time: absent, and removed
+        asyncio.run(notes.put("new", 3, ttl=600))                                     # a write sweeps the rest
+    assert _files(tmp_path) == ["org/.secrets/u1/_notes/gmail/new.json"]
+
+
+def test_a_claim_has_one_winner_until_it_is_let_go_or_runs_out(tmp_path):
+    notes = cycls.connect.notes(_ws(tmp_path), "gmail")
+
+    async def race():
+        return await asyncio.gather(*(notes.claim("used/n1", ttl=600) for _ in range(5)))
+
+    assert sorted(asyncio.run(race())) == [False] * 4 + [True]
+    assert asyncio.run(notes.get("used/n1")) == {}
+    asyncio.run(notes.delete("used/n1"))
+    assert asyncio.run(notes.claim("used/n1", ttl=0.2))                               # let go: takeable again
+    time.sleep(0.25)
+    assert asyncio.run(notes.claim("used/n1", ttl=600))                               # ran out: taken over
+    assert not asyncio.run(notes.claim("used/n1", ttl=600))
+
+
+def test_shared_notes_sit_with_the_teams_sign_ins_and_go_when_the_connector_disconnects(tmp_path):
+    ws = _ws(tmp_path, ws_id="t-abc")
+    asyncio.run(cycls.connect.put_secret(ws, "hubspot", {"k": 1}, shared=True))
+    asyncio.run(cycls.connect.notes(ws, "hubspot", shared=True).put("x", 1, ttl=600))
+    asyncio.run(cycls.connect.notes(ws, "slack").put("y", 2, ttl=600))
+    assert "org/ws/t-abc/.connectors/_notes/hubspot/x.json" in _files(tmp_path)
+    asyncio.run(cycls.connect.delete_grant(ws, "hubspot", shared=True))
+    assert _files(tmp_path) == ["org/.secrets/u1/_notes/slack/y.json"]                # its sign-in and notes gone, slack's kept
+
+
+def test_disconnecting_clears_the_connectors_notes(tmp_path):
+    client, ws = _app(tmp_path, _google())
+    asyncio.run(credentials.put(ws, "google", {"access_token": "a", "refresh_token": "r", "expires_at": 9e12}))
+    asyncio.run(cycls.connect.notes(ws, "google").put("x", 1, ttl=600))
+    assert client.delete("/connectors/google").json() == {"ok": True}
+    assert asyncio.run(cycls.connect.notes(ws, "google").get("x")) is None and asyncio.run(credentials.get(ws, "google")) is None
 
 
 # --- OAuth callback --------------------------------------------------------------------------

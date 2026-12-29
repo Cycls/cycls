@@ -42,6 +42,32 @@ def test_authorize_url_carries_pkce_state_and_resolved_client_id():
     assert q["access_type"] == ["offline"] and "verifier-xyz" not in url
 
 
+def test_one_refresh_across_containers_and_the_others_use_its_token(tmp_path):
+    """Another container holds the grant's lock: this one waits and uses the token that one saves, never refreshing
+    itself. A lock whose holder died is taken over once it runs out, and let go after."""
+    ws = workspace("org:u1", tmp_path, base=f"file://{tmp_path}")
+    g, lock = _google(), credentials.Notes(ws, "google")
+    stale = {"access_token": "old", "refresh_token": "r1", "expires_at": time.time() - 1}
+    asyncio.run(credentials.put(ws, "google", stale))
+
+    async def elsewhere():
+        assert await lock.claim("refresh", ttl=60)
+        task = asyncio.ensure_future(g._renew(ws))
+        await asyncio.sleep(0.3)
+        await credentials.put(ws, "google", {"access_token": "theirs", "refresh_token": "r2", "expires_at": time.time() + 3600})
+        await lock.delete("refresh")
+        return await task
+
+    with patch.object(c.OAuth2, "_token", AsyncMock()) as tok:
+        assert asyncio.run(elsewhere())["access_token"] == "theirs" and not tok.await_count
+
+    asyncio.run(credentials.put(ws, "google", stale))
+    assert asyncio.run(lock.claim("refresh", ttl=0.2))                                     # its holder died
+    with patch.object(c.OAuth2, "_token", AsyncMock(return_value={"access_token": "mine", "refresh_token": "r3", "expires_at": time.time() + 3600})):
+        assert asyncio.run(g._renew(ws))["access_token"] == "mine"
+    assert asyncio.run(lock.get("refresh")) is None
+
+
 def test_bearer_refreshes_a_stale_grant_and_writes_it_back(tmp_path):
     ws = workspace("org:u1", tmp_path, base=f"file://{tmp_path}")
     g = _google()
@@ -380,6 +406,31 @@ def test_an_mcp_server_registers_its_own_client_once_per_org_and_refreshes_witho
 def test_oauth2_needs_an_app_or_an_mcp_server():
     with pytest.raises(ValueError):
         c.OAuth2("x")
+
+
+def test_a_connectors_name_is_a_plain_key():
+    for bad in ("my connector", "a/b", "_notes", "../x", "", "x" * 65):
+        with pytest.raises(ValueError):
+            c.Key(bad)
+    assert c.Key("google-drive").name == "google-drive" and c.Key("tiktok_ads").name == "tiktok_ads"
+
+
+def test_a_subclass_chooses_how_the_server_is_reached_and_the_sdk_keeps_the_client(tmp_path):
+    meta = {"issuer": "https://mcp.x", "authorization_endpoint": "https://mcp.x/authorize", "token_endpoint": "https://mcp.x/token"}
+    asked = []
+
+    class Pinned(c.OAuth2):
+        async def discover(self):
+            asked.append("discover"); return meta
+
+        async def register(self, meta, redirect):
+            asked.append("register"); return {"client_id": "pin1", "redirect": redirect, "issuer": meta["issuer"], "name": c.CLIENT_NAME}
+
+    ws = workspace("org:u1", tmp_path, base=f"file://{tmp_path}")
+    o = Pinned("pinned", mcp="https://mcp.x/mcp")
+    assert asyncio.run(o.client(ws, "https://a/cb"))["client_id"] == "pin1"
+    assert asyncio.run(o.client(ws, "https://a/cb"))["client_id"] == "pin1" and asked == ["discover", "register", "discover"]
+    assert asyncio.run(c._orgdb(ws).get("clients/pinned"))["client_id"] == "pin1"          # kept where the SDK keeps its own
 
 
 def test_discovery_is_silent_for_an_unconnected_server_that_only_lists_for_the_signed_in(tmp_path):

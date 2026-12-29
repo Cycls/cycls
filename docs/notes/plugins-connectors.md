@@ -272,8 +272,8 @@ A remote MCP server that follows the MCP authorization spec — Salla's, Notion'
 registered app at all: `cycls.OAuth2("salla", mcp="https://mcp.salla.dev/mcp", scopes=["offline_access"])`.
 The connector reads the server's protected-resource and authorization-server metadata, registers a
 public client once per org (dynamic client registration, PKCE, no secret, the client remembered in the
-org's `.org` slot), passes the server URL as the resource, and refreshes at the endpoint the grant
-remembers. The merchant signs in with their own account and approves; nobody at the vendor is involved.
+org's `.org` slot, which only the SDK's own code writes), passes the server URL as the resource, and
+refreshes at the endpoint the grant remembers, one container at a time (a lock beside the grant). The merchant signs in with their own account and approves; nobody at the vendor is involved.
 
 A connector that takes a key instead of a login is `cycls.Key`, with the same directory fields and
 the same scopes; the page shows a masked field and Save where OAuth shows Connect, and the key

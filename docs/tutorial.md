@@ -823,7 +823,8 @@ Secrets in a declaration are `cycls.env("NAME")` references, resolved from the
 deployment environment when used and never pickled. Storing a grant needs
 `CYCLS_SECRET_KEY` in the container.
 
-A name keys a connector's grants and settings, so two connectors may not share
+A name keys a connector's grants and settings, so it is letters, digits, `-` and
+`_` (up to 64, starting with a letter or digit), and two connectors may not share
 one: `Web.connectors` refuses the second. With `Web.cms(connectors=…)` the
 directory's words (title, description, category, icon, prompts) come from the
 CMS, in both languages; what the code declares fills in where the CMS has none.
@@ -894,8 +895,17 @@ caller's grant, the approval card and the person's allow / ask / never.
   never sent to an address other than the one it was read with. `bearer` must answer only for
   the connector's current address.
 - `cycls.connect` is the supported surface for the rest: `verify_state`, `approval_key`,
-  `get_grant` / `put_secret` / `delete_grant`, `open_workspace`, `org_db`, `CLIENT_NAME`. Anything else under
-  `cycls._agent` is internal.
+  `get_grant` / `put_secret` / `delete_grant` (a sign-in, kept under its connector's name),
+  `notes`, `open_workspace`, `CLIENT_NAME`. Anything else under `cycls._agent` is internal.
+- `cycls.connect.notes(ws, connector, shared=False)` is a connector's own corner for short-lived
+  records, beside its sign-ins and encrypted like them: the caller's, or the workspace's with
+  `shared`. `get`, `put(key, value, ttl=)`, `claim(key, ttl=)` (create-only: one caller wins
+  until it lets go or the time runs out) and `delete`. Every note says how long it lives, a week
+  at most; past that it reads as absent, and a write clears the corner's expired ones.
+  Disconnecting removes them with the sign-in. No key reaches outside the corner.
+- An `OAuth2(mcp=…)` subclass overrides `discover()` and `register(meta, redirect)` to choose how
+  the server is reached (a pinned client, say); the SDK keeps the registered client. A grant is
+  refreshed once across every container: the others wait for the token it saves.
 
 **Provider refusals.** If a provider sends the person back with `?error=…`, the callback
 checks the signed state, spends it, stores nothing, and tells the opening page with a

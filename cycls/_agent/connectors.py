@@ -487,6 +487,8 @@ class Connector:
         self.api = str(api).rstrip("/") if api else None   # REST base an app may reach through the relay
         self.api_headers = dict(api_headers or {})          # fixed headers that base requires, e.g. Notion-Version
         self.api_allows = api_allows   # fn(method, path with query) -> bool: what the relay may send under `api`; None, anything
+        if not credentials.NAME.fullmatch(str(name)):
+            raise ValueError(f"a connector's name is letters, digits, - and _ (up to 64), starting with a letter or digit; got {name!r}")
         self.name, self.scope = name, scope
         self.description, self.icon, self.prompts = description, icon, list(prompts)   # the directory card and detail page
         self.developer, self.category, self.website = developer, category, website
@@ -591,6 +593,9 @@ async def _register(meta, redirect, name):
     return {"client_id": r.json()["client_id"], "redirect": redirect, "issuer": meta.get("issuer"), "name": CLIENT_NAME}
 
 
+REFRESH_HOLD = 60   # seconds a refresh holds its grant's lock: past the token request's 30 s timeout
+
+
 def _due(grant):
     """A grant that names its expiry and is within a minute of it; `expires_at: None` never expires."""
     return grant.get("expires_at") is not None and grant["expires_at"] < time.time() + 60
@@ -613,12 +618,21 @@ class OAuth2(Connector):
         metadata and registered once per org, the client remembered in the org's `.org` slot."""
         if not self.mcp:
             return {"authorize": self.authorize, "token": self.token, "client_id": _val(self.client_id), "resource": None}
-        meta, db = await _auth_server(self.mcp), _orgdb(ws)
+        meta, db = await self.discover(), _orgdb(ws)
         row = await db.get(f"clients/{self.name}")
         if not row or row.get("redirect") != redirect or row.get("issuer") != meta.get("issuer") or row.get("name") != CLIENT_NAME:
-            row = await _register(meta, redirect, self.name)
+            row = await self.register(meta, redirect)
             await db.put(f"clients/{self.name}", row)
         return {"authorize": meta["authorization_endpoint"], "token": meta["token_endpoint"], "client_id": row["client_id"], "resource": self.mcp}
+
+    async def discover(self):
+        """The authorization server's metadata for `mcp`. A subclass overrides this and `register` to choose how the
+        server is reached (a pinned client, say); where the registered client is kept stays the SDK's."""
+        return await _auth_server(self.mcp)
+
+    async def register(self, meta, redirect):
+        """Dynamic registration at that server: {client_id, redirect, issuer, name}, as `client()` keeps it."""
+        return await _register(meta, redirect, self.name)
 
     def authorize_url(self, client, redirect_uri, state, verifier):
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
@@ -669,8 +683,21 @@ class OAuth2(Connector):
         return grant and grant["access_token"]
 
     async def _renew(self, ws):
-        grant, shared = await credentials.find(ws, self.name)   # another container may have refreshed it already
-        if grant and _due(grant):
-            grant = await self.refresh(grant)
-            await credentials.put(ws, self.name, grant, shared=shared)
-        return grant
+        """One refresh per grant across every container: the one that takes the grant's lock refreshes, the others
+        wait and read the token it saved. A holder that died lets go after REFRESH_HOLD."""
+        for _ in range(REFRESH_HOLD * 3):
+            grant, shared = await credentials.find(ws, self.name)   # another container may have refreshed it already
+            if not (grant and _due(grant)):
+                return grant
+            lock = credentials.Notes(ws, self.name, shared)
+            if await lock.claim("refresh", ttl=REFRESH_HOLD):
+                try:
+                    grant, shared = await credentials.find(ws, self.name)   # it may have been saved just before we took the lock
+                    if grant and _due(grant):
+                        grant = await self.refresh(grant)
+                        await credentials.put(ws, self.name, grant, shared=shared)
+                    return grant
+                finally:
+                    await lock.delete("refresh")
+            await asyncio.sleep(0.5)
+        raise RuntimeError(f"{self.name}: a refresh elsewhere is taking too long")
