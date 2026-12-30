@@ -385,3 +385,18 @@ def test_a_brokered_sign_in_is_dropped_only_when_revoked(tmp_path, monkeypatch, 
 def test_a_persons_address_must_be_public(value, ok):
     from cycls.connectors.signin import instance_url
     assert bool(instance_url(value)) is ok
+
+
+def test_an_address_is_saved_and_an_expired_sign_in_keeps_it(tmp_path):
+    from cycls.connectors.signin import AddressSignIn
+    odoo = AddressSignIn("odoo", service=service.Service(), intro="", example="")
+
+    async def go():
+        ws = _ctx(tmp_path).workspace
+        assert await odoo.set_address(ws, "https://acme.odoo.com") is True
+        await connect.put_secret(ws, "odoo", {"access_token": "old", "expires_at": 1, "mcp": "https://acme.odoo.com/mcp"})
+        assert await odoo.bearer(ws) is None
+        assert (await connect.get_grant(ws, "odoo"))[0] is None
+        assert await odoo.endpoint(ws) == service.URL + "/v1/connectors/odoo/acme.odoo.com/mcp"
+
+    asyncio.run(go())

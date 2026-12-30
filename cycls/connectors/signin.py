@@ -19,7 +19,7 @@ from .net import ANY_PUBLIC, UnsafeEndpoint, host_ok
 from .service import ServiceError
 
 SETUP_TTL = 3600.0
-ADDRESS_TTL = 30 * 86400.0
+ADDRESS_TTL = 7 * 86400.0   # the longest a note lives
 _CODES = ("invalid_client_secret invalid_request invalid_client invalid_grant unauthorized_client "
           "unsupported_grant_type invalid_scope access_denied server_error temporarily_unavailable").split()
 
