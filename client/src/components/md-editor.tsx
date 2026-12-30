@@ -40,7 +40,7 @@ import katex from "katex";
 import "katex/dist/katex.min.css";
 import { Media } from "./parts/media";
 import { Icon } from "./icon";
-import { t } from "../lib/i18n";
+import { t, getLang } from "../lib/i18n";
 import { cn } from "../lib/utils";
 
 // Lazy-loaded (canvas.tsx): markdown in, markdown out, edited like Notion — "/" for blocks, a handle
@@ -213,10 +213,12 @@ const THEME = {
   text: { bold: "font-semibold", italic: "italic", strikethrough: "line-through", code: "rounded bg-secondary px-1 font-mono text-[0.9em]" },
 };
 
-export default function MdEditor({ value, onChange, placeholder, resolveMedia, upload }: {
+export default function MdEditor({ value, onChange, placeholder, resolveMedia, upload, floating, ask }: {
   value: string;
   onChange: (markdown: string) => void;
   placeholder?: string;
+  floating?: boolean;   // the tools in a bar floating at the bottom, as claude.ai's documents have them, and the page a reading width
+  ask?: { label: string; mark?: React.ReactNode; onClick: () => void };   // the agent asked about the document (its mark, its name), at the bar's end
   resolveMedia?: (path: string) => Promise<string>;   // workspace path → a URL the page can show
   upload?: (file: File) => Promise<string>;           // an added image or video → its workspace path
 }) {
@@ -230,21 +232,22 @@ export default function MdEditor({ value, onChange, placeholder, resolveMedia, u
       onError: (e: Error) => { throw e; },
     }}>
       <MediaResolver.Provider value={resolveMedia}>
-      <div className="flex h-full flex-col">
-        <Toolbar />
+      <div className="relative flex h-full flex-col">
+        {!floating && <Toolbar />}
         {/* Same margins as the canvas's markdown view, so text doesn't move when editing starts.
             The 28px gutter on the left holds the drag handle (DraggableBlockPlugin's own offsets). */}
-        <div className="flex-1 overflow-y-auto py-5 pr-6 sm:pr-8">
-          <div ref={setAnchor} className="relative min-h-full pl-7">
+        <div className={cn("flex-1 overflow-y-auto py-5 pr-6 sm:pr-8", floating && "pb-28 pt-8")}>
+          <div ref={setAnchor} className={cn("relative min-h-full pl-7", floating && "mx-auto max-w-3xl")}>
             <RichTextPlugin
-              contentEditable={<ContentEditable className="prose dark:prose-invert min-h-full focus:outline-none" />}
+              contentEditable={<ContentEditable className="prose dark:prose-invert min-h-full max-w-none focus:outline-none" />}
               placeholder={placeholder ? (
-                <div className="pointer-events-none absolute left-7 right-0 top-0 whitespace-pre-line text-sm text-muted-foreground">{placeholder}</div>
+                <div dir="auto" className="pointer-events-none absolute left-7 right-0 top-0 whitespace-pre-line text-muted-foreground">{placeholder}</div>
               ) : null}
               ErrorBoundary={LexicalErrorBoundary}
             />
           </div>
         </div>
+        {floating && <FloatingBar ask={ask} />}
       </div>
       <HistoryPlugin />
       <ListPlugin />
@@ -517,6 +520,8 @@ const GLYPH: Record<string, React.ReactNode> = {
   table: svg(<><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M3 10h18M3 15h18M9 4v16M15 4v16" /></>),
   media: svg(<><rect x="3" y="4" width="18" height="16" rx="2.5" /><circle cx="9" cy="10" r="1.6" /><path d="m21 16-5-5-8 8" /></>),
   hr: svg(<path d="M3 12h18M8 7h8M8 17h8" strokeOpacity={0.35} />),
+  plus: svg(<path d="M12 5v14M5 12h14" />),
+  dots: svg(<><circle cx="5" cy="12" r="1" fill="currentColor" /><circle cx="12" cy="12" r="1" fill="currentColor" /><circle cx="19" cy="12" r="1" fill="currentColor" /></>),
   rowAdd: svg(<><rect x="3" y="4" width="18" height="10" rx="2" /><path d="M12 17v4M10 19h4" /></>),
   colAdd: svg(<><rect x="3" y="4" width="11" height="16" rx="2" /><path d="M17 12h4M19 10v4" /></>),
   rowDel: svg(<><rect x="3" y="4" width="18" height="10" rx="2" /><path d="M10 19h4" /></>),
@@ -632,6 +637,82 @@ function Toolbar() {
         </>
       )}
       <span className="ms-auto hidden shrink-0 ps-3 text-[11px] text-muted-foreground/70 sm:block">{tk("slashHint")}</span>
+    </div>
+  );
+}
+
+// ---- the floating bar: claude.ai's, at the bottom of the page ----
+
+// One of the bar's menus, opening upward: a row a block or a format each
+function BarMenu({ glyph, label, open, onOpen, onClose, children }: {
+  glyph: string; label: string; open: boolean; onOpen: () => void; onClose: () => void; children: React.ReactNode;
+}) {
+  return (
+    <span className="relative">
+      <button onMouseDown={(e) => e.preventDefault()} onClick={open ? onClose : onOpen} aria-label={label} title={label} aria-expanded={open}
+              className={cn("flex h-8 shrink-0 cursor-pointer items-center gap-0.5 rounded-lg px-1.5 transition-colors",
+                open ? "bg-secondary text-foreground" : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground")}>
+        {GLYPH[glyph]}
+        <svg viewBox="0 0 24 24" className="size-3" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+      </button>
+      {open && <>
+        <span className="fixed inset-0 z-10" onMouseDown={(e) => { e.preventDefault(); onClose(); }} />
+        <span className="absolute bottom-full start-0 z-20 mb-2 flex w-52 flex-col rounded-[14px] border border-border bg-background p-1.5">{children}</span>
+      </>}
+    </span>
+  );
+}
+
+function FloatingBar({ ask }: { ask?: { label: string; mark?: React.ReactNode; onClick: () => void } }) {
+  const [editor] = useLexicalComposerContext();
+  const [menu, setMenu] = useState<string | null>(null);
+  const [at, setAt] = useState({ list: "", table: false, formats: [] as string[] });
+  useEffect(() => editor.registerUpdateListener(({ editorState }) => editorState.read(() => {
+    const s = $getSelection();
+    if (!$isRangeSelection(s)) return;
+    const node = s.anchor.getNode(), top = node.getTopLevelElement();
+    setAt({ list: $isListNode(top) ? top.getListType() : "", table: !!$findMatchingParent(node, $isTableCellNode), formats: FORMATS.filter((f) => s.hasFormat(f)) });
+  })), [editor]);
+  const run = (fn: () => void) => { fn(); setMenu(null); };
+  const row = (glyph: string, onClick: () => void, on?: boolean, danger?: boolean) => (
+    <button key={glyph} onMouseDown={(e) => e.preventDefault()} onClick={() => run(onClick)}
+            className={cn("flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-start text-sm transition-colors hover:bg-secondary",
+              danger ? "text-red-500" : "text-foreground", on && "bg-secondary")}>
+      <span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground">{GLYPH[glyph]}</span>{tk(glyph)}
+    </button>
+  );
+  const list = (type: "bullet" | "number" | "check") => editor.dispatchCommand(
+    at.list === type ? REMOVE_LIST_COMMAND : type === "bullet" ? INSERT_UNORDERED_LIST_COMMAND : type === "number" ? INSERT_ORDERED_LIST_COMMAND : INSERT_CHECK_LIST_COMMAND,
+    undefined);
+  const open = (m: string) => ({ open: menu === m, onOpen: () => setMenu(m), onClose: () => setMenu(null) });
+  return (
+    <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex justify-center px-4">
+      <div dir={getLang() === "ar" ? "rtl" : "ltr"} className="pointer-events-auto flex items-center gap-0.5 rounded-2xl border border-border bg-background p-1">
+        {at.table ? (
+          <BarMenu glyph="table" label={tk("table")} {...open("table")}>
+            {TABLE_OPS.map(([glyph, fn]) => row(glyph, () => editor.update(fn), false, glyph === "tableDel"))}
+          </BarMenu>
+        ) : <Btn glyph="table" onClick={() => insertTable(editor)} />}
+        <Btn glyph="media" onClick={() => editor.dispatchCommand(PICK_MEDIA, undefined)} />
+        <BarMenu glyph="bullet" label={tk("bullet")} {...open("list")}>
+          {(["bullet", "number", "check"] as const).map((l) => row(l, () => list(l), at.list === l))}
+        </BarMenu>
+        <BarMenu glyph="plus" label={tk("block")} {...open("block")}>
+          {BLOCKS.map((b) => row(b === "code" ? "codeBlock" : b, () => editor.update(() => $setBlock(b))))}
+          {row("hr", () => editor.dispatchCommand(INSERT_HORIZONTAL_RULE_COMMAND, undefined))}
+        </BarMenu>
+        <BarMenu glyph="dots" label={t("more")} {...open("more")}>
+          {FORMATS.map((f) => row(f, () => editor.dispatchCommand(FORMAT_TEXT_COMMAND, f as TextFormatType), at.formats.includes(f)))}
+          {row("undo", () => editor.dispatchCommand(UNDO_COMMAND, undefined))}
+          {row("redo", () => editor.dispatchCommand(REDO_COMMAND, undefined))}
+        </BarMenu>
+        {ask && (
+          <button onMouseDown={(e) => e.preventDefault()} onClick={ask.onClick}
+                  className="ms-1 flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-secondary px-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary/70">
+            {ask.mark ?? <Icon name="chat" className="size-4" strokeWidth={1.8} />}{ask.label}
+          </button>
+        )}
+      </div>
     </div>
   );
 }

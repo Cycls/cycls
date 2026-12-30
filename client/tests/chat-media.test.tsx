@@ -48,7 +48,7 @@ describe("pictures", () => {
   it("alone, a frame is 20rem on its long side, in its shape; in a grid it is a square", () => {
     const frame = (picture: string) => ({ type: "step", id: picture, tool_name: "image", step: "a cat", picture }) as Part;
     const { container, rerender } = render(<Gallery items={[frame("16:9")]} />);
-    const box = () => container.querySelector<HTMLElement>(".dot-shimmer")!.parentElement!.style;
+    const box = () => container.querySelector<HTMLElement>(".glass-sheen")!.parentElement!.style;
     expect([box().width, box().aspectRatio]).toEqual(["20rem", "16 / 9"]);
     rerender(<Gallery items={[frame("9:16")]} />);
     expect([box().width, box().aspectRatio]).toEqual(["11.25rem", "9 / 16"]);

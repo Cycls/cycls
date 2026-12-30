@@ -7,13 +7,15 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // resized window can't get past it — the stored value itself is left alone.
 export function usePaneWidth(
   key: string, initial: number, min: number, minGapLeft: number,
-  offsetRight = 0, onUndersize?: () => void, maxFraction = 1, minGapFraction = 0,
+  offsetRight = 0, onUndersize?: () => void, maxFraction = 1, minGapFraction = 0, side: "left" | "right" = "right",
 ) {
   const [width, setWidth] = useState(() => Number(localStorage.getItem(key)) || initial);
   const [resizing, setResizing] = useState(false);
   const [, bump] = useState(0);
   const offsetRef = useRef(offsetRight);
   offsetRef.current = offsetRight;
+  const sideRef = useRef(side);   // the screen edge the pane stands on, measured from
+  sideRef.current = side;
 
   const clamp = useCallback((w: number) => {
     if (typeof window === "undefined") return w;
@@ -34,7 +36,7 @@ export function usePaneWidth(
     document.body.style.userSelect = "none";
     setResizing(true);
     const onMove = (ev: MouseEvent) => {
-      const raw = window.innerWidth - ev.clientX - 8 - offsetRef.current;
+      const raw = (sideRef.current === "left" ? ev.clientX : window.innerWidth - ev.clientX) - 8;
       // Dragged well past the minimum: fold instead of pinning at min width.
       if (raw < min - 48) onUndersize?.();
       setWidth(clamp(raw));

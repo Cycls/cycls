@@ -54,13 +54,14 @@ const fileName = (s?: string) => {
   return /\.[a-z0-9]{1,6}$/i.test(first) ? first.split("/").pop()! : null;
 };
 
-// Reading or writing a file wears the tinted extension tile the canvas and the file cards give it.
-const FileTile = ({ name, live }: { name: string; live?: boolean }) => {
-  const kind = tileExt(name), word = kind.length > 4;   // "design", "video": the whole word, smaller
+// Reading or writing a file wears the tinted extension tile the canvas and the file cards give it (and a file in a
+// row as small: the panel's, a menu's).
+export const SmallFileTile = ({ name, live }: { name: string; live?: boolean }) => {
+  const kind = tileExt(name), long = kind.length > 3;   // "xlsx", "design": the whole word, smaller
   return (
     <span className="relative flex size-5 shrink-0 items-center justify-center overflow-hidden rounded-[6px] bg-secondary" style={tintTile(name)}>
       <span className="text-[7px] font-semibold uppercase leading-none tracking-tighter text-muted-foreground"
-            style={{ ...tintLabel(name), ...(word && { fontSize: 26 / kind.length }) }}>{word ? kind : kind.slice(0, 3)}</span>
+            style={{ ...tintLabel(name), ...(long && { fontSize: 26 / kind.length }) }}>{kind}</span>
       {live && <span className="logo-shimmer absolute inset-y-0 -inset-x-full" />}
     </span>
   );
@@ -68,7 +69,7 @@ const FileTile = ({ name, live }: { name: string; live?: boolean }) => {
 
 export const StepDot = ({ live, toolName, step, ok }: { live?: boolean; toolName?: string; step?: string; ok?: boolean }) => {
   const file = ["Reading", "Editing", "Canvas"].includes(toolName ?? "") ? fileName(step) : KINDS[toolName ?? ""] ?? null;
-  if (file) return <FileTile name={file} live={live} />;
+  if (file) return <SmallFileTile name={file} live={live} />;
   const page = toolName === "Fetching" ? pageUrl(step) : null;   // a fetched page shows its own favicon
   if (page) {
     return (

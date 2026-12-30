@@ -19,9 +19,12 @@ const ICONS = {
   "chevron-right": "M9 5l7 7-7 7",
   "chevron-left":  "M15 19l-7-7 7-7",
   moon:            "M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z",
+  rename:          "M5 4h1a3 3 0 013 3 3 3 0 013-3h1M13 20h-1a3 3 0 01-3-3 3 3 0 01-3 3H5M5 16H4a2 2 0 01-2-2v-4a2 2 0 012-2h1m8 0h7a2 2 0 012 2v4a2 2 0 01-2 2h-7M9 7v10",
+  duplicate:       "M8 10a2 2 0 012-2h10a2 2 0 012 2v10a2 2 0 01-2 2H10a2 2 0 01-2-2zM15 12v6m-3-3h6M4 16a2 2 0 01-2-2V4a2 2 0 012-2h10a2 2 0 012 2",
   copy:            "M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z",
   list:            "M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25H12",
   upload:          "M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5",
+  download:        "M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M7.5 12L12 16.5m0 0l4.5-4.5M12 16.5V3",
   plus:            "M12 4.5v15m7.5-7.5h-15",
   "arrow-right":   "M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3",
   "arrow-up-right": "M7 17 17 7M8 7h9v9",
@@ -75,10 +78,6 @@ export function Spinner({ className = "size-4" }: { className?: string }) {
 }
 
 const ICON_BTN = "text-muted-foreground hover:text-foreground hover:bg-secondary/80 rounded-lg p-2 transition-colors cursor-pointer";
-// The corner's controls (the side panel's toggle, the canvas's pill and the chip it leaves): filled as a hover fills a
-// button, glowing under the pointer
-export const FILLED = "bg-secondary/80 text-foreground transition-[background-color,box-shadow,color] duration-200 hover:bg-secondary " +
-  "hover:shadow-[0_0_16px_rgb(0_0_0/0.18)] dark:hover:shadow-[0_0_18px_rgb(255_255_255/0.2)]";
 
 export function IconButton({ name, onClick, label, className, strokeWidth }: { name: IconName; onClick: () => void; label: string; className?: string; strokeWidth?: number }) {
   return (

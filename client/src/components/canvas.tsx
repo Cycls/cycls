@@ -1,22 +1,21 @@
 import { useState, useEffect, useRef, useMemo, useCallback, lazy, Suspense } from "react";
 import type { FileCheck, OfficeEditorApi, VideoEditorApi, WriteFile } from "../hooks/use-files";
 import type { TrashRow } from "./trash-view";
-import { useEscape } from "../hooks/use-escape";
 import { track } from "../lib/analytics";
 import { viewer, workspacePeople } from "../lib/people";
 import { createPortal } from "react-dom";
-import { motion, AnimatePresence, Reorder } from "framer-motion";
-import { FILLED, Icon, type IconName } from "./icon";
+import { motion, AnimatePresence } from "framer-motion";
+import { Icon, type IconName } from "./icon";
 import { AppIcon } from "./app-icon";
 import { LoadingBar } from "./loading-bar";
-import { DropdownMenu } from "./files";
+import { MakeGlyph, MoveDialog } from "./files";
+import { Popover } from "./popover";
 import { ShareDialog } from "./share-dialog";
 import { TextPart } from "./parts/text-part";
 import { HighlightedCode } from "./parts/code-part";
-import { isHtml, isMd, isPdf, embedsPdf, isImage, isAudio, isVideo, isSpreadsheet, isDocx, isPresentation, isOffice, isDesignEditor, isComposition, is3d, codeLang, extTint, tintTile, tintLabel, tileExt, saveBlob, shownName, DESIGN_PRESETS } from "./canvas-utils";
+import { isHtml, isMd, isPdf, embedsPdf, isImage, isAudio, isVideo, isSpreadsheet, isDocx, isPresentation, isOffice, isDesignEditor, isComposition, is3d, codeLang, tintTile, tintLabel, tileExt, saveBlob, shownName } from "./canvas-utils";
 import { SpreadsheetView } from "./spreadsheet-view";
 import { DocsOrPreview, SheetsOrPreview } from "./sheets-editor-view";
-import { officeGlyphFor } from "./file-glyph";
 import { CanvasHeaderSlot } from "./canvas-header-slot";
 import { DocxView } from "./docx-view";
 import { SlidesView } from "./slides-view";
@@ -32,10 +31,13 @@ import type { PollApi } from "../lib/polls";
 import { attachBridge, appScope } from "./app-bridge";
 import { injectShim } from "./app-shim";
 import { SaveDialog } from "./save-dialog";
-import type { AppInfo } from "../hooks/use-apps";
 import { usePaneWidth } from "../hooks/use-pane-width";
 import { slide, cn } from "../lib/utils";
 import { t, tn, getLang } from "../lib/i18n";
+import { uiDir } from "./routine-card";
+import { SmallFileTile } from "./parts/step-part";
+import { DESIGN_PRESETS } from "./canvas-utils";
+import type { AppInfo } from "../hooks/use-apps";
 
 // Renderer choice comes from the PATH, never the display name: an app's tab
 // is titled by its manifest ("Sales Portfolio"), which has no extension, and
@@ -627,18 +629,21 @@ model-viewer{width:100vw;height:100vh;background:radial-gradient(ellipse at cent
 }
 
 // Open files as tabs, docked (desktop split pane) or as the overlay drawer.
-// A tab's mark, as its tab shows it: its own glyph, an app's icon, an office file's, else its kind's tint. `big`: as large
+// A tab's mark, as its tab shows it: its own glyph, an app's icon, else the file's tinted extension tile, as everywhere. `big`: as large
 // as the icons of the bar it sits in (the top bar's).
 export function TabGlyph({ file: f, big }: { file: CanvasFile; big?: boolean }) {
-  const tint = extTint(f.name), size = big ? "size-4.5" : "size-3.5";
+  const size = big ? "size-4.5" : "size-4";
   return f.glyph ? <Icon name={f.glyph} className={`${size} shrink-0`} />
-    : f.icon || f.iconSrc || f.letter ? <AppIcon app={f} className={`${size} rounded-[3px]`} textClassName="text-[13px]" />
-    : officeGlyphFor(f.name, `${size} shrink-0`) ?? (tint && <span className={`${big ? "size-2" : "size-1.5"} shrink-0 rounded-full`} style={{ backgroundColor: tint }} />);
+    : f.icon || f.iconSrc || f.letter ? <AppIcon app={f} className={`${size} rounded-[4px]`} textClassName="text-[13px]" />
+    : <SmallFileTile name={f.page ? f.path : f.name} />;
 }
 
-const PILL = "flex h-full w-8 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-foreground/[0.08]";   // a button in the pill
+export const HEAD_BTN = "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground";
+// A tab that is not a file yet: a design, its size still to choose
+export const NEW_DESIGN = ":new-design.fig";
+export type MakeItem = { kind: "doc" | "sheet" | "note" | "page" | "design"; label: string; onClick: () => void };
 
-export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand, onSelectTab, toggleRoom, onCloseTab, onReorder, onHide, onAddFile, searchFiles, apps, onAddApp, checkFile, onRestoreFile, readFile, openFile, writeFile, uploadFile, deckOp, pollsFor, listFolders, fetchConnector, appData, org, onShareFile, shareLinks, railWidth = 0, reloadKey, working, designEditorUrl, designHost, videoEditor, officeEditor, onNewDesign, renderPage }: {
+export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand, toggleRoom, onSelectTab, onCloseTab, onHide, onAddFile, searchFiles, apps, onAddApp, make, onNewDesign, onAsk, askLabel, askMark, agentName, checkFile, onRestoreFile, readFile, openFile, writeFile, uploadFile, deckOp, pollsFor, listFolders, fetchConnector, appData, org, onShareFile, shareLinks, railWidth = 0, reloadKey, working, designEditorUrl, designHost, videoEditor, officeEditor, renderPage, onBack, backLabel, actions, onCollapse, fileOps }: {
   tabs: CanvasFile[];
   active: string | null;
   docked: boolean;
@@ -646,15 +651,20 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
   expanded: boolean;
   working?: string[];   // paths being written — skeleton instead of content
   onToggleExpand: () => void;
-  onSelectTab: (path: string) => void;
+  onSelectTab?: (path: string) => void;
   onCloseTab: (path: string) => void;
-  onReorder?: (tabs: CanvasFile[]) => void;
   onHide: () => void;
-  toggleRoom?: boolean;   // the folded side panel's toggle sits over the head's end
+  toggleRoom?: boolean;   // the folded side panel's toggle sits over the head's start
   onAddFile?: (path: string) => void;
+  searchFiles?: (q: string) => Promise<{ name: string; path: string }[]>;   // + : another file in a tab
   apps?: AppInfo[];
   onAddApp?: (app: AppInfo) => void;
-  searchFiles?: (q: string) => Promise<{ name: string; path: string }[]>;
+  make?: MakeItem[];   // + : something new, as Files offers it
+  onNewDesign?: (preset: string) => void;   // a size chosen in the new design's tab
+  onAsk?: (path: string) => void;   // the agent asked about the file in view
+  askLabel?: string;
+  askMark?: React.ReactNode;   // the agent's own mark beside its name
+  agentName?: string;
   checkFile?: (path: string) => Promise<FileCheck>;   // a tab whose file is gone: can the trash bring it back?
   onRestoreFile?: (path: string, row: TrashRow) => Promise<string | null>;   // brought back and opened: where it is now
   readFile: (path: string) => Promise<string>;   // authed text fetch (md/html/code source)
@@ -669,14 +679,18 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
   org?: { id: string; name: string } | null;   // lets the share dialog offer the org audience
   onShareFile?: (path: string, audience: string) => Promise<string>;
   shareLinks?: ShareLinks;   // existing links: the Share popover shows one instead of making another
-  railWidth?: number;   // pane docked to our right; the drag must account for it
+  railWidth?: number;   // the side panel's width, kept clear of the canvas's widest
+  onBack?: () => void;   // the file came from a page (Files, Apps): back to it
+  backLabel?: string;
+  actions?: React.ReactNode;   // what the page it came from offers beside the file
+  onCollapse?: () => void;   // put away, the file kept: its toggle at the pane's outer corner, as the side panel's
   reloadKey?: number;  // bump to re-fetch the open document
   designEditorUrl?: string;   // embedded .fig editor base URL (config.design_editor_url)
   videoEditor?: VideoEditorApi;   // the video editor (config.video_editor): Edit on a video
   officeEditor?: OfficeEditorApi;   // Cycls Sheets (config.sheets_editor)
   designHost?: DesignHost;
-  onNewDesign?: (preset: string) => void;   // "New design" in the + menu
   renderPage?: (page: string) => React.ReactNode;   // a tab that is a place of the side panel
+  fileOps?: FileOps;   // a workspace file's Rename, Duplicate, Move to and Delete, in its ⋯
 }) {
   const file = hidden ? null : tabs.find((f) => f.path === active) ?? tabs[tabs.length - 1] ?? null;
   // A design editor left behind stays mounted, hidden, until it has flushed. Noted
@@ -731,55 +745,80 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
       void Promise.all([flushDesignEditor(path, 1500), flushVideoEditor(path, 1500)]).then(() => onCloseTab(path));
     else onCloseTab(path);
   };
-  const { width, startResize, resizing } = usePaneWidth("cycls_canvas_width", 560, 380, 420, railWidth, undefined, 1, 0.25);
+  const isAr = getLang() === "ar";
+  const { width, startResize, resizing } = usePaneWidth("cycls_canvas_width", 560, 380, 420, railWidth, undefined, 1, 0.25, isAr ? "left" : "right");
+  // The canvas stands on the far side, mirrored by the language: its outer edge the screen's, the handle on its inner edge
+
+  // Each tab's ⋯ is its file view's, drawn into the tab (CanvasFileView's menuSlot)
+  const slotRefs = useRef(new Map<string, (el: HTMLElement | null) => void>());
+  const [menuSlots, setMenuSlots] = useState<Record<string, HTMLElement | null>>({});
+  const slotFor = (path: string) => {
+    let ref = slotRefs.current.get(path);
+    if (!ref) { ref = (el) => setMenuSlots((m) => (m[path] === el ? m : { ...m, [path]: el })); slotRefs.current.set(path, ref); }
+    return ref;
+  };
+
+  // Rename in the tab itself (its name without the extension, which stays); Move to in Files' folder picker
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [moving, setMoving] = useState<string | null>(null);
+  const kept = useRef(true);   // Escape leaves the name as it was
+  const rename = (f: CanvasFile, v: string) => {
+    setRenaming(null);
+    const ext = f.name.match(/(.)(\.[^.]+)$/)?.[2] ?? "", stem = f.name.slice(0, f.name.length - ext.length), name = v.trim();
+    if (kept.current && name && name !== stem && !name.includes("/")) void fileOps?.rename(f.path, f.path.slice(0, f.path.length - f.name.length) + name + ext);
+  };
+  const manageable = (f: CanvasFile) => !!fileOps && !f.page && f.content === undefined && !f.writable && !f.live && !f.icon && !f.iconSrc && !f.letter
+    && !f.path.startsWith(".preview/");
 
   const inner = file && (
     <>
-      <div className={cn("flex h-13.5 shrink-0 items-center gap-1 border-b border-border ps-2", toggleRoom ? "pe-12" : "pe-2")}>
-        <Reorder.Group as="div" axis="x" values={tabs} onReorder={(t) => onReorder?.(t)} className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      {/* One row, as claude.ai's: Back to the page it came from, the tabs (the one in view with its ⋯ and ×), +, and at
+          the far end what the page offers, the whole screen and the toggle that puts the canvas away */}
+      <div dir={uiDir()} className={cn("flex h-12 shrink-0 items-center gap-1 border-b border-border pe-2 ps-2", toggleRoom && expanded && "ps-14")}>
+        {onBack && (
+          <button onClick={onBack} className="me-1 flex h-8 shrink-0 cursor-pointer items-center gap-1 rounded-lg ps-1.5 pe-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground">
+            <Icon name="arrow-right" className={cn("size-4", !isAr && "-scale-x-100")} />{backLabel}
+          </button>
+        )}
+        <div role="tablist" className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
           {tabs.map((f) => {
             const on = f.path === file.path;
             return (
-              <Reorder.Item
-                as="div"
-                value={f}
-                key={f.path}
-                role="button"
-                onClick={() => onSelectTab(f.path)}
-                className={cn(
-                  "group flex min-w-20 max-w-44 flex-1 basis-0 cursor-pointer items-center gap-1.5 rounded-lg py-1 pl-2.5 pr-1 text-xs transition-colors",
-                  on ? "bg-secondary text-foreground font-medium" : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
-                )}
-              >
+              <div key={f.path} role="tab" aria-selected={on} title={f.page || f.letter ? undefined : f.path} onClick={() => onSelectTab?.(f.path)}
+                   className={cn("group flex h-8 max-w-56 shrink-0 cursor-pointer items-center gap-2 rounded-lg pe-1 ps-2 text-[13px] transition-colors",
+                     on ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground")}>
                 <TabGlyph file={f} />
-                <span className="min-w-0 flex-1 truncate">{f.name}</span>
-                <button
-                  onClick={(e) => { e.stopPropagation(); closeTab(f.path); }}
-                  className={cn("shrink-0 rounded p-0.5 hover:bg-accent/20", on ? "" : "opacity-0 group-hover:opacity-100")}
-                  aria-label={`Close ${f.name}`}
-                >
-                  <Icon name="x" className="size-3" />
+                {renaming === f.path ? (
+                  <input autoFocus defaultValue={f.name.replace(/(.)\.[^.]+$/, "$1")} dir="auto" aria-label={t("rename")}
+                         onFocus={(e) => { kept.current = true; e.currentTarget.select(); }} onClick={(e) => e.stopPropagation()}
+                         onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { kept.current = false; e.currentTarget.blur(); } }}
+                         onBlur={(e) => rename(f, e.currentTarget.value)}
+                         className="w-40 min-w-0 rounded-md bg-background px-1.5 py-0.5 text-[13px] text-foreground outline-none ring-1 ring-border" />
+                ) : <span className="min-w-0 truncate"><bdi>{f.page || f.letter ? f.name : f.name.replace(/(.)\.[^.]+$/, "$1")}</bdi></span>}
+                <span ref={slotFor(f.path)} className={cn("flex empty:hidden", !on && "hidden")} />
+                <button onClick={(e) => { e.stopPropagation(); closeTab(f.path); }} aria-label={t("close")} title={t("close")}
+                        className={cn("flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-foreground/10",
+                          !on && "opacity-0 group-hover:opacity-100")}>
+                  <Icon name="x" className="size-3.5" />
                 </button>
-              </Reorder.Item>
+              </div>
             );
           })}
-          {onAddFile && searchFiles && (
-            <AddTab onAdd={onAddFile} searchFiles={searchFiles} apps={apps} onAddApp={onAddApp}
-                    onNewDesign={designEditorUrl ? onNewDesign : undefined} />
-          )}
-        </Reorder.Group>
-        {/* The canvas's own controls, in a pill filled as the side panel's toggle beside it and the chip it becomes in the top
-            bar once minimized, every tab kept as it was (a phone's comes back from its panel button). A tab's × closes that
-            tab: the canvas itself has no ×, so × always means gone */}
-        <div className={cn("flex h-8.5 shrink-0 items-center gap-0.5 rounded-lg p-0.5", FILLED)}>
-          <button onClick={onToggleExpand} className={PILL}
-                  aria-label={expanded ? t("collapse") : t("expand")} title={expanded ? t("collapse") : t("expand")}>
-            <Icon name={expanded ? "collapse" : "expand"} className="size-4.5" />
-          </button>
-          <button onClick={onHide} className={PILL} aria-label={t("minimize")} title={t("minimize")}>
-            <Icon name="minimize" className="size-4.5" />
-          </button>
         </div>
+        {onAddFile && searchFiles && <AddTab onAdd={onAddFile} searchFiles={searchFiles} apps={apps} onAddApp={onAddApp} make={make} />}
+        <span className="flex-1" />
+        {actions}
+        {/* From a page it already has the whole screen, and Show chat is the way back beside a chat */}
+        {!onBack && (
+          <button onClick={onToggleExpand} className={HEAD_BTN} aria-label={expanded ? t("collapse") : t("expand")} title={expanded ? t("collapse") : t("expand")}>
+            <Icon name={expanded ? "collapse" : "expand"} className="size-4" />
+          </button>
+        )}
+        {onCollapse && docked && !onBack && (
+          <button onClick={onCollapse} aria-label={t("collapse")} title={t("collapse")} className={HEAD_BTN}>
+            <Icon name="sidebar" className="size-4.5 rtl:-scale-x-100" />
+          </button>
+        )}
       </div>
       <div className="relative flex min-h-0 flex-1 flex-col">
         {/* Every open tab stays mounted, hidden, so going back to one finds it as it was. In path order,
@@ -792,9 +831,8 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
           return (
             <div key={f.path} inert={!on} aria-hidden={on ? undefined : true} data-canvas-tab={f.path}
                  className={on ? "flex min-h-0 flex-1 flex-col" : "pointer-events-none invisible absolute inset-0 flex flex-col"}>
-              {f.page ? renderPage?.(f.page) : on && working?.includes(f.path) ? (
-                <CanvasWorking name={f.name} />
-              ) : (
+              {f.page === "new-design" ? <NewDesign onPick={(preset) => onNewDesign?.(preset)} />
+                : f.page ? renderPage?.(f.page) : on && working?.includes(f.path) ? <CanvasWorking name={f.name} /> : (
                 <CanvasFileView
                   file={f}
                   checkFile={checkFile}
@@ -818,12 +856,24 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
                   videoEditor={videoEditor}
                   officeEditor={officeEditor}
                   onOpenFile={onAddFile}
+                  menuSlot={menuSlots[f.path] ?? null}
+                  onAsk={onAsk && (() => onAsk(f.path))}
+                  askLabel={askLabel}
+                  askMark={askMark}
+                  agentName={agentName}
+                  manage={fileOps && manageable(f) ? { rename: () => setRenaming(f.path), duplicate: () => void fileOps.duplicate(f.path),
+                    move: listFolders ? () => setMoving(f.path) : undefined, remove: () => void fileOps.remove(f.path) } : undefined}
                 />
               )}
             </div>
           );
         })}
       </div>
+      {moving && listFolders && (() => {
+        const name = moving.split("/").pop()!, dir = moving.slice(0, -name.length - 1);
+        return <MoveDialog names={[name]} currentDir={dir} listFolders={listFolders} onClose={() => setMoving(null)}
+                           onMove={(dest) => { setMoving(null); void fileOps?.rename(moving, dest ? `${dest}/${name}` : name); }} />;
+      })()}
     </>
   );
 
@@ -842,13 +892,13 @@ export function Canvas({ tabs, active, docked, hidden, expanded, onToggleExpand,
           >
             <div
               className={cn("flex flex-col overflow-hidden bg-background",
-                            expanded ? "h-full w-full" : "absolute inset-y-0 right-0")}
+                            expanded ? "h-full w-full" : cn("absolute inset-y-0", isAr ? "left-0" : "right-0"))}
               style={expanded ? undefined : { width }}
             >
               {!expanded && (
                 <div
                   onMouseDown={startResize}
-                  className="absolute bottom-0 left-0 top-0 z-20 w-1.5 cursor-ew-resize hover:bg-accent/30"
+                  className={cn("absolute bottom-0 top-0 z-20 w-1.5 cursor-ew-resize hover:bg-accent/30", isAr ? "right-0" : "left-0")}
                   aria-label="Resize canvas"
                 />
               )}
@@ -949,121 +999,137 @@ function CanvasWorking({ name }: { name: string }) {
 const ADD_MENU_W = 288;   // w-72
 export const addMenuLeft = (buttonLeft: number, viewport: number) =>
   Math.max(8, Math.min(buttonLeft, viewport - ADD_MENU_W - 8));
+// Under what opened it, on the reader's side of it, kept inside the window
+const under = (r: DOMRect, w: number) => ({ top: r.bottom + 6, left: getLang() === "ar" ? Math.max(8, r.right - w) : addMenuLeft(r.left, innerWidth) });
+const HEAD = "px-2 pb-1 pt-2.5 text-xs font-medium text-muted-foreground";
+const ROW = "flex h-9 w-full cursor-pointer items-center gap-2.5 rounded-lg px-2 text-start text-sm text-foreground transition-colors hover:bg-secondary";
 
-function AddTab({ onAdd, searchFiles, apps = [], onAddApp, onNewDesign }: {
+// + : something new, or another file or app in a tab. A search, then each group under its name (new apart from the files
+// there), nothing between them but space.
+function AddTab({ onAdd, searchFiles, apps = [], onAddApp, make = [] }: {
   onAdd: (path: string) => void;
   searchFiles: (q: string) => Promise<{ name: string; path: string }[]>;
   apps?: AppInfo[];
   onAddApp?: (app: AppInfo) => void;
-  onNewDesign?: (preset: string) => void;
+  make?: MakeItem[];
 }) {
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [at, setAt] = useState<DOMRect | null>(null);
   const [q, setQ] = useState("");
   const [results, setResults] = useState<{ name: string; path: string }[]>([]);
   const needle = q.trim().toLowerCase();
-  useEscape(() => setPos(null), pos != null);
-  const matchedApps = onAddApp
-    ? apps.filter((a) => !needle || a.name.toLowerCase().includes(needle) || a.slug.includes(needle))
-    : [];
-
+  const found = onAddApp && needle ? apps.filter((a) => a.name.toLowerCase().includes(needle) || a.slug.includes(needle)) : [];
   useEffect(() => {
-    if (!pos) return;
+    if (!at) return;
     let dead = false;
-    searchFiles(q).then((r) => { if (!dead) setResults(r); });
+    searchFiles(q).then((r) => { if (!dead) setResults(r.slice(0, 8)); });
     return () => { dead = true; };
-  }, [pos != null, q, searchFiles]);
-
-  const toggle = (e: React.MouseEvent<HTMLButtonElement>) => {
-    if (pos) { setPos(null); return; }
-    const r = e.currentTarget.getBoundingClientRect();
-    setQ("");
-    setPos({ x: addMenuLeft(r.left, window.innerWidth), y: r.bottom + 4 });
-  };
-
+  }, [at != null, q, searchFiles]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const close = () => setAt(null);
   return (
     <>
-      <button
-        onClick={toggle}
-        className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors cursor-pointer"
-        aria-label={t("openAFile")}
-        title={t("openAFile")}
-      >
-        <svg className="size-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
-        </svg>
+      <button onClick={(e) => { if (at) return close(); setQ(""); setAt(e.currentTarget.getBoundingClientRect()); }} className={HEAD_BTN}
+              aria-label={t("openAFile")} title={t("openAFile")}>
+        <Icon name="plus" className="size-4" />
       </button>
-      {pos && createPortal(
-        <>
-          <div className="fixed inset-0 z-[70]" onClick={() => setPos(null)} />
-          <div className="fixed z-[70] w-72 overflow-hidden rounded-xl border border-border bg-background shadow-xl" style={{ left: pos.x, top: pos.y }}>
-            <input
-              autoFocus
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder={t("searchFilesPlaceholder")}
-              className="w-full border-b border-border bg-transparent px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none"
-            />
-            {onNewDesign && !needle && (
-              <div className="border-b border-border px-3 py-2">
-                <div className="mb-1.5 text-[11px] font-medium text-muted-foreground">{t("newDesign")}</div>
-                <div className="flex flex-wrap gap-1">
-                  {DESIGN_PRESETS.map((p) => (
-                    <button
-                      key={p.key}
-                      data-testid={`new-design-${p.key}`}
-                      onClick={() => { onNewDesign(p.key); setPos(null); }}
-                      title={`${p.size[0]}×${p.size[1]}`}
-                      className="cursor-pointer rounded-md border border-border px-2 py-1 text-[11px] text-foreground transition-colors hover:bg-secondary/80"
-                    >
-                      {t(p.label)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-            <div className="max-h-64 overflow-y-auto py-1">
-              {matchedApps.length > 0 && (
-                <>
-                  {matchedApps.map((a) => (
-                    <button
-                      key={a.slug}
-                      onClick={() => { onAddApp?.(a); setPos(null); }}
-                      className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-secondary/80"
-                    >
-                      <AppIcon app={a} className="size-3.5 rounded-[3px]" textClassName="text-[13px]" />
-                      <span className="truncate">{a.name}</span>
-                    </button>
-                  ))}
-                  {results.length > 0 && <div className="my-1 border-t border-border" />}
-                </>
-              )}
-              {results.length === 0 && matchedApps.length === 0 ? (
-                <div className="px-3 py-3 text-center text-xs text-muted-foreground">—</div>
-              ) : results.map((r) => {
-                const tint = extTint(r.name);
-                return (
-                  <button
-                    key={r.path}
-                    onClick={() => { onAdd(r.path); setPos(null); }}
-                    className="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-secondary/80"
-                  >
-                    <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: tint || "var(--color-muted-foreground)" }} />
-                    <span className="truncate" dir="ltr">{r.path}</span>
-                  </button>
-                );
-              })}
+      <Popover open={!!at} onClose={close} className="w-72 rounded-[14px] border border-border bg-background p-1.5" style={at ? under(at, ADD_MENU_W) : undefined}>
+        <div dir={uiDir()}>
+          <label className="flex h-9 items-center gap-2 rounded-lg bg-secondary px-2.5">
+            <Icon name="search" className="size-4 shrink-0 text-muted-foreground" />
+            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("searchFilesPlaceholder")}
+                   className="min-w-0 flex-1 bg-transparent text-sm text-foreground placeholder:text-muted-foreground focus:outline-none" />
+          </label>
+          {!needle && make.length > 0 && (
+            <div>
+              <p className={HEAD}>{t("makeNew")}</p>
+              {make.map((m) => <button key={m.kind} onClick={() => { close(); m.onClick(); }} className={ROW}><MakeGlyph kind={m.kind} small />{m.label}</button>)}
             </div>
+          )}
+          <div className="max-h-64 overflow-y-auto pt-1.5">
+            {!needle && results.length > 0 && <p className={cn(HEAD, "pt-1")}>{t("latestFiles")}</p>}
+            {found.map((a) => (
+              <button key={a.slug} onClick={() => { close(); onAddApp?.(a); }} className={ROW}>
+                <AppIcon app={a} className="size-5 rounded-[5px]" textClassName="text-[13px]" /><span className="truncate">{a.name}</span>
+              </button>
+            ))}
+            {results.map((r) => (
+              <button key={r.path} onClick={() => { close(); onAdd(r.path); }} className={ROW} title={r.path}>
+                <SmallFileTile name={r.name} /><span className="min-w-0 truncate"><bdi>{shownName(r.name)}</bdi></span>
+              </button>
+            ))}
+            {needle && !found.length && !results.length && <p className="px-2 py-3 text-center text-sm text-muted-foreground">{t("noResults")}</p>}
           </div>
-        </>,
-        document.body,
-      )}
+        </div>
+      </Popover>
     </>
   );
 }
 
+// A tab's ⋯: what can be done with the file, under the tab; groups apart by space (`gap`), never a line
+type TabAction = { label: string; icon: IconName; onClick: () => void; gap?: boolean; danger?: boolean };
+export type FileOps = {
+  rename: (from: string, to: string) => Promise<void>;   // a new name, or another folder
+  duplicate: (path: string) => Promise<void>;
+  remove: (path: string) => Promise<unknown>;            // to the trash, with Undo
+};
+function TabMenu({ at, items, onClose }: { at: DOMRect; items: TabAction[]; onClose: () => void }) {
+  return (
+    <Popover open onClose={onClose} className="w-56 rounded-[14px] border border-border bg-background p-1.5" style={under(at, 224)}>
+      <div dir={uiDir()}>
+        {items.map((m) => (
+          <button key={m.label} onClick={() => { onClose(); m.onClick(); }} className={cn(ROW, m.gap && "mt-2", m.danger && "text-red-600 dark:text-red-400")}>
+            <Icon name={m.icon} className={cn("size-4 shrink-0", !m.danger && "text-muted-foreground")} strokeWidth={1.8} />{m.label}
+          </button>
+        ))}
+      </div>
+    </Popover>
+  );
+}
+
+// A new design's tab: its size first, as each one is made at a size
+function NewDesign({ onPick }: { onPick: (preset: string) => void }) {
+  return (
+    <div dir={uiDir()} className="flex h-full flex-col items-center justify-center overflow-y-auto px-6 py-10">
+      <h2 className="text-base font-medium text-foreground">{t("pickDesignSize")}</h2>
+      <div className="mt-6 grid w-full max-w-lg grid-cols-3 gap-3">
+        {DESIGN_PRESETS.map((p) => {
+          const [w, h] = p.size, k = 56 / Math.max(w, h);
+          return (
+            <button key={p.key} data-testid={`new-design-${p.key}`} onClick={() => onPick(p.key)}
+                    className="flex cursor-pointer flex-col items-center rounded-xl border border-border px-2 pb-3 pt-4 transition-colors hover:border-foreground/25">
+              <span className="flex size-16 items-center justify-center">
+                <span className="rounded-[3px] border border-foreground/15 bg-foreground/[0.06]" style={{ width: w * k, height: h * k }} />
+              </span>
+              <span className="mt-2 text-sm text-foreground">{t(p.label)}</span>
+              <span className="text-xs text-muted-foreground" dir="ltr">{w} × {h}</span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// A page with nothing in it yet (one just made in Files): one plain line, and the agent who builds it
+function EmptyPage({ agent, askLabel, askMark, onAsk }: { agent: string; askLabel: string; askMark?: React.ReactNode; onAsk: () => void }) {
+  return (
+    <div dir={uiDir()} className="flex h-full flex-col items-center justify-center px-6 text-center">
+      <p className="text-base font-medium text-foreground">{t("emptyPage").replace("{agent}", agent)}</p>
+      <button onClick={onAsk} className="mt-5 flex h-9 cursor-pointer items-center gap-2 rounded-xl bg-secondary px-4 text-sm font-medium text-foreground transition-colors hover:bg-secondary/70">
+        {askMark ?? <Icon name="chat" className="size-4" strokeWidth={1.8} />}{askLabel}
+      </button>
+    </div>
+  );
+}
+
 // Keyed by path from the parent: each open file keeps its own state.
-function CanvasFileView({ file, checkFile, onRestoreFile, onClose, readFile, openFile, writeFile, uploadFile, deckOp, pollsFor, listFolders, fetchConnector, appData, org, onShareFile, shareLinks, reloadKey, designEditorUrl, designHost, videoEditor, officeEditor, onOpenFile }: {
+function CanvasFileView({ file, checkFile, onRestoreFile, onClose, readFile, openFile, writeFile, uploadFile, deckOp, pollsFor, listFolders, fetchConnector, appData, org, onShareFile, shareLinks, reloadKey, designEditorUrl, designHost, videoEditor, officeEditor, onOpenFile, menuSlot, onAsk, askLabel, askMark, agentName, manage }: {
   file: CanvasFile;
+  menuSlot: HTMLElement | null;   // its tab's ⋯ goes here
+  manage?: { rename: () => void; duplicate: () => void; move?: () => void; remove: () => void };
+  onAsk?: () => void;
+  askLabel?: string;
+  askMark?: React.ReactNode;
+  agentName?: string;
   checkFile?: (path: string) => Promise<FileCheck>;
   onRestoreFile?: (path: string, row: TrashRow) => Promise<string | null>;
   onClose: () => void;
@@ -1104,24 +1170,19 @@ function CanvasFileView({ file, checkFile, onRestoreFile, onClose, readFile, ope
   }, [file.path]);
   const resolveMedia = useMemo(() => mediaResolver(file.path, openFile), [file.path, openFile]);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const menuAt = useRef<DOMRect | undefined>(undefined);   // the header's ⋯: Share opens beside it
   const [historyOpen, setHistoryOpen] = useState(false);
   const md = isMd(fileKind(file));
   const lang = codeLang(fileKind(file));
   const isText = md || lang != null;   // text-based: editable + copyable
-  const dirs = file.path.split("/").slice(0, -1);
 
   const copy = () => {
     if (content == null) return;
-    navigator.clipboard.writeText(content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    void navigator.clipboard.writeText(content);
   };
 
   // A design opens in its editor — there is no preview first. ▶ Present, the slide tools and the speaker notes
@@ -1305,7 +1366,37 @@ function CanvasFileView({ file, checkFile, onRestoreFile, onClose, readFile, ope
   };
 
   const startEdit = () => { setDraft(content ?? ""); setEditing(true); };
-  useEffect(() => { if (file.writable && content === "") { setDraft(""); setEditing(true); } }, [file.writable, content]);
+  // A note is written in place, as claude.ai's documents are: no Edit, no Save, each change saved a moment after it.
+  // Lexical settling the file it opened is no change (`touched`); the file changed by the agent opens again.
+  const liveMd = md && content != null && !PLAIN_MD.test(content) && file.content === undefined && !file.live && !gone;
+  const savedMd = useRef<string | null>(null), draftMd = useRef<string | null>(null), touched = useRef(false), saveTimer = useRef(0);
+  const [edKey, setEdKey] = useState(0);
+  useEffect(() => {
+    if (content == null || content === savedMd.current || content === draftMd.current) return;
+    savedMd.current = draftMd.current = content;
+    touched.current = false;
+    setEdKey((k) => k + 1);
+  }, [content]);
+  const saveMd = useCallback(() => {
+    clearTimeout(saveTimer.current);
+    saveTimer.current = 0;
+    const text = draftMd.current;
+    if (text == null || text === savedMd.current) return;
+    savedMd.current = text;
+    void Promise.resolve(writeFile(file.path, text)).then(() => setContent(text), () => { savedMd.current = null; });
+  }, [writeFile, file.path, setContent]);
+  useEffect(() => () => { if (saveTimer.current) saveMd(); }, [saveMd]);
+  const onMdChange = (text: string) => {
+    if (!touched.current) return;
+    draftMd.current = text;
+    clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(saveMd, 600);
+  };
+  const uploadMedia = uploadFile && (async (f: File) => {
+    const name = `${Date.now().toString(36)}-${f.name.replace(/[^\p{L}\p{N}._-]+/gu, "-")}`;   // nothing markdown reads as syntax
+    await uploadFile(`${file.path.slice(0, file.path.lastIndexOf("/") + 1)}media`, new File([f], name, { type: f.type }));
+    return `media/${name}`;   // beside the document, relative to it
+  });
 
   const save = async () => {
     setSaving(true);
@@ -1313,8 +1404,6 @@ function CanvasFileView({ file, checkFile, onRestoreFile, onClose, readFile, ope
       await writeFile(file.path, draft);
       setContent(draft);
       setEditing(false);
-      setSaved(true);
-      setTimeout(() => setSaved(false), 2000);
     } finally {
       setSaving(false);
     }
@@ -1331,46 +1420,62 @@ function CanvasFileView({ file, checkFile, onRestoreFile, onClose, readFile, ope
   };
 
   const headerBtn = "flex size-8 items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors cursor-pointer";
+  const dl = (label: string, onClick: () => void): TabAction => ({ label, icon: "download", onClick });
+  const actions: TabAction[] = file.content !== undefined ? [] : [
+    ...(onShareFile ? [{ label: t("share"), icon: "share" as const, onClick: () => setShareOpen(true) }] : []),
+    ...(isText && content != null ? [{ label: t("copy"), icon: "copy" as const, onClick: copy }] : []),
+    ...(isText && !liveMd && content != null ? [{ label: t("edit"), icon: "pencil" as const, onClick: startEdit }] : []),
+    // Not a composition: as a page in its own tab its script would run on this origin.
+    ...(isHtml(fileKind(file)) && !isComposition(fileKind(file)) && content ? [{ label: t("openInTab"), icon: "arrow-up-right" as const, onClick: openInTab }] : []),
+    ...(md ? [{ label: t("exportPdf"), icon: "doc" as const, onClick: () => window.print() }] : []),
+    ...(isDesignEditor(fileKind(file)) && designEditorUrl && designHost?.listVersions
+      ? [{ label: t("versionHistory"), icon: "clock" as const, onClick: () => setHistoryOpen(true) }] : []),
+    // What people know first — a deck as PowerPoint, PDF or its images — and the design file last.
+    ...(isDesignEditor(fileKind(file)) ? [
+      ...(kind?.several ? [dl(t("downloadPdf"), () => void downloadDesignAs("pdf")), dl(t("downloadPptx"), () => void downloadDesignAs("pptx")),
+                           dl(t("downloadImages"), () => void downloadDesignAs("images"))]
+        : [dl(t("downloadPng"), () => void downloadDesignAs("png")), dl(t("downloadPdf"), () => void downloadDesignAs("pdf"))]),
+      dl(t("downloadFig"), download),
+    ] : [dl(t("download"), download)]),
+    // The file itself, as Files offers it: its name, a copy, its folder; then away to the trash
+    ...(manage ? [
+      { label: t("rename"), icon: "rename" as const, onClick: manage.rename, gap: true },
+      { label: t("makeCopy"), icon: "duplicate" as const, onClick: manage.duplicate },
+      ...(manage.move ? [{ label: t("moveTo"), icon: "folder" as const, onClick: manage.move }] : []),
+      { label: t("delete"), icon: "trash" as const, onClick: manage.remove, gap: true, danger: true },
+    ] : []),
+  ];
 
   return (
     <>
-      {/* Header */}
-      <div className="flex items-center gap-2 border-b border-border px-4 sm:px-6 py-3">
-        <div className="flex min-w-0 items-center gap-1 text-sm">
-          {dirs.map((seg, i) => (
-            <span key={i} className="flex shrink-0 items-center gap-1 text-muted-foreground">
-              <span className="max-w-24 truncate">{seg}</span>
-              <Icon name="chevron-right" className="size-3 text-muted-foreground/50" strokeWidth={2.5} />
-            </span>
-          ))}
-          <span className="min-w-0 truncate font-medium text-foreground">{shownName(file.name)}</span>
-          {kind && <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline" data-testid="design-kind">· {kind.label}</span>}
-          <span ref={setSlotStart} className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground empty:hidden sm:flex" data-testid="canvas-header-start" />
-        </div>
-        {lang && lang !== "text" && (
-          <span className="shrink-0 rounded-md bg-secondary px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">{lang}</span>
-        )}
+      {/* The file's ⋯, in its tab */}
+      {menuSlot && actions.length > 0 && createPortal(
+        <button onClick={(e) => { e.stopPropagation(); menuAt.current = e.currentTarget.getBoundingClientRect(); setMenuOpen((o) => !o); }}
+                aria-label={t("more")} title={t("more")}
+                className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-foreground/10">
+          <Icon name="dots" className="size-3.5" />
+        </button>, menuSlot)}
+      {menuOpen && menuAt.current && <TabMenu at={menuAt.current} items={actions} onClose={() => setMenuOpen(false)} />}
+      {/* What this kind of file offers besides (a design's people and comments, a document editor's, an app to install,
+          a code edit's Save): a row of its own only when there is something in it */}
+      <div dir={uiDir()} className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3 [&:not(:has(>:not(:empty)))]:hidden">
+        {kind && <span className="shrink-0 text-xs text-muted-foreground" data-testid="design-kind">{kind.label}</span>}
+        <span ref={setSlotStart} className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground empty:hidden" data-testid="canvas-header-start" />
         <div className="flex-1" />
         <div ref={setSlotEnd} className="flex shrink-0 items-center gap-2 empty:hidden" data-testid="canvas-header-end" />
         {editing ? (
           <>
-            <button onClick={() => setEditing(false)} className="text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer px-2 py-1">
+            <button onClick={() => setEditing(false)} className="cursor-pointer px-2 py-1 text-xs text-muted-foreground transition-colors hover:text-foreground">
               {t("cancel")}
             </button>
-            <button onClick={save} disabled={saving} className="text-xs font-medium text-foreground bg-secondary hover:bg-secondary/80 rounded-md px-3 py-1.5 transition-colors cursor-pointer disabled:opacity-50">
+            <button onClick={save} disabled={saving} className="cursor-pointer rounded-md bg-secondary px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary/80 disabled:opacity-50">
               {saving ? t("saving") : t("save")}
             </button>
           </>
         ) : (
           <>
-            {saved && <span className="text-xs text-muted-foreground">{t("saved")}</span>}
             {file.content !== undefined && <span className="hidden text-xs text-muted-foreground sm:inline">{t("appExample")}</span>}
             {file.install && <button onClick={file.install} className="cursor-pointer rounded-full bg-foreground px-3.5 py-1.5 text-xs font-medium text-background hover:opacity-80">{t("appInstall")}</button>}
-            {isText && content != null && (
-              <button onClick={startEdit} className="text-xs font-medium text-foreground bg-secondary hover:bg-secondary/80 rounded-md px-3 py-1.5 transition-colors cursor-pointer">
-                {t("edit")}
-              </button>
-            )}
             {design && !previewing && <DesignPresenceRow path={file.path} />}
             {/* An older editor can't draw pins: comment on the preview instead. */}
             {design && !previewing && <CommentButtons path={file.path}
@@ -1388,38 +1493,6 @@ function CanvasFileView({ file, checkFile, onRestoreFile, onClose, readFile, ope
                 </svg>
               </button>
             )}
-            {file.content === undefined && (() => {
-              const items = [
-                ...(onShareFile ? [{ label: t("share"), onClick: () => setShareOpen(true) }] : []),
-                ...(isText && content != null ? [{ label: copied ? t("copied") : t("copy"), onClick: copy }] : []),
-                // Not a composition: as a page in its own tab its script would run on this origin.
-                ...(isHtml(fileKind(file)) && !isComposition(fileKind(file)) && content != null
-                  ? [{ label: t("openInTab"), onClick: openInTab }] : []),
-                ...(md ? [{ label: t("exportPdf"), onClick: () => window.print() }] : []),
-                ...(isDesignEditor(fileKind(file)) && designEditorUrl && designHost?.listVersions
-                  ? [{ label: t("versionHistory"), onClick: () => setHistoryOpen(true) }] : []),
-                // What people know first — a deck as PowerPoint, PDF or its images — and the design file last.
-                ...(isDesignEditor(fileKind(file)) ? [
-                  ...(kind?.several ? [{ label: t("downloadPdf"), onClick: () => void downloadDesignAs("pdf") },
-                                       { label: t("downloadPptx"), onClick: () => void downloadDesignAs("pptx") },
-                                       { label: t("downloadImages"), onClick: () => void downloadDesignAs("images") }]
-                    : [{ label: t("downloadPng"), onClick: () => void downloadDesignAs("png") },
-                       { label: t("downloadPdf"), onClick: () => void downloadDesignAs("pdf") }]),
-                  { label: t("downloadFig"), onClick: download },
-                ] : [{ label: t("download"), onClick: download }]),
-              ];
-              return (
-                <div className="relative shrink-0">
-                  <button onClick={(e) => { menuAt.current = e.currentTarget.getBoundingClientRect(); setMenuOpen((o) => !o); }} className={headerBtn}
-                          aria-label={t("more")} title={t("more")}>
-                    <svg className="size-4" viewBox="0 0 24 24" fill="currentColor">
-                      <circle cx="12" cy="5" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="12" cy="19" r="1.5" />
-                    </svg>
-                  </button>
-                  {menuOpen && <DropdownMenu onClose={() => setMenuOpen(false)} items={items} />}
-                </div>
-              );
-            })()}
           </>
         )}
       </div>
@@ -1437,15 +1510,17 @@ function CanvasFileView({ file, checkFile, onRestoreFile, onClose, readFile, ope
           // back where it was, it loads again here; anywhere else it opens in a tab of its own
           <FileGone file={file} check={checkFile} onClose={onClose}
                     onRestore={onRestoreFile && ((row) => void onRestoreFile(file.path, row).then((now) => { if (now === file.path) setBump((n) => n + 1); }))} />
-        ) : editing && md && content != null && !PLAIN_MD.test(content) ? (
-          <Suspense fallback={<LoadingBar />}>
-            <MdEditor value={draft} onChange={setDraft} placeholder={file.writable ? t("instructionsPlaceholder") : undefined}
-                      resolveMedia={resolveMedia} upload={uploadFile && (async (f) => {
-                        const name = `${Date.now().toString(36)}-${f.name.replace(/[^\p{L}\p{N}._-]+/gu, "-")}`;   // nothing markdown reads as syntax
-                        await uploadFile(`${file.path.slice(0, file.path.lastIndexOf("/") + 1)}media`, new File([f], name, { type: f.type }));
-                        return `media/${name}`;   // beside the document, relative to it
-                      })} />
-          </Suspense>
+        ) : liveMd ? (
+          <div className="h-full" onKeyDownCapture={() => { touched.current = true; }} onPointerDownCapture={() => { touched.current = true; }}
+               onPasteCapture={() => { touched.current = true; }} onDropCapture={() => { touched.current = true; }}>
+            <Suspense fallback={<LoadingBar />}>
+              <MdEditor key={edKey} value={content} onChange={onMdChange} floating resolveMedia={resolveMedia} upload={uploadMedia}
+                        placeholder={file.writable ? t("instructionsPlaceholder") : t("mdPlaceholder")}
+                        ask={onAsk && askLabel ? { label: askLabel, mark: askMark, onClick: () => { saveMd(); onAsk(); } } : undefined} />
+            </Suspense>
+          </div>
+        ) : isHtml(fileKind(file)) && !isComposition(fileKind(file)) && content === "" && onAsk && askLabel ? (
+          <EmptyPage agent={agentName ?? ""} askLabel={askLabel} askMark={askMark} onAsk={onAsk} />
         ) : editing ? (
           <textarea
             value={draft}

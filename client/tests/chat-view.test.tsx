@@ -97,7 +97,7 @@ test("search reaches every workspace you're in: a hit from another says where it
   expect(switched).toEqual(["t-research"]);
   expect(window.location.search).toBe("?file=docs%2Fplan.md");
   rerender(<Harness at={research} />);   // App remounts Chat on the workspace switched to
-  expect((await screen.findAllByText("plan.md")).length).toBeGreaterThan(0);   // its canvas tab
+  expect((await screen.findAllByText("plan")).length).toBeGreaterThan(0);   // its canvas tab, named without ".md"
   expect(window.location.search).toBe("");
 });
 
@@ -196,7 +196,7 @@ test("the open chat is named in the top bar, after its workspace: a click rename
   render(<Harness />);
   await act(async () => { await chat.loadChat("c1"); });
   const name = await screen.findByRole("button", { name: "Launch plan" });   // read from the list, which the folded panel never loaded
-  expect(screen.queryByRole("button", { name: "Share" })).toBeNull();   // Share is the menu's now
+  expect(screen.getByRole("button", { name: "Share" })).toBeTruthy();   // Share beside it, and in its menu
   fireEvent.click(within(name.parentElement!).getByRole("button", { name: "More" }));
   const menu = ["Add to favorites", "Share", "Rename", "Delete"];
   expect(menu.every((m) => screen.getAllByRole("button").some((b) => b.textContent === m))).toBe(true);
@@ -304,7 +304,7 @@ test("folded, the panel is its toggle alone, which brings it over the page while
   global.fetch = vi.fn(async (url: string) => json(/\/chats(\?|$)/.test(String(url)) ? [{ id: "a", title: "Hiring", updatedAt: "2026-12-02T00:00:00Z" }] : [])) as unknown as typeof fetch;
   const Harness = () => <Chat chat={useChat("")} config={{ name: "super" } as never} account={{ user: { id: "u_me" } } as never} />;
   render(<Harness />);
-  const panel = screen.getByText("Recent").closest(".inset-y-0") as HTMLElement;
+  const panel = screen.getByText("Recent").closest(".inset-y-2") as HTMLElement;
   const toggle = () => screen.getAllByRole("button", { name: "Expand", hidden: true }).at(-1)!.parentElement!;   // the corner's, after the panel's own
   const shut = () => panel.hasAttribute("inert");
   expect(shut()).toBe(true);
@@ -336,24 +336,23 @@ test("the canvas put away keeps its tabs, the top bar brings it back, and Escape
   browser(true);
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
   localStorage.setItem("cycls_panel", "1");
+  window.history.replaceState({}, "", "/?file=notes.md");
   global.fetch = vi.fn(async () => json([])) as unknown as typeof fetch;
-  const files = { entries: [], path: "", onNavigate() {}, readFile: async () => "", onOpenFile: async () => "" };
+  const files = { entries: [], path: "", onNavigate() {}, readFile: async () => "# Notes", onOpenFile: async () => "" };
   const Harness = () => <Chat view="canvas" chat={useChat("")} config={{ name: "super", routines: [] } as never} files={files as never} account={{ user: { id: "u_me" } } as never} />;
   render(<Harness />);
-  const canvas = () => document.querySelector("aside");
-  fireEvent.click(await screen.findByRole("button", { name: "Routines" }));
-  await waitFor(() => expect(canvas()).toBeTruthy());
-  expect(screen.queryByTitle("Reopen")).toBeNull();
-  fireEvent.click(within(canvas()!).getByRole("button", { name: "Minimize" }));
-  await waitFor(() => expect(canvas()).toBeNull());
-  const back = await screen.findByTitle("Reopen");   // waiting in the top bar, named for the tab it showed
-  expect(back.textContent).toContain("Routines");
-  fireEvent.click(back);
-  await waitFor(() => expect(canvas()).toBeTruthy());   // back as it was
-  expect(screen.queryByTitle("Reopen")).toBeNull();
+  const tab = () => screen.queryByRole("tab", { name: /notes/ });   // the canvas's tabs are there only while it shows
+  const reopen = () => screen.queryByRole("button", { name: "Reopen" });
+  await waitFor(() => expect(tab()).toBeTruthy());
+  expect(reopen()).toBeNull();
+  fireEvent.click(within(tab()!.closest("[role=tablist]")!.parentElement!).getByRole("button", { name: "Collapse" }));
+  await waitFor(() => expect(tab()).toBeNull());
+  fireEvent.click(await screen.findByRole("button", { name: "Reopen" }));   // waiting in the top bar
+  await waitFor(() => expect(tab()).toBeTruthy());   // back as it was
+  expect(reopen()).toBeNull();
   fireEvent.keyDown(window, { key: "Escape" });
-  await waitFor(() => expect(canvas()).toBeNull());
-  expect(screen.getByTitle("Reopen")).toBeTruthy();
+  await waitFor(() => expect(tab()).toBeNull());
+  expect(reopen()).toBeTruthy();
   expect(localStorage.getItem("cycls_panel")).toBe("1");   // the panel left open
   localStorage.removeItem("cycls_panel");
 });
@@ -414,8 +413,8 @@ test("a chat's link to a file deleted since opens no canvas but says so, and Res
   fireEvent.click(await screen.findByText("the old draft"));
   expect(await screen.findByText("This file no longer exists")).toBeTruthy();
   expect(files.checkFile).toHaveBeenCalledWith("gone.md");
-  expect(screen.queryByText("gone.md")).toBeNull();   // no canvas tab for it
+  expect(screen.queryByRole("tab", { name: /gone/ })).toBeNull();   // no canvas tab for it
   fireEvent.click(screen.getByRole("button", { name: "Restore" }));
-  expect((await screen.findAllByText("gone.md")).length).toBeGreaterThan(0);   // back, and open
+  expect(await screen.findByRole("tab", { name: /gone/ })).toBeTruthy();   // back, and open
   expect(files.onRestoreTrash).toHaveBeenCalledWith("t1", "file", "gone_file");
 });

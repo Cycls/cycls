@@ -7,7 +7,7 @@ import { getLang, t, useLang } from "../lib/i18n";
 import { someoneHere } from "../lib/here";
 import { CanvasHeaderSlot } from "./canvas-header-slot";
 import { canFullscreen, publishSelection } from "./design-editor-view";
-import { DocGlyph, SheetGlyph } from "./file-glyph";
+import { SmallFileTile } from "./parts/step-part";
 import { DocsReviewBar } from "./docs-review-bar";
 import { LoadingBar } from "./loading-bar";
 import { cn } from "../lib/utils";
@@ -187,7 +187,7 @@ export function SheetsEditorView({ url, path, name, api: given, onDownload, fall
   const api = calls ? given : undefined;
   const channel = `cycls-${product}`;
   const words = WORDS[product];
-  const Glyph = product === "docs" ? DocGlyph : SheetGlyph;
+  const tile = <SmallFileTile name={product === "docs" ? "a.docx" : "a.xlsx"} />;
   const frameRef = useRef<HTMLIFrameElement>(null);
   const slots = useContext(CanvasHeaderSlot);
   const dark = useDarkMode();
@@ -702,7 +702,7 @@ export function SheetsEditorView({ url, path, name, api: given, onDownload, fall
       <div className="relative">
         <button onClick={() => setMenu((v) => !v)} aria-haspopup="menu" aria-expanded={menu}
                 className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-border px-2 py-1 text-xs font-medium hover:bg-secondary">
-          <Glyph className="size-3.5" />
+          {tile}
           {t("sheetsOpen")}
           <span aria-hidden="true" className="text-muted-foreground">▾</span>
         </button>
@@ -711,13 +711,13 @@ export function SheetsEditorView({ url, path, name, api: given, onDownload, fall
             {onDownload && (
               <button role="menuitem" onClick={() => { setMenu(false); onDownload(); }}
                       className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-start hover:bg-secondary">
-                <Glyph className="size-4" />{t(words.download)}
+                {tile}{t(words.download)}
               </button>
             )}
             {api && (
               <button role="menuitem" onClick={() => void savePdf()}
                       className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-start hover:bg-secondary">
-                <span className="flex size-4 items-center justify-center rounded bg-red-600 text-[8px] font-bold text-white">PDF</span>{t("sheetsSavePdf")}
+                <SmallFileTile name="a.pdf" />{t("sheetsSavePdf")}
               </button>
             )}
             {api && (
@@ -782,7 +782,7 @@ export function SheetsEditorView({ url, path, name, api: given, onDownload, fall
         </>
       ) : (
         <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-3 text-xs">
-          <Glyph className="size-4 shrink-0" />
+          {tile}
           <div className="flex min-w-0 items-center gap-1 text-muted-foreground" dir="auto">
             {!viewOnly && (   /* a shared page has no workspace to name */
               <>

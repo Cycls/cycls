@@ -2,8 +2,11 @@ import { useEffect, useState, useCallback, useMemo } from "react";
 import { MessageBubble } from "./message";
 import { CyclsLogo } from "./cycls-logo";
 import { Icon } from "./icon";
-import { useFileContent, CanvasDoc, designKind, type CanvasFile } from "./canvas";
-import { isHtml, isComposition, isDesignEditor, isRenderable, saveBlob, extTint, shownName } from "./canvas-utils";
+import { useFileContent, CanvasDoc, designKind, TabGlyph, HEAD_BTN, type CanvasFile } from "./canvas";
+import { isHtml, isComposition, isDesignEditor, isRenderable, saveBlob, shownName } from "./canvas-utils";
+import { FileTile } from "./parts/file-part";
+import { SmallFileTile } from "./parts/step-part";
+import { uiDir } from "./routine-card";
 import { AppBanner } from "./app-banner";
 import type { Message } from "../hooks/use-chat";
 import { encPath, type OfficeEditorApi, type SheetsOpened } from "../hooks/use-files";
@@ -33,8 +36,8 @@ interface FileShare extends Author {
   url: string;
 }
 
-// Arabic translates a shared page and never mirrors it: every root is left to right, and the text inside
-// (messages, documents, names, the date) takes its own direction.
+// A shared page is laid out as the app is, mirrored by the reader's language: in Arabic the chat on the right and the
+// canvas on the left, the bar's logo on the right; the text inside (messages, documents, names) takes its own direction.
 export function SharedView({ getToken, signedIn, onSignIn, agent }: {
   getToken?: () => Promise<string | null>;
   signedIn?: boolean;
@@ -108,17 +111,15 @@ export function SharedView({ getToken, signedIn, onSignIn, agent }: {
 
   if (loading) {
     return (
-      <div dir="ltr" className="flex h-dvh flex-col bg-background">
-        <ShareBar signedIn={signedIn} agent={agent} onSignIn={onSignIn} />
+      <ShareFrame header={<ShareHeader signedIn={signedIn} agent={agent} onSignIn={onSignIn} />}>
         <div className="flex flex-1 items-center justify-center text-muted-foreground text-sm">{t("loading")}</div>
-      </div>
+      </ShareFrame>
     );
   }
 
   if (error) {
     return (
-      <div dir="ltr" className="flex h-dvh flex-col bg-background">
-      <ShareBar signedIn={signedIn} agent={agent} onSignIn={onSignIn} />
+      <ShareFrame header={<ShareHeader signedIn={signedIn} agent={agent} onSignIn={onSignIn} />}>
       <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
         <div className="text-muted-foreground text-sm">{error.message}</div>
         {error.signIn && onSignIn && (
@@ -130,7 +131,7 @@ export function SharedView({ getToken, signedIn, onSignIn, agent }: {
           </button>
         )}
       </div>
-      </div>
+      </ShareFrame>
     );
   }
 
@@ -150,10 +151,9 @@ export function canvasArtifacts(messages: Message[]) {
   return out;
 }
 
-// Chat share — the conversation WITH its output: transcript beside the canvas,
-// every artifact pre-opened as a tab (same strip as the owner's canvas), the
-// final one active. A floating "continue" pill rides the scroll — the page's
-// one conversion affordance is never out of sight.
+// Chat share: the conversation with its output, as the app shows it: the chat with one bar over it (the logo, the
+// chat's name, who shared it, the way in), every artifact open as a tab of the canvas beside it (the last one in view),
+// and where the app's message box is, the one way to go on: continue this conversation.
 function SharedChat({ share, getToken, signedIn, agent, onSignIn }: { share: ChatShare; getToken?: () => Promise<string | null>; signedIn?: boolean; agent?: string; onSignIn?: () => void }) {
   const params = new URLSearchParams(window.location.search);
   // Curated example (?example=1): product showcase, not user content — no
@@ -201,39 +201,34 @@ function SharedChat({ share, getToken, signedIn, agent, onSignIn }: { share: Cha
   );
 
   return (
-    <div dir="ltr" className="h-dvh flex flex-col bg-background">
-      <ShareBar signedIn={signedIn} agent={agent} onSignIn={onSignIn} />
-      <AppBanner />
-
-      <div className="flex min-h-0 flex-1">
-        <div className="relative flex h-full min-w-0 flex-1 flex-col">
-          <div className="relative flex-1 overflow-y-auto scrollbar-none">
-            <div className="pointer-events-none sticky top-0 z-10 h-6 -mb-6 bg-[linear-gradient(to_bottom,var(--color-background)_0%,var(--color-background)_20%,transparent_100%)]" />
-            <div className="flex w-full flex-col items-center py-4">
-              <ShareChrome {...share} hideAuthor={isExample} />
-              {share.messages.map((msg, i) => (
-                <MessageBubble key={i} message={msg} isStreaming={false} onOpenFile={openFromCard} />
-              ))}
-              <ShareFooter />
-            </div>
-            <div className="pointer-events-none sticky bottom-6 z-20 flex justify-center">
-              <button
-                onClick={fork}
-                className="pointer-events-auto rounded-full bg-foreground px-5 py-2.5 text-sm font-medium text-background shadow-lg hover:opacity-90 transition-opacity cursor-pointer"
-              >
-                {t("continueConversation")}
-              </button>
-            </div>
+    <ShareFrame header={<ShareHeader author={isExample ? undefined : share} signedIn={signedIn} agent={agent} onSignIn={onSignIn} />}>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <CardRow><span className="min-w-0 truncate text-sm font-medium text-foreground" dir="auto">{share.title || t("sharedChat")}</span></CardRow>
+        {/* The transcript as the chat lays it out (its column left to right, each reply reading its own way) */}
+        <div dir="ltr" className="relative min-h-0 flex-1 overflow-y-auto scrollbar-none">
+          <div className="pointer-events-none sticky top-0 z-10 h-6 -mb-6 bg-[linear-gradient(to_bottom,var(--color-background)_0%,var(--color-background)_20%,transparent_100%)]" />
+          <div className="flex w-full flex-col items-center py-4">
+            {share.messages.map((msg, i) => (
+              <MessageBubble key={i} message={msg} isStreaming={false} onOpenFile={openFromCard} />
+            ))}
           </div>
         </div>
-
-        {pane && (isDesktop ? (
-          <div className="w-[52%] max-w-[880px] min-h-0 shrink-0 p-2 pl-0 sm:p-3 sm:pl-0">{pane}</div>
-        ) : (
-          <div className="fixed inset-x-0 bottom-0 top-12 z-40 bg-background p-2">{pane}</div>
-        ))}
+        <div className="shrink-0 px-4 pb-3 sm:px-6">
+          <button onClick={fork} className="group mx-auto flex w-full max-w-3xl cursor-pointer items-center gap-3 rounded-3xl bg-secondary py-3 pe-3 ps-5 text-start transition-colors hover:bg-secondary/70">
+            <span className="min-w-0 flex-1 truncate text-[15px] text-muted-foreground">{t("continueConversation")}</span>
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-background">
+              <Icon name="arrow-right" className="size-4 -rotate-90" strokeWidth={2.2} />
+            </span>
+          </button>
+        </div>
       </div>
-    </div>
+
+      {pane && (isDesktop ? (
+        <div className="w-[52%] max-w-[880px] min-h-0 shrink-0 border-s border-border">{pane}</div>
+      ) : (
+        <div className="fixed inset-0 z-40 bg-background">{pane}</div>
+      ))}
+    </ShareFrame>
   );
 }
 
@@ -299,67 +294,40 @@ function SharedCanvas({ tabs, active, getToken, onSelectTab, onCloseTab, onClose
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col rounded-xl border border-border overflow-hidden bg-background">
-      {/* Tab strip — same anatomy as the owner's canvas (canvas.tsx): one tab
-          per artifact, tint dot, per-tab close revealed on hover. */}
-      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-border px-2">
-        <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+    <div dir={uiDir()} className="flex h-full min-h-0 flex-col overflow-hidden bg-background">
+      {/* The app's canvas row (canvas.tsx): a tab per artifact (its tile, its name; the one in view with ×), then what
+          the file offers and the toggle that puts the canvas away */}
+      <div className="flex h-12 shrink-0 items-center gap-1 border-b border-border px-2">
+        <div role="tablist" className="no-scrollbar flex min-w-0 items-center gap-0.5 overflow-x-auto">
           {tabs.map((p) => {
             const tabName = p.split("/").pop() || p;
             const on = p === path;
-            const tint = extTint(tabName);
             return (
-              <div
-                key={p}
-                role="button"
-                onClick={() => onSelectTab(p)}
-                className={cn(
-                  "group flex min-w-20 max-w-44 flex-1 basis-0 cursor-pointer items-center gap-1.5 rounded-lg py-1 pl-2.5 pr-1 text-xs transition-colors",
-                  on ? "bg-secondary text-foreground font-medium" : "text-muted-foreground hover:bg-secondary/50 hover:text-foreground",
-                )}
-              >
-                {tint && <span className="size-1.5 rounded-full" style={{ backgroundColor: tint }} />}
-                <span className="min-w-0 flex-1 truncate">{tabName}</span>
-                <button
-                  onClick={(e) => { e.stopPropagation(); onCloseTab(p); }}
-                  className={cn("shrink-0 rounded p-0.5 hover:bg-accent/20", on ? "" : "opacity-0 group-hover:opacity-100")}
-                  aria-label={`Close ${tabName}`}
-                >
-                  <Icon name="x" className="size-3" />
+              <div key={p} role="tab" aria-selected={on} title={p} onClick={() => onSelectTab(p)}
+                   className={cn("group flex h-8 max-w-56 shrink-0 cursor-pointer items-center gap-2 rounded-lg pe-1 ps-2 text-[13px] transition-colors",
+                     on ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                <TabGlyph file={{ path: p, name: tabName }} />
+                <span className="min-w-0 truncate"><bdi>{tabName.replace(/(.)\.[^.]+$/, "$1")}</bdi></span>
+                <button onClick={(e) => { e.stopPropagation(); onCloseTab(p); }} aria-label={t("close")} title={t("close")}
+                        className={cn("flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-foreground/10",
+                          !on && "opacity-0 group-hover:opacity-100")}>
+                  <Icon name="x" className="size-3.5" />
                 </button>
               </div>
             );
           })}
         </div>
+        <span className="flex-1" />
         {isHtml(name) && !isComposition(name) && content != null && (
-          <button
-            onClick={openInTab}
-            className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground cursor-pointer"
-            aria-label={t("openInTab")}
-            title={t("openInTab")}
-          >
-            <svg className="size-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 6H5.25A2.25 2.25 0 003 8.25v10.5A2.25 2.25 0 005.25 21h10.5A2.25 2.25 0 0018 18.75V10.5m-7.5 3L21 3m0 0h-5.25M21 3v5.25" />
-            </svg>
+          <button onClick={openInTab} className={HEAD_BTN} aria-label={t("openInTab")} title={t("openInTab")}>
+            <Icon name="arrow-up-right" className="size-4" />
           </button>
         )}
-        <button
-          onClick={download}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground cursor-pointer"
-          aria-label={t("download")}
-          title={t("download")}
-        >
-          <svg className="size-3.5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
-          </svg>
+        <button onClick={download} className={HEAD_BTN} aria-label={t("download")} title={t("download")}>
+          <Icon name="download" className="size-4" />
         </button>
-        <button
-          onClick={onClose}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground cursor-pointer"
-          aria-label={t("close")}
-          title={t("close")}
-        >
-          <Icon name="x" className="size-4" />
+        <button onClick={onClose} className={HEAD_BTN} aria-label={t("collapse")} title={t("collapse")}>
+          <Icon name="sidebar" className="size-4.5 rtl:-scale-x-100" />
         </button>
       </div>
       <div className="flex-1 overflow-hidden">
@@ -367,7 +335,7 @@ function SharedCanvas({ tabs, active, getToken, onSelectTab, onCloseTab, onClose
           <CanvasDoc file={file} content={content} error={error} shared openFile={openFile} officeEditor={office} />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-            <Icon name="folder" className="size-10 text-muted-foreground/40" strokeWidth={1.5} />
+            <FileTile name={name} className="size-14 rounded-xl" />
             <p className="text-sm text-foreground">{name}</p>
             <button
               onClick={download}
@@ -412,31 +380,35 @@ function SharedFile({ share, getToken, signedIn, agent, onSignIn }: { share: Fil
     if (content == null) return;
     window.open(URL.createObjectURL(new Blob([content], { type: "text/html" })), "_blank");
   };
-  const action = "flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-secondary/80 transition-colors cursor-pointer";
+  const action = HEAD_BTN;
 
-  // The file is the page: one bar above it, and nothing around it.
+  // The file is the page, on the frame's card
   return (
-    <div dir="ltr" className="flex h-dvh flex-col bg-background">
-      <ShareBar name={shownName(name)} kind={design ? designKind(content)?.label : undefined} author={share} signedIn={signedIn} agent={agent} onSignIn={onSignIn}>
+    <ShareFrame header={<ShareHeader what="file" author={share} signedIn={signedIn} agent={agent} onSignIn={onSignIn} />}>
+      <div className="flex min-w-0 flex-1 flex-col">
+      <CardRow>
+        <SmallFileTile name={name} />
+        <span className="min-w-0 truncate text-sm font-medium text-foreground" dir="auto">
+          {name.replace(/(.)\.[^.]+$/, "$1")}{design && designKind(content) && <span className="font-normal text-muted-foreground"> · {designKind(content)!.label}</span>}
+        </span>
+        <span className="flex-1" />
         {isHtml(name) && !isComposition(name) && content != null && (
           <button onClick={openInTab} className={action} title={t("openInTab")}>
-            <Icon name="arrow-up-right" className="size-4" /><span className="hidden sm:inline">{t("openInTab")}</span>
+            <Icon name="arrow-up-right" className="size-4" />
           </button>
         )}
         {!design && (
           <button onClick={download} className={action} aria-label={t("download")} title={t("download")}>
-            <svg className="size-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3" />
-            </svg>
+            <Icon name="download" className="size-4" />
           </button>
         )}
-      </ShareBar>
+      </CardRow>
       <div className="min-h-0 flex-1 overflow-hidden">
         {renderable ? (
           <CanvasDoc file={file} content={content} error={error} shared openFile={openFile} officeEditor={office} />
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-            <Icon name="folder" className="size-10 text-muted-foreground/40" strokeWidth={1.5} />
+            <FileTile name={name} className="size-14 rounded-xl" />
             <p className="text-sm text-foreground">{name}</p>
             <p className="text-xs text-muted-foreground">{t("noPreview")}</p>
             <button
@@ -448,34 +420,52 @@ function SharedFile({ share, getToken, signedIn, agent, onSignIn }: { share: Fil
           </div>
         )}
       </div>
-    </div>
+      </div>
+    </ShareFrame>
   );
 }
 
 const CTA = "shrink-0 rounded-full bg-foreground px-3.5 py-1.5 text-xs font-medium text-background hover:opacity-90 transition-opacity";
 
-// The one bar a shared page has: the logo, what is shared and by whom, its actions, and the way into Cycls:
-// "Sign in" for a visitor (the sign-in page, back to this share), "Go to <agent>" once signed in. A chat
-// share passes no name: the conversation names itself below the bar. No theme toggle: a shared page
-// follows the system.
-function ShareBar({ name, kind, author, signedIn, agent, onSignIn, children }: {
-  name?: string; kind?: string; author?: Author; signedIn?: boolean; agent?: string; onSignIn?: () => void; children?: React.ReactNode;
+// A shared page is a view held in a frame: one small header on grey (the logo, "Shared conversation", its name, who
+// shared it and when, the way into Cycls at the far end), and under it the conversation and its files on a card, so
+// no one takes it for their own workspace. No theme toggle: a shared page follows the system.
+function ShareFrame({ header, children }: { header: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <div dir={uiDir()} className="flex h-dvh flex-col bg-secondary">
+      {header}
+      <AppBanner />
+      <div className="min-h-0 flex-1 px-2 pb-2 sm:px-3 sm:pb-3">
+        <div className="flex h-full overflow-hidden rounded-2xl border border-border bg-background">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+// The header says it in one line: who shared it with the reader, and when; the logo at the start, the way into Cycls
+// at the end ("Sign in" for a visitor, back to this share; "Go to <agent>" once signed in)
+function ShareHeader({ author, what = "chat", signedIn, agent, onSignIn }: {
+  author?: Author; what?: "chat" | "file"; signedIn?: boolean; agent?: string; onSignIn?: () => void;
 }) {
+  const who = author?.author_name;
+  const date = author?.shared_at && new Date(author.shared_at).toLocaleDateString(getLang() === "ar" ? "ar" : "en", { month: "short", day: "numeric", year: "numeric" });
   const clicked = () => track("share_cta_clicked", { share_url: window.location.href, signed_in: !!signedIn });
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 sm:gap-3 sm:px-4">
-      <a href="https://cycls.ai" className="shrink-0 text-foreground hover:opacity-80 transition-opacity" aria-label="Cycls">
-        <CyclsLogo className="h-5 fill-muted-foreground" />
+    <header className="flex h-14 shrink-0 items-center gap-3 px-4 sm:px-5">
+      <a href="https://cycls.ai" className="shrink-0 text-foreground transition-opacity hover:opacity-80" aria-label="Cycls">
+        <CyclsLogo className="h-5 fill-foreground" />
       </a>
-      {name && <span className="min-w-0 truncate text-sm font-medium text-foreground" dir="auto">{name}</span>}
-      {kind && <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">· {kind}</span>}
-      {author && <span className="hidden shrink-0 sm:flex"><Byline author={author} small /></span>}
-      <div className="flex-1" />
-      {children}
+      <span className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
+        {who && <Faces author={author!} size={24} />}
+        <span className="truncate">
+          {who ? <><bdi className="font-medium text-foreground">{who}</bdi> {t(what === "chat" ? "sharedChatWithYou" : "sharedFileWithYou")}</>
+            : t(what === "chat" ? "sharedChat" : "sharedFile")}
+          {date && <span className="hidden sm:inline"> · {date}</span>}
+        </span>
+      </span>
+      <span className="flex-1" />
       {signedIn || !onSignIn ? (
-        <a href="/" onClick={clicked} className={CTA}>
-          {t(signedIn ? "goToAgent" : "tryAgent").replace("{name}", agent || "Cycls")}
-        </a>
+        <a href="/" onClick={clicked} className={CTA}>{t(signedIn ? "goToAgent" : "tryAgent").replace("{name}", agent || "Cycls")}</a>
       ) : (
         <button onClick={() => { clicked(); onSignIn(); }} className={cn(CTA, "cursor-pointer")}>{t("signIn")}</button>
       )}
@@ -483,59 +473,24 @@ function ShareBar({ name, kind, author, signedIn, agent, onSignIn, children }: {
   );
 }
 
-// Who shared it and when: the org's avatar and the person's, overlapping, each naming itself on hover
-// (an initial when there is no photo), then the date in the page's language.
-function Byline({ author, small }: { author: Author; small?: boolean }) {
+// The card's top row, as high as the canvas's tab row beside it: what is in view under it
+function CardRow({ children }: { children: React.ReactNode }) {
+  return <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border px-4">{children}</div>;
+}
+
+// Who shared it: the org's avatar and the person's, overlapping, each naming itself on hover (an initial when there
+// is no photo).
+function Faces({ author, size }: { author: Author; size: number }) {
   const faces = ([[author.author_org_image_url, author.author_org_name], [author.author_image_url, author.author_name]] as const)
     .filter(([img, who]) => img || who);
-  const date = author.shared_at && new Date(author.shared_at).toLocaleDateString(getLang() === "ar" ? "ar" : "en", { month: "short", day: "numeric", year: "numeric" });
-  if (!faces.length && !date) return null;
   return (
-    <span dir="ltr" className="flex items-center gap-2 text-xs text-muted-foreground">
-      {faces.length > 0 && (
-        <span className={cn("flex items-center", small ? "-space-x-2" : "-space-x-3")}>
-          {faces.map(([img, who], i) => (
-            <span key={i} className="group relative">
-              <span className={cn(small ? "size-5" : "size-6", "flex items-center justify-center rounded-full bg-secondary bg-cover text-[10px] font-medium text-foreground ring-2 ring-background")}
-                style={img ? { backgroundImage: `url("${img}")` } : undefined}>
-                {!img && who?.trim().charAt(0).toUpperCase()}
-              </span>
-              {who && (
-                <span dir="auto" className="pointer-events-none absolute left-1/2 top-full z-50 mt-1 -translate-x-1/2 whitespace-nowrap rounded-lg border border-border bg-background px-3 py-2 text-xs font-medium text-foreground opacity-0 shadow-lg transition-opacity delay-300 group-hover:opacity-100">
-                  {who}
-                </span>
-              )}
-            </span>
-          ))}
+    <span dir="ltr" className="flex shrink-0 items-center">
+      {faces.map(([img, who], i) => (
+        <span key={i} title={who} style={{ width: size, height: size, fontSize: size * 0.5, marginInlineStart: i ? -size / 3 : 0, ...(img ? { backgroundImage: `url("${img}")` } : {}) }}
+              className="flex items-center justify-center rounded-full bg-background bg-cover font-medium text-foreground ring-2 ring-secondary">
+          {!img && who?.trim().charAt(0).toUpperCase()}
         </span>
-      )}
-      {faces.length > 0 && date && <span>·</span>}
-      {date && <span dir="auto">{date}</span>}
+      ))}
     </span>
-  );
-}
-
-function ShareFooter() {
-  return (
-    <div className="w-full max-w-3xl mx-auto px-6 pt-8 pb-10">
-      <div className="flex justify-center">
-        {/* dir="auto": the page around it is set left to right, and «صُنع في» reads right to left, the logo after it */}
-        <a href="https://cycls.ai" dir="auto" className="flex items-center gap-1 text-muted-foreground hover:text-foreground transition-colors">
-          <span className="text-[10px]">{t("madeIn")}</span>
-          <CyclsLogo className="h-[13px] fill-current" />
-        </a>
-      </div>
-    </div>
-  );
-}
-
-function ShareChrome({ title, hideAuthor, ...author }: Author & { title?: string; hideAuthor?: boolean }) {
-  // Curated examples show as product, not as someone's share.
-  if (!title && hideAuthor) return null;
-  return (
-    <div className="w-full max-w-3xl px-6 py-10 text-center">
-      {title && <h1 className="font-display text-xl font-medium tracking-tight text-foreground" dir="auto">{title}</h1>}
-      {!hideAuthor && <div className="mt-3 flex justify-center"><Byline author={author} /></div>}
-    </div>
   );
 }

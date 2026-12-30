@@ -5,10 +5,11 @@ import "./index.css";
 import { initAnalytics, setAgentDomain, type ProviderSpec } from "./lib/analytics";
 import { ToastProvider } from "./lib/toast";
 import { ErrorBoundary } from "./components/error-boundary";
-import { applyTheme, getThemeMode } from "./lib/utils";
+import { applyTheme, getThemeMode, markScrolling } from "./lib/utils";
 import { keepDraftFromUrl } from "./lib/draft";
 
 applyTheme();
+markScrolling();
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
   if (getThemeMode() === "system") applyTheme();
 });
@@ -21,8 +22,8 @@ window.addEventListener("vite:preloadError", (e) => {
   location.reload();
 });
 keepDraftFromUrl();
-// The language last picked here, else the browser's
-if ((localStorage.getItem("cycls_lang") || navigator.language).startsWith("ar")) {
+// The language last picked here, else Arabic
+if ((localStorage.getItem("cycls_lang") || "ar") === "ar") {
   document.documentElement.lang = "ar";
   document.documentElement.dir = "rtl";
 }

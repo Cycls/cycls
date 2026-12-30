@@ -1,9 +1,11 @@
 import type { DesignSelection } from "./design-editor-view";
 import { Icon } from "./icon";
+import { SmallFileTile } from "./parts/step-part";
 import { t } from "../lib/i18n";
 
 // A design selection attached to a message: the file and the nodes by name.
 export function selectionLabel(sel: DesignSelection): string {
+  if (sel.nodes[0]?.type === "app" || sel.nodes[0]?.type === "file") return sel.nodes[0].name;   // an app or a file, asked about beside the chat
   const file = sel.path.split("/").pop() ?? sel.path;
   // A Word document: the words selected (its references, ¶12·h10, are for the agent).
   if (sel.path.toLowerCase().endsWith(".docx")) {
@@ -21,9 +23,11 @@ export function SelectionChip({ selection, onRemove }: { selection: DesignSelect
   return (
     <span className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-1 text-xs text-foreground"
           data-testid="selection-chip">
+      {selection.nodes[0]?.type === "file" ? <SmallFileTile name={selection.path} />
+        : selection.nodes[0]?.type === "app" ? <Icon name="grid" className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={2} /> : (
       <svg className="size-3.5 shrink-0 text-muted-foreground" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" d="M4 4l7 17 2.5-7.5L21 11 4 4z" />
-      </svg>
+      </svg>)}
       <span className="truncate" dir="auto">{selectionLabel(selection)}</span>
       {onRemove && (
         <button type="button" onClick={onRemove} aria-label={t("removeSelection")}

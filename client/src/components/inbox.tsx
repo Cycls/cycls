@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Icon } from "./icon";
 import { Face } from "./file-details";
 import { Popover } from "./popover";
-import { t, timeAgo } from "../lib/i18n";
+import { t, timeAgo, useLang } from "../lib/i18n";
 import type { InboxItem } from "../hooks/use-inbox";
 
 // A task that ended while its owner was away: how it ended.
@@ -10,14 +10,23 @@ const AWAY: Record<string, Parameters<typeof t>[0]> = { done: "awayDone", asks: 
 
 // The bell, beside search: what concerns the person in every workspace they are in, newest first. Opening it reads
 // everything in it; an item opens its chat, in its own workspace. The count rides in the tab's title too.
-export function InboxBell({ inbox, workspaces, here, onOpen, at = "top-13.5 mt-2" }: {
+export function InboxBell({ inbox, workspaces, here, onOpen }: {
   inbox: { items: InboxItem[]; unread: number; open: () => Promise<void> };
   workspaces?: { id: string; name: string; icon?: string }[];
   here?: string;
   onOpen: (item: InboxItem) => void;
-  at?: string;   // where the list opens: under the top corner, or above the side panel's foot ("bottom-14")
 }) {
   const [open, setOpen] = useState(false);
+  // The list opens under the bell, from its outer edge, wherever the language puts it; a change of language moves it along
+  const [box, setBox] = useState<DOMRect | null>(null);
+  const bell = useRef<HTMLButtonElement>(null);
+  const lang = useLang();
+  useEffect(() => {
+    if (!open) return;
+    const f = requestAnimationFrame(() => setBox(bell.current?.getBoundingClientRect() ?? null));
+    return () => cancelAnimationFrame(f);
+  }, [lang]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const place = box ? { top: box.bottom + 6, ...(box.left + box.width / 2 > innerWidth / 2 ? { right: innerWidth - box.right } : { left: box.left }) } : undefined;
   useEffect(() => {
     const plain = document.title.replace(/^\(\d+\+?\) /, "");
     document.title = inbox.unread ? `(${inbox.unread > 99 ? "99+" : inbox.unread}) ${plain}` : plain;
@@ -37,7 +46,8 @@ export function InboxBell({ inbox, workspaces, here, onOpen, at = "top-13.5 mt-2
   return (
     <>
       <button
-        onClick={() => { setOpen(true); void inbox.open().catch(() => {}); }}
+        ref={bell}
+        onClick={(e) => { setBox(e.currentTarget.getBoundingClientRect()); setOpen(true); void inbox.open().catch(() => {}); }}
         aria-label={t("notifications")}
         className="relative cursor-pointer rounded-lg p-2 text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground"
       >
@@ -48,8 +58,8 @@ export function InboxBell({ inbox, workspaces, here, onOpen, at = "top-13.5 mt-2
           </span>
         )}
       </button>
-      <Popover open={open} onClose={() => setOpen(false)}
-               className={`right-2 ${at} max-h-[70vh] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-border bg-background py-1 shadow-lg`}>
+      <Popover open={open} onClose={() => setOpen(false)} style={place}
+               className="max-h-[70vh] w-[min(22rem,calc(100vw-2rem))] overflow-y-auto rounded-xl border border-border bg-background py-1">
         <div className="px-4 pb-1.5 pt-2.5 text-sm font-semibold">{t("notifications")}</div>
         {!inbox.items.length && <p className="px-4 pb-4 pt-1 text-sm text-muted-foreground">{t("inboxEmpty")}</p>}
         {inbox.items.map((i) => (

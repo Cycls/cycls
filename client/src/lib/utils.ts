@@ -88,3 +88,15 @@ export function setAskEnabled(on: boolean, source: string) {
 
 // One slide for every pane that opens from an edge.
 export const slide = { type: "tween", duration: 0.35, ease: [0.32, 0.72, 0, 1] } as const;
+
+// Marks a scroll area while it scrolls, for its bar to show then (index.css) and fade after
+export function markScrolling() {
+  const timers = new WeakMap<Element, number>();
+  addEventListener("scroll", (e) => {
+    const el = e.target instanceof Element ? e.target : document.scrollingElement;
+    if (!el) return;
+    el.setAttribute("data-scrolling", "");
+    clearTimeout(timers.get(el));
+    timers.set(el, window.setTimeout(() => el.removeAttribute("data-scrolling"), 900));
+  }, { capture: true, passive: true });
+}

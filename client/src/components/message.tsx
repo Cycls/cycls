@@ -427,6 +427,10 @@ function Reply({ message, team, anchor, reactions, onReact, onReply, isStreaming
     .map((p) => (p.type === "step" && p.id && shapes.has(p.id) ? { ...p, picture: shapes.get(p.id) } : p))
     .map((p) => (p.type === "step" && p.id && byCall.has(p.id) ? { ...p, sources: byCall.get(p.id) } : p));
   const isEmpty = rendered.length === 0;
+  // The reply reads one way as a whole, its words deciding (the page's language until it has any): its steps, file
+  // cards and buttons start on the side its text does
+  const words = parts.filter((p) => p.type === "text").map((p) => p.text).join(" ");
+  const side = words.trim() ? dirOf(words) : getLang() === "ar" ? "rtl" : "ltr";
   const at = parts.find((p) => typeof p.at === "number")?.at;   // when the reply began, for one with no time of its own
   // A limit is the line over the message box; in a reply it is the note, and only where it is the whole of one:
   // the reply it refused.
@@ -468,7 +472,7 @@ function Reply({ message, team, anchor, reactions, onReact, onReply, isStreaming
   return (
     <div id={anchor} className={`group flex w-full max-w-3xl items-start px-6 ${team ? "gap-2.5 pb-4" : "gap-4 pb-2"}`}>
       {team && <AgentMark logo={team.logo} name={team.agent} size={28} />}
-      <div className="relative flex min-w-0 flex-1 flex-col gap-1">
+      <div dir={side} className="relative flex min-w-0 flex-1 flex-col gap-1">
         {team && (
           <div className="flex items-center gap-2">
             <Byline name={team.agent} at={message.at || at} />

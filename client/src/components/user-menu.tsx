@@ -1,6 +1,7 @@
-import { useRef, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { t, getLang } from "../lib/i18n";
+import { t, getLang, setLang, useLang } from "../lib/i18n";
+import { track } from "../lib/analytics";
 import { cn, toggleDark } from "../lib/utils";
 import { useDarkMode } from "../hooks/use-dark-mode";
 import { Popover } from "./popover";
@@ -73,6 +74,13 @@ export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onC
   const [box, setBox] = useState<DOMRect | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const dark = useDarkMode();
+  const lang = useLang();
+  // A change of language moves the panel, and the avatar with it, to the other side: the open menu follows
+  useEffect(() => {
+    if (!open) return;
+    const f = requestAnimationFrame(() => setBox(trigger.current?.getBoundingClientRect() ?? null));
+    return () => cancelAnimationFrame(f);
+  }, [lang]);   // eslint-disable-line react-hooks/exhaustive-deps
   const planName = plan?.paid ? plan.name : t("free");   // a free plan reads as Free in the UI's language
   const wide = look === "row";
   const me = user.name || user.email;
@@ -179,6 +187,20 @@ export function UserMenu({ user, onSignOut, onManageAccount, onOpenSettings, onC
                       className={cn("grid h-6 w-7 cursor-pointer place-items-center rounded-full transition-colors",
                                     dark === d ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
                 {d ? <Icon name="moon" className="size-3.5" strokeWidth={1.75} /> : glyph(SUN, "size-3.5")}
+              </button>
+            ))}
+          </span>
+        </div>
+        <div className={cn(ROW, "cursor-default hover:bg-transparent")}>
+          <Icon name="globe" className={MARK} strokeWidth={1.75} />
+          <span>{t("languageRow")}</span>
+          <span role="group" aria-label={t("languageRow")} className="ms-auto flex rounded-full bg-secondary p-0.5">
+            {(["ar", "en"] as const).map((l) => (
+              <button key={l} onClick={() => { if (lang !== l) { setLang(l); track("language_changed", { to: l, source: "user_menu" }); } }}
+                      aria-pressed={lang === l} lang={l}
+                      className={cn("grid h-6 w-7 cursor-pointer place-items-center rounded-full text-[11.5px] font-semibold transition-colors",
+                                    lang === l ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+                {l === "ar" ? "ع" : "En"}
               </button>
             ))}
           </span>
