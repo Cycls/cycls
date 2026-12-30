@@ -78,7 +78,7 @@ class AppOAuth2(base.OAuth2):
             return await super().bearer(ws)
         except Exception as exc:  # noqa: BLE001 - a turn never fails on a refresh
             log("warn", message=f"{self.name}: refresh failed ({type(exc).__name__})")
-            if getattr(exc, "code", "") in ("invalid_grant", "unauthorized_client"):
+            if getattr(exc, "code", "") in ("invalid_grant", *(("unauthorized_client",) if self.token_style == "json" else ())):
                 _, shared = await connect.get_grant(ws, self.name)
                 await _drop(ws, self.name, shared)
             return None
