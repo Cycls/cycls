@@ -452,13 +452,13 @@ function ShareHeader({ author, what = "chat", signedIn, agent, onSignIn }: {
   const clicked = () => track("share_cta_clicked", { share_url: window.location.href, signed_in: !!signedIn });
   return (
     <header className="flex h-14 shrink-0 items-center gap-3 px-4 sm:px-5">
-      <a href="https://cycls.ai" className="shrink-0 text-foreground transition-opacity hover:opacity-80" aria-label="Cycls">
+      <a href="https://cycls.ai" className={cn("shrink-0 text-foreground transition-opacity hover:opacity-80", who && "max-sm:hidden")} aria-label="Cycls">
         <CyclsLogo className="h-5 fill-foreground" />
       </a>
       <span className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
         {who && <Faces author={author!} size={24} />}
-        <span className="truncate">
-          {who ? <><bdi className="font-medium text-foreground">{who}</bdi> {t(what === "chat" ? "sharedChatWithYou" : "sharedFileWithYou")}</>
+        <span className="min-w-0 leading-tight sm:truncate">   {/* on a phone, who on one line and what they shared under it */}
+          {who ? <><bdi className="font-medium text-foreground max-sm:block max-sm:truncate">{who}</bdi> <span className="max-sm:block max-sm:truncate max-sm:text-[13px]">{t(what === "chat" ? "sharedChatWithYou" : "sharedFileWithYou")}</span></>
             : t(what === "chat" ? "sharedChat" : "sharedFile")}
           {date && <span className="hidden sm:inline"> · {date}</span>}
         </span>

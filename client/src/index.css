@@ -269,8 +269,8 @@ html, body {
 
 /* Glass — the frame a picture is made in: its colours drifting behind frosted glass, a sheen of light crossing
    it in step with the words under it */
-/* The welcome's greeting: Fatimah, the brand's Arabic headline face, where it is loaded; else the display face */
-.font-greeting { font-family: "Fatimah", var(--font-display); font-weight: 700; }
+/* The welcome's agent name and greeting: the agent's primary font (.brand(fonts=), --font-primary set by its server), else the display face */
+.font-greeting { font-family: var(--font-primary, var(--font-display)); font-weight: 700; }
 
 .glass-drift { animation: glass-drift 7s ease-in-out infinite alternate; }
 @keyframes glass-drift {

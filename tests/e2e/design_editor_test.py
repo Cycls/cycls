@@ -174,6 +174,7 @@ class Session:
         versions._last.clear()
         self.context = browser.new_context(viewport={"width": 1600, "height": 1000})
         self.context.add_init_script(RECORD)
+        self.context.add_init_script("localStorage.setItem('cycls_lang', 'en')")   # Arabic is the default: the labels here are English
         if init_script:
             self.context.add_init_script(init_script)
         self.page = self.context.new_page()
@@ -314,7 +315,7 @@ def test_closing_the_last_tab_right_after_an_edit_keeps_it(session):
     session.page.keyboard.press("Control+a")
     for _ in range(3):
         session.page.keyboard.press("Shift+ArrowRight")
-    session.page.get_by_label("Close e2e.fig").click()   # before the 1.2 s autosave
+    session.page.get_by_title(DESIGN).get_by_label("Close").click()   # its tab's ×, before the 1.2 s autosave
     saved = session.wait_for("saved", after=n, timeout=15)
     session.wait_for("flushed", after=n, timeout=15)
     session.page.wait_for_timeout(1000)

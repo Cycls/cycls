@@ -912,6 +912,27 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
                        (("accent", c.get("primary_dark") or c.get("primary")),
                         ("secondary", c.get("secondary_dark") or c.get("secondary"))) if v)
         _head += f"<style>:root{{{light}}}.dark{{{dark}}}</style>"
+    # .brand(fonts=)'s faces are the page's primary one too, the agent's name and its greeting (index.css --font-primary):
+    # one family, the Latin first and an Arabic face for Arabic letters alone, each at its weight, served from here.
+    _font_files = {}
+    if config._fonts:
+        import hashlib
+        from cycls._agent.video.fonts import read
+        rules = ""
+        for f, r in sorted(((f, r) for f in config._fonts if (r := read(f))), key=lambda fr: fr[1]["arabic"]):
+            name = f"{hashlib.sha256(f).hexdigest()[:12]}.{'otf' if f[:4] == b'OTTO' else 'ttf'}"
+            _font_files[name] = f
+            arabic = ";unicode-range:U+0600-06FF,U+0750-077F,U+08A0-08FF,U+FB50-FDFF,U+FE70-FEFF" if r["arabic"] else ""
+            rules += (f'@font-face{{font-family:"cycls-primary";src:url(/brand-font/{name});font-weight:{r["weight"]};'
+                      f'font-style:{r["style"]};font-display:swap{arabic}}}')
+        if rules:
+            _head += f'<style>{rules}:root{{--font-primary:"cycls-primary",var(--font-display)}}</style>'
+
+        @app.get("/brand-font/{name}")
+        async def brand_font(name: str):
+            if name not in _font_files: raise HTTPException(404)
+            return FastAPIResponse(_font_files[name], media_type=f"font/{name[-3:]}",
+                                   headers={"Cache-Control": "public, max-age=31536000, immutable"})
     if m := re.search(r"/id(\d+)", (config.mobile_app or {}).get("ios", "")):
         _head += f'<meta name="apple-itunes-app" content="app-id={m.group(1)}" />'   # Safari's own banner
     _android = (config.mobile_app or {}).get("android", "")

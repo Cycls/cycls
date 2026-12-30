@@ -1624,7 +1624,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   const madeHere = chatFiles?.map((f) => ({ path: f.path, name: f.path.split("/").pop() || f.path, at: f.at }));
   const chatTitle = openRow && <>
     <ChatTitle row={openRow} onRename={chatList.onRename} actions={{ ...chatList, onShare: isStreaming ? undefined : chatList.onShare }} />
-    {!!madeHere?.length && (
+    {isDesktop && !!madeHere?.length && (   // on a phone the top bar is the name alone: its files are in the chat and Files
       <span className="relative shrink-0">
         <button onClick={() => setFilesChip((o) => !o)} aria-expanded={filesChip}
                 className={cn("flex h-7.5 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-[13px] font-medium transition-colors",
@@ -1801,13 +1801,13 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
                 </button>
               </>
             )}
-            {!page && openRow && !openRow.team && chatList.onShare && !isStreaming && (
+            {isDesktop && !page && openRow && !openRow.team && chatList.onShare && !isStreaming && (   // a phone's is in the name's menu
               <button onClick={(e) => chatList.onShare!(openRow.id, openRow.title || "", e.currentTarget.getBoundingClientRect())}
                       className="me-1 flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border px-3 text-[13px] font-medium text-foreground transition-colors hover:bg-secondary">
                 <Icon name="share" className="size-3.5" />{t("share")}
               </button>
             )}
-            {inPanel && bell}
+            {inPanel && isDesktop && bell}
             {canvasAway && <IconButton name="sidebar" label={t("showCanvas")} onClick={() => setCanvasHidden(false)} className={CANVAS_TOGGLE} />}
             {!inPanel && avatar && <div className="ml-1">{avatar}</div>}
           </div>
@@ -2222,6 +2222,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
             <div dir={uiDir()} className={cn("flex shrink-0 items-center gap-1 ps-3.5 pe-1.5", isDesktop ? "h-9" : "h-13.5")}>   {/* on a desktop its toggle on the top bar's line */}
               <span className="flex min-w-0 items-center">{brandMark}</span>
               <span className="flex-1" />
+              {!isDesktop && bell}   {/* a phone's, here rather than in its top bar */}
               <IconButton name="sidebar" label={t(filesOpen ? "collapse" : "expand")} className={TOGGLE}
                           onClick={() => { if (filesOpen) { quiet.current = true; setFilesOpen(false); } else { clearTimeout(peekTimer.current); openPanel(); } }} />
             </div>
@@ -2324,7 +2325,7 @@ function Places({ items }: { items: (Place | false)[] }) {
           <span className="min-w-0 flex-1 truncate text-start">{p.label}</span>
           {p.badge ? <span className="min-w-5 rounded-full bg-[#3171F6] px-1.5 text-center text-[11px] font-semibold leading-5 text-white tabular-nums">{p.badge > 99 ? "99+" : p.badge}</span>
             : !!p.count && <span className="text-xs tabular-nums text-muted-foreground">{p.count > 99 ? "99+" : p.count}</span>}
-          {p.kbd && <kbd dir="ltr" className="rounded-md border border-border px-1.5 font-sans text-[11px] text-muted-foreground">{p.kbd}</kbd>}
+          {p.kbd && <kbd dir="ltr" className="rounded-md border border-border px-1.5 font-sans text-[11px] text-muted-foreground max-lg:hidden">{p.kbd}</kbd>}
         </button>
       )))}
     </div>

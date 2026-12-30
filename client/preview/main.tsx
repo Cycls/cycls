@@ -4,9 +4,10 @@
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../src/index.css";
-// Fatimah from the brand folder beside this repo, for the greeting (not shipped: its licence and files are the brand's)
+// Fatimah from the brand folder beside this repo as the primary font, as an agent attaches it with .brand(fonts=)
 import fatimah from "../../../brand/fonts/itf-fatimah-arabic/itfFatimahArabic-Bold-salt-ss01.otf?url";
-document.head.insertAdjacentHTML("beforeend", `<style>@font-face { font-family: "Fatimah"; font-weight: 700; src: url("${fatimah}") format("opentype"); }</style>`);
+document.head.insertAdjacentHTML("beforeend", `<style>@font-face { font-family: "cycls-primary"; font-weight: 700; src: url("${fatimah}") format("opentype");
+  unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF; } :root { --font-primary: "cycls-primary", var(--font-display); }</style>`);   // as an agent's server sets it
 import { ToastProvider } from "../src/lib/toast";
 import { applyTheme, markScrolling } from "../src/lib/utils";
 import { setLang } from "../src/lib/i18n";
