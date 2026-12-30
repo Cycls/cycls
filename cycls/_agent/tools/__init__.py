@@ -775,8 +775,8 @@ async def _exec_read(inp, workspace, catalog=None, chat_id=None, look=None):
         if inp.get("picture"): return await pdf.extract(path, *parsed)
         return await _pages(path, *parsed, workspace, chat_id, look)
 
-    from ..design import photos                         # a phone's HEIC or a large photo is seen as a smaller copy
-    if (ext in photos.OTHER_EXTS or (ext in _IMAGE_EXTS and size > 3 * 1024 * 1024)) and size <= photos.MAX_FILE and photos.available():
+    from ..design import photos                         # a phone's HEIC, or any picture past 512 KB, is seen at the model's size
+    if (ext in photos.OTHER_EXTS or (ext in _IMAGE_EXTS and size > 512 * 1024)) and size <= photos.MAX_FILE and photos.available():
         try:
             jpg, mt = await asyncio.to_thread(photos.preview, path.read_bytes(), inp["path"])
         except ValueError as e:
