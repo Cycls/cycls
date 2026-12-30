@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Icon, isIcon } from "./icon";
 import { Instruction, RoutineIcon, RoutinesContext, Works, timeText, uiDir, whenText, type Routine, type When } from "./routine-card";
 import { ConnectorIcon, connectorLabel, type Connector } from "./connectors-dialog";
-import { t, getLang } from "../lib/i18n";
+import { t, getLang, timeAgo } from "../lib/i18n";
 import { cn } from "../lib/utils";
 
 export type Example = { name: string; name_ar?: string; prompt: string; prompt_ar?: string; icon?: string };
@@ -41,26 +41,48 @@ export function RoutinesPanel({ routines, examples, onNew, onUse, onOpenChat }: 
   onUse: (prompt: string) => void;
   onOpenChat: (id: string) => void;
 }) {
-  const { connectors } = useContext(RoutinesContext);
+  const { connectors, save } = useContext(RoutinesContext);
   const [open, setOpen] = useState<string | null>(null);
   const r = routines?.find((x) => x.id === open);
   if (r) return <RoutinePage r={r} onBack={() => setOpen(null)} onOpenChat={onOpenChat} />;
   const row = "flex w-full cursor-pointer gap-3 px-4 py-2.5 text-start transition-colors hover:bg-secondary/60";
   const ideas = routines?.length === 0 && !!examples?.length;   // ideas until the first routine is made
   return (
-    <div dir={uiDir()} className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-20">
-      <button onClick={onNew} className="m-3 flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-border py-2 text-sm font-medium text-foreground transition-colors hover:bg-secondary/60">
-        <Icon name="plus" className="size-4" />{t("newRoutine")}
-      </button>
-      {routines?.map((x) => (
-        <button key={x.id} onClick={() => setOpen(x.id)} className={cn(row, "items-center")}>
-          <RoutineIcon className={cn("size-9", !x.on && "opacity-50")} />
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium text-foreground"><bdi>{x.name}</bdi></span>
-            <span className="block truncate text-xs text-muted-foreground">{x.on ? whenText(x.when) : t("routinePausedShort")}</span>
-          </span>
+    <div dir={uiDir()} className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pb-20 sm:px-6">
+      <div className="flex items-center gap-3 py-4">
+        <p className="min-w-0 flex-1 text-sm text-muted-foreground">{ar() ? "مهام تتكرر في مواعيدها، وكل تشغيل محادثة تعود إليها" : "Tasks that repeat on their own, each run a chat to come back to"}</p>
+        <button onClick={onNew} className="flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-foreground px-4 text-sm font-medium text-background transition-opacity hover:opacity-85">
+          <Icon name="plus" className="size-4" />{t("newRoutine")}
         </button>
-      ))}
+      </div>
+      {/* A card each: what it does and when, its switch, and its last run, which opens the run's chat */}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3">
+        {routines?.map((x) => {
+          const last = x.runs?.[0];
+          return (
+            <div key={x.id} role="button" onClick={() => setOpen(x.id)}
+                 className="flex cursor-pointer flex-col gap-3 rounded-2xl border border-border p-4 text-start transition-colors hover:bg-secondary/40">
+              <div className="flex items-start gap-3">
+                <RoutineIcon className={cn("size-10", !x.on && "opacity-50")} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-foreground"><bdi>{x.name}</bdi></span>
+                  <span className="block truncate text-xs text-muted-foreground">{x.on ? [whenText(x.when), nextText(x)].filter(Boolean).join(" · ") : t("routinePausedShort")}</span>
+                </span>
+                <Switch on={!!x.on} label={t(x.on ? "routineOn" : "routinePausedShort")} onChange={() => void save(x.id, { on: !x.on })} />
+              </div>
+              <p className="line-clamp-2 text-[13px] leading-relaxed text-muted-foreground"><bdi>{x.prompt}</bdi></p>
+              {last ? (
+                <button onClick={(e) => { e.stopPropagation(); onOpenChat(last.chat); }}
+                        className="flex cursor-pointer items-center gap-2 rounded-lg bg-secondary/60 px-2.5 py-1.5 text-start text-xs hover:bg-secondary">
+                  <span className={cn("size-1.5 shrink-0 rounded-full", last.ok === false ? "bg-red-500" : "bg-foreground/60")} />
+                  <span className="min-w-0 flex-1 truncate"><bdi>{last.ok === false ? t("couldNotRun") : last.said || t("nothingNew")}</bdi></span>
+                  <span className="shrink-0 text-muted-foreground">{timeAgo(last.at)}</span>
+                </button>
+              ) : <span className="px-0.5 text-xs text-muted-foreground">{t("noRunsYet")}</span>}
+            </div>
+          );
+        })}
+      </div>
       {ideas && <p className="px-4 pb-1 pt-5 text-xs font-medium text-muted-foreground">{t("routineIdeas")}</p>}
       {ideas && examples.map((e) => {
         const { name, prompt } = said(e);
@@ -78,6 +100,16 @@ export function RoutinesPanel({ routines, examples, onNew, onUse, onOpenChat }: 
   );
 }
 
+// On or paused: black and white, no shadow
+function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: () => void }) {
+  return (
+    <button role="switch" aria-checked={on} aria-label={label} onClick={(e) => { e.stopPropagation(); onChange(); }}
+            className={cn("relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors", on ? "bg-foreground" : "bg-foreground/15")}>
+      <span className={cn("absolute top-0.5 size-4 rounded-full bg-background transition-all", on ? "start-[18px]" : "start-0.5")} />
+    </button>
+  );
+}
+
 // Everything about one routine: its switch, Run now, Edit and Delete, what it is, and its runs, each opening its chat.
 function RoutinePage({ r, onBack, onOpenChat }: { r: Routine; onBack: () => void; onOpenChat: (id: string) => void }) {
   const { connectors, save, remove, now, edit, open, connect } = useContext(RoutinesContext);
@@ -91,10 +123,7 @@ function RoutinePage({ r, onBack, onOpenChat }: { r: Routine; onBack: () => void
           <Icon name="chevron-left" className="size-4 rtl:rotate-180" />
         </button>
         <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground"><bdi>{r.name}</bdi></p>
-        <button role="switch" aria-checked={!!r.on} aria-label={t(r.on ? "routineOn" : "routinePausedShort")} onClick={() => void save(r.id, { on: !r.on })}
-                className={`relative h-5 w-9 shrink-0 cursor-pointer rounded-full transition-colors ${r.on ? "bg-[#3171F6]" : "bg-secondary"}`}>
-          <span className={`absolute top-0.5 size-4 rounded-full bg-white shadow transition-all ${r.on ? "start-[18px]" : "start-0.5"}`} />
-        </button>
+        <Switch on={!!r.on} label={t(r.on ? "routineOn" : "routinePausedShort")} onChange={() => void save(r.id, { on: !r.on })} />
         <div className="relative">
           <button onClick={() => setMenu(menu ? null : "open")} aria-label={t("more")} className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-secondary/80 hover:text-foreground">⋯</button>
           {menu && (

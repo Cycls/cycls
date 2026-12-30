@@ -26,15 +26,16 @@ const fit = (shape?: string) => {
   return { aspectRatio: `${w} / ${h}`, width: `${20 * Math.min(1, w / h)}rem` };
 };
 
-// The frame a picture is made in: dots over a blur, crossed by a sweep of light in step with the shimmer on its
-// words, until the picture takes its place.
+// The frame a picture is made in: its colours drifting behind frosted glass, crossed by a sheen of light in step
+// with the shimmer on its words, until the picture takes its place.
 export function Making({ shape, label, one }: { shape?: string; label?: string; one?: boolean }) {
   return (
     <div className="relative max-w-full overflow-hidden rounded-xl border border-border bg-secondary"
          style={one ? fit(shape) : { aspectRatio: "1 / 1" }}>
-      <div className="absolute -inset-6 opacity-60 blur-2xl"
+      <div className="glass-drift absolute -inset-6 opacity-90 blur-[28px]"
            style={{ background: "radial-gradient(circle at 25% 30%, rgb(47 107 255 / .35), transparent 55%), radial-gradient(circle at 75% 70%, rgb(255 84 0 / .3), transparent 55%)" }} />
-      <div className="dot-shimmer absolute inset-3" />
+      <div className="absolute inset-0 bg-background/20 backdrop-blur-xl backdrop-saturate-150" />
+      <div className="glass-sheen absolute inset-0" />
       <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-gradient-to-t from-background/90 to-transparent px-3 pb-2.5 pt-8 text-xs">
         <span className="text-shimmer shrink-0 font-medium">{t("makingPicture")}</span>
         {label && <span dir="auto" className="min-w-0 truncate text-muted-foreground">{label}</span>}

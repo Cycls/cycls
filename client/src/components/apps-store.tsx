@@ -16,6 +16,7 @@ export type Offered = {
 export type Catalog = { apps: Offered[]; admin: boolean };
 export type StoreActions = {
   agent: string;
+  mark?: React.ReactNode;   // the agent's own mark beside its name
   busy: string | null;   // the slug being installed
   onPeek: (a: Offered) => void;
   onInstall: (a: Offered) => void;
@@ -103,9 +104,10 @@ export function AppsStore({ catalog, actions, onGallery }: { catalog: Catalog; a
 }
 
 // The gallery, the third part of the window that lists connectors and skills.
-export function AppsGallery({ catalog, actions, onOpen, onRemove, look, onLook }: {
+// `hero`: its satin headline and Build, left out where the page has its own New app.
+export function AppsGallery({ catalog, actions, onOpen, onRemove, look, onLook, hero = true }: {
   catalog: Catalog; actions: StoreActions; onOpen: (a: Offered) => void; onRemove: (a: Offered) => void;
-  look: Look | null; onLook: (look: Look) => Promise<void>;
+  look: Look | null; onLook: (look: Look) => Promise<void>; hero?: boolean;
 }) {
   const [view, setView] = useState<"apps" | "look">("apps");
   const [query, setQuery] = useState("");
@@ -117,17 +119,17 @@ export function AppsGallery({ catalog, actions, onOpen, onRemove, look, onLook }
   const chip = (on: boolean) => cn("cursor-pointer rounded-full px-3 py-1 text-sm transition-colors", on ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground");
   return (
     <>
-      <div style={SATIN} className="relative mb-5 overflow-hidden rounded-2xl bg-black px-6 py-7 text-white">
+      {hero && <div style={SATIN} className="relative mb-5 overflow-hidden rounded-2xl bg-black px-6 py-7 text-white">
         <Grain />
         <p className="relative font-display text-2xl font-semibold">{t("appsHeadline")}</p>
         <p className="relative mt-1 max-w-md text-sm leading-6 text-white/70">{t("appsHeadlineSub").replace("{agent}", actions.agent)}</p>
         <div className="relative mt-5 flex flex-wrap items-center justify-between gap-3">
           <button onClick={() => actions.onBuild()} className="inline-flex cursor-pointer items-center gap-2 rounded-full bg-white px-4 py-2 text-sm font-semibold text-black transition hover:bg-white/90">
-            <GlowStar size={16} />{t("appsBuild").replace("{agent}", actions.agent)}
+            {actions.mark ?? <GlowStar size={16} />}{t("appsBuild").replace("{agent}", actions.agent)}
           </button>
           <span aria-hidden dir="ltr" className="flex gap-1"><Star size={10} /><Star size={10} /><Star size={10} hollow /></span>
         </div>
-      </div>
+      </div>}
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <div className="relative min-w-48 flex-1">
           <Icon name="search" className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -156,7 +158,7 @@ export function AppsGallery({ catalog, actions, onOpen, onRemove, look, onLook }
             <div className="flex flex-col items-center gap-3 py-16 text-center">
               <p className="text-sm text-muted-foreground">{t("appsNone")}</p>
               <button onClick={() => actions.onBuild(query.trim())} className={cn(SOLID, "gap-2 px-4 py-2 text-sm")}>
-                <GlowStar size={15} />{t("appsBuildIt").replace("{agent}", actions.agent)}
+                {actions.mark ?? <GlowStar size={15} />}{t("appsBuildIt").replace("{agent}", actions.agent)}
               </button>
             </div>
           ) : (

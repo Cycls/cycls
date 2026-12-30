@@ -1,6 +1,7 @@
 import pytest
 import base64
 import json
+import re
 import asyncio
 import httpx
 import os
@@ -2028,6 +2029,36 @@ def test_web_builder_brand_and_explore():
     assert cards._accent == "#123456" and cards._fonts == [plex.read_bytes()]
     with pytest.raises(ValueError):
         Web().brand(fonts=[THEME_PATH + "/index.html"])   # not a font: the build fails, not the cards
+
+
+def test_brand_fonts_are_the_pages_primary_font(tmp_path):
+    import cycls
+    from fastapi.testclient import TestClient
+
+    fonts = importlib.resources.files("cycls").joinpath("_agent/web/fonts")
+    bold = fonts.joinpath("IBMPlexSansArabic-Bold.ttf")
+
+    def page(**brand):
+        @cycls.agent(web=cycls.Web().brand(**brand), volumes={"/workspace": cycls.Volume("test-chats")})
+        async def my_agent(context):
+            yield "hi"
+        my_agent.config.public_path = _seo_theme(tmp_path)
+        return TestClient(web(lambda context: iter(()), my_agent.config))
+
+    own = page(fonts=[str(bold)])
+    html = own.get("/").text
+    # an Arabic face for Arabic letters alone, at its own weight, and the agent's name and greeting set in it
+    url = re.search(r'@font-face\{font-family:"cycls-primary";src:url\((/brand-font/[0-9a-f]{12}\.ttf)\);font-weight:700;'
+                    r'font-style:normal;font-display:swap;unicode-range:U\+0600-06FF', html).group(1)
+    assert ':root{--font-primary:"cycls-primary",var(--font-display)}' in html
+    r = own.get(url)
+    assert r.content == bold.read_bytes() and r.headers["content-type"] == "font/ttf"
+    assert "immutable" in r.headers["cache-control"]
+    assert own.get("/brand-font/000000000000.ttf").status_code == 404
+
+    plain = page(name="Super")
+    assert "--font-primary" not in plain.get("/").text   # none: the display face, as before
+    assert plain.get(url).status_code != 200
 
 
 def test_mobile_app_links_reach_the_page(tmp_path):

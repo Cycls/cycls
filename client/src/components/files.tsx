@@ -7,6 +7,7 @@ import { Icon, Spinner, type IconName } from "./icon";
 import { ShareDialog } from "./share-dialog";
 import { Face, FileDetails } from "./file-details";
 import { FileTile } from "./parts/file-part";
+import { SmallFileTile } from "./parts/step-part";
 import { isDesignEditor, isRenderable, saveBlob, shownName, tintTile, tintLabel, tileExt } from "./canvas-utils";
 import { useToast } from "../lib/toast";
 import { cn } from "../lib/utils";
@@ -40,7 +41,7 @@ function formatDate(iso: string) {
 }
 
 // hint: its setting now, at the end; heading: the name over a set of choices; checked: whether this is the choice made
-export type MenuItem = { label: string; icon?: IconName; hint?: string; danger?: boolean; divider?: boolean; heading?: boolean; checked?: boolean; onClick?: () => void };
+export type MenuItem = { label: string; icon?: IconName; file?: string; hint?: string; danger?: boolean; divider?: boolean; heading?: boolean; checked?: boolean; onClick?: () => void };
 
 // Dropdown menu (anchored under a trigger).
 // Measured against its trigger and drawn in a portal: every pane it opens from clips its own overflow,
@@ -91,7 +92,8 @@ export function DropdownMenu({ items, onClose, align = "end" }: { items: MenuIte
                   item.danger ? "text-red-500 hover:bg-red-50 dark:hover:bg-red-950/20" : "text-foreground hover:bg-secondary/80"
                 }`}
               >
-                {item.icon && <Icon name={item.icon} className="me-2.5 size-4 shrink-0" strokeWidth={1.75} />}
+                {item.file ? <span className="me-2.5"><SmallFileTile name={item.file} /></span>
+                  : item.icon && <Icon name={item.icon} className="me-2.5 size-4 shrink-0" strokeWidth={1.75} />}
                 {item.label}
                 {item.hint && <span className="ms-auto ps-6 text-muted-foreground">{item.hint}</span>}
                 {item.checked && <span className="ms-auto ps-6"><Icon name="check" className="size-3.5" /></span>}
@@ -134,7 +136,7 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
 }
 
 // Destination picker for "Move to…" — touch-friendly (no drag needed).
-function MoveDialog({ names, currentDir, listFolders, onMove, onClose }: {
+export function MoveDialog({ names, currentDir, listFolders, onMove, onClose }: {
   names: string[];
   currentDir: string;
   listFolders: () => Promise<{ name: string; path: string }[]>;
@@ -231,6 +233,23 @@ type SortKey = "name" | "size" | "modified" | "type";
 const fileExt = (name: string) => (name.includes(".") ? name.split(".").pop()!.toLowerCase() : "");
 
 const Dot = () => <span className="inline-block size-1.5 shrink-0 rounded-full bg-[#3171F6]" />;
+// Files' "Make something new", as claude.ai's Artifacts has it but smaller: a new file wears its type's tile, as
+// everywhere (big here, small in the canvas's +); upload and folder are not files, so an icon
+const MAKE_FILE: Record<string, string> = { doc: "a.docx", sheet: "a.xlsx", note: "a.md", page: "a.html", design: "a.fig" };
+const MAKE_GLYPH: Record<string, React.ReactNode> = {
+  upload: <path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />,
+  folder: <><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M12 11v5m-2.5-2.5h5" /></>,
+};
+export function MakeGlyph({ kind, small }: { kind: string; small?: boolean }) {
+  const file = MAKE_FILE[kind];
+  if (file) return small ? <SmallFileTile name={file} /> : <FileTile name={file} label={60} className="h-16 w-full rounded-xl transition-opacity group-hover:opacity-75" />;
+  return (
+    <span className="flex h-16 shrink-0 items-center justify-center rounded-xl bg-secondary text-foreground transition-opacity group-hover:opacity-75">
+      <svg className="size-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">{MAKE_GLYPH[kind]}</svg>
+    </span>
+  );
+}
+
 const TOOL = "flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary/80 hover:text-foreground";
 const CHIP = "flex h-8 shrink-0 cursor-pointer items-center rounded-full bg-secondary text-sm text-foreground transition-colors hover:bg-secondary/70";
 // A row of the list, a line above it from where its name starts, as the phone app has them (none above the first).
@@ -241,7 +260,7 @@ const ROW = "relative flex items-center gap-3 rounded-lg px-2 py-2.5 sm:px-4 bef
 const Meta = ({ parts }: { parts: (string | false | undefined)[] }) =>
   <>{parts.filter(Boolean).map((p, i) => <Fragment key={i}>{i > 0 && " · "}<bdi>{p}</bdi></Fragment>)}</>;
 
-export function Files({ entries, path, loading, onNavigate, onReload, onUpload, onUploadBatch, onMkdir, onRename, onDelete, onOpenFile, onShareFile, shareLinks, shared, onSharesChanged, onOpenInCanvas, onNewDesign, listFolders, fileInfo, onOpenChat, maxUpload, org, chatFiles, recentFiles }: FilesPanelProps) {
+export function Files({ entries, path, loading, onNavigate, onReload, onUpload, onUploadBatch, onMkdir, onRename, onDelete, onOpenFile, onShareFile, shareLinks, shared, onSharesChanged, onOpenInCanvas, onNewDesign, listFolders, fileInfo, onOpenChat, maxUpload, org, chatFiles, recentFiles, make }: FilesPanelProps) {
   useLang();
   const rtl = getLang() === "ar";   // Arabic reads it mirrored, as the phone app does; a menu opens toward the page
   const { error: toastError } = useToast();
@@ -498,14 +517,15 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
         onChange={(e) => { if (e.target.files?.length) { handleUpload(e.target.files); e.target.value = ""; } }}
       />
 
-      {/* One bar, as the phone app has it: the filters, then sort, refresh and the rest */}
+      {/* As claude.ai's Artifacts: the filters as tabs, the one shown underlined, then sort, refresh and + */}
       <div className="flex h-12 shrink-0 items-center gap-1 px-4 sm:px-6">
-        <div className="-ms-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
-          {filters.length > 1 && filters.map(([k, label]) => {
+        <div className="flex h-full min-w-0 flex-1 items-stretch gap-5 overflow-x-auto [scrollbar-width:none]">
+          {filters.map(([k, label]) => {
             const on = k === (recentOnly ? "recent" : only ? "chat" : sharedOnly ? "shared" : "all");
             return (
               <button key={k} onClick={() => { setRecentOnly(k === "recent"); setOnlyChat(k === "chat"); setSharedOnly(k === "shared"); }} aria-pressed={on}
-                      className={`h-7 shrink-0 cursor-pointer whitespace-nowrap rounded-full px-3 text-xs transition-colors ${on ? "bg-secondary font-medium text-foreground" : "text-muted-foreground hover:text-foreground"}`}>
+                      className={cn("shrink-0 cursor-pointer whitespace-nowrap border-y-2 border-t-transparent text-sm transition-colors",
+                                    on ? "border-b-foreground font-medium text-foreground" : "border-b-transparent text-muted-foreground hover:text-foreground")}>
                 {label}
               </button>
             );
@@ -529,9 +549,7 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
         </button>
         <div className="relative">
           <button onClick={() => setMenu((o) => !o)} className={TOOL} aria-label={t("more")} title={t("more")}>
-            <svg className="size-4" viewBox="0 0 24 24" fill="currentColor">
-              <circle cx="12" cy="5" r="1.5" /><circle cx="12" cy="12" r="1.5" /><circle cx="12" cy="19" r="1.5" />
-            </svg>
+            <Icon name="plus" className="size-4.5" />
           </button>
           {menu && (
             <DropdownMenu align={rtl ? "start" : "end"} onClose={() => setMenu(false)} items={[
@@ -582,6 +600,20 @@ export function Files({ entries, path, loading, onNavigate, onReload, onUpload, 
 
       {/* Content */}
       <div className="flex-1 min-h-0 overflow-y-auto relative pb-20">
+        {!path && browsing && (
+          <section className="px-4 pb-3 pt-4 sm:px-6">
+            <h2 className="mb-2.5 text-[13px] font-medium text-muted-foreground">{t("makeNew")}</h2>
+            <div className="no-scrollbar flex gap-2.5 overflow-x-auto">
+              {[...(make ?? []), { kind: "upload", label: t("makeUpload"), onClick: () => fileInputRef.current?.click() },
+                { kind: "folder", label: t("makeFolder"), onClick: () => setCreatingFolder(true) }].map((m) => (
+                <button key={m.kind} onClick={m.onClick} className="group flex w-[104px] shrink-0 cursor-pointer flex-col text-start">
+                  <MakeGlyph kind={m.kind} />
+                  <span className="mt-1.5 block truncate text-[13px] text-foreground">{m.label}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
         {/* OS-file drag overlay */}
         <AnimatePresence>
           {dragging && (

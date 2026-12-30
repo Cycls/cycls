@@ -213,7 +213,11 @@ html, body {
 /* Scrollbar */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: var(--color-border); border-radius: 3px; }
+::-webkit-scrollbar-thumb { background: transparent; border-radius: 3px; }
+/* A bar shows while its area scrolls (main.tsx marks it), as a Mac's does: no line standing beside the panel */
+[data-scrolling]::-webkit-scrollbar-thumb { background: var(--color-border); }
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
 
 /* Canvas → PDF: a portal'd copy of the rendered markdown that only the print
    dialog (Save as PDF) sees — sidesteps the drawer's fixed/transform layout. */
@@ -263,16 +267,22 @@ html, body {
   animation: text-shimmer 1.6s linear infinite;
 }
 
-/* Dot shimmer — the frame a picture is made in: a field of dots lit by the text shimmer's sweep, in step with
-   the words under it */
-.dot-shimmer {
-  background: linear-gradient(90deg, var(--color-muted-foreground) 35%, var(--color-foreground) 50%, var(--color-muted-foreground) 65%);
-  background-size: 200% auto;
-  -webkit-mask: radial-gradient(circle, #000 1.5px, transparent 2px) center / 16px 16px;
-  mask: radial-gradient(circle, #000 1.5px, transparent 2px) center / 16px 16px;
-  opacity: 0.55;
+/* Glass — the frame a picture is made in: its colours drifting behind frosted glass, a sheen of light crossing
+   it in step with the words under it */
+/* The welcome's agent name and greeting: the agent's primary font (.brand(fonts=), --font-primary set by its server), else the display face */
+.font-greeting { font-family: var(--font-primary, var(--font-display)); font-weight: 700; }
+
+.glass-drift { animation: glass-drift 7s ease-in-out infinite alternate; }
+@keyframes glass-drift {
+  from { transform: translate(-4%, 3%); }
+  to { transform: translate(5%, -4%) scale(1.15); }
+}
+.glass-sheen {
+  background: linear-gradient(110deg, transparent 38%, rgb(255 255 255 / .75) 50%, transparent 62%) 0 0 / 250% 100%;
   animation: text-shimmer 1.6s linear infinite;
 }
+.dark .glass-sheen { background-image: linear-gradient(110deg, transparent 38%, rgb(255 255 255 / .16) 50%, transparent 62%); }
+@media (prefers-reduced-motion: reduce) { .glass-drift, .glass-sheen { animation: none; } }
 
 /* Clerk drawers (checkout, subscription details) must clear the app chrome
    and the settings dialog (z-80). Clerk gives them no usable z of their own. */
@@ -308,3 +318,6 @@ html, body {
 
 /* Letter spacing pulls Arabic's joined letters apart */
 html[lang="ar"] [class*="tracking-"] { letter-spacing: 0; }
+
+/* An empty box that takes its words' direction (dir="auto") would fall back to left to right: its placeholder reads in Arabic */
+html[lang="ar"] :is(input, textarea)[dir="auto"]:placeholder-shown { direction: rtl; }

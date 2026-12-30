@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { t } from "../lib/i18n";
+import { t, getLang } from "../lib/i18n";
 import { Icon } from "./icon";
 import { EmojiPicker } from "./emoji-picker";
 import { Face } from "./file-details";
@@ -137,10 +137,28 @@ function WorkspacePanel({ workspaces, onClose }: { workspaces: WorkspacesMenu; o
 // three (avatar → Workspaces → pick).
 // Beside the agent's name, Super / Research, its list opening under it; on a phone the workspace's icon alone.
 // A team workspace's people head the list, folded to their faces and how many: not in the top bar, where they were noise.
-export function WorkspaceMenu({ workspaces, people }: { workspaces: WorkspacesMenu; people?: People }) {
+// `card`: the side panel's, under the logo, a soft grey block as New chat under it is (chat.tsx Places): its mark, its name
+// and what kind it is, its list under it.
+export function WorkspaceMenu({ workspaces, people, card }: { workspaces: WorkspacesMenu; people?: People; card?: boolean }) {
   const [open, setOpen] = useState(false);
+  const ws = workspaces.active, name = ws?.name || t("personal"), ar = getLang() === "ar";
   return (
     <div className="relative">
+      {card ? (
+        <button onClick={() => setOpen((o) => !o)} aria-label={t("workspaces")} aria-expanded={open}
+                className="flex h-12 w-full cursor-pointer items-center gap-2.5 rounded-xl bg-foreground/[.05] px-2.5 text-start transition-colors hover:bg-foreground/[.08]">
+          <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg text-[13px] font-semibold ${ws?.icon ? "bg-secondary" : "bg-foreground text-background"}`}>
+            {ws?.icon || name.charAt(0).toUpperCase()}
+          </span>
+          <span className="flex min-w-0 flex-1 flex-col leading-tight">
+            <span className="truncate text-sm font-semibold text-foreground">{name}</span>
+            <span className="truncate text-xs text-muted-foreground">
+              {ws?.type === "team" ? (ar ? "مساحة عمل للفريق" : "Team workspace") : (ar ? "مساحة عمل شخصية" : "Personal workspace")}
+            </span>
+          </span>
+          <Icon name="chevron-down" className="size-3.5 shrink-0 text-muted-foreground" />
+        </button>
+      ) : (
       <button
         onClick={() => setOpen((o) => !o)}
         className="flex h-9 max-w-44 items-center gap-1.5 px-1 text-[15px] text-foreground transition-opacity hover:opacity-70 cursor-pointer"
@@ -150,12 +168,14 @@ export function WorkspaceMenu({ workspaces, people }: { workspaces: WorkspacesMe
         <span className="truncate max-sm:hidden">{workspaces.active?.name || t("personal")}</span>
         <Icon name="chevron-down" className="size-3 shrink-0 text-muted-foreground" />
       </button>
+      )}
       {open && (
         <>
           {/* Anchored to this button, not the viewport — `Popover` portals to
               document.body, which put the panel at the far edge of the page. */}
           <div className="fixed inset-0 z-[70]" onClick={() => setOpen(false)} />
-          <div className={`absolute left-0 top-full z-[80] mt-1 rounded-lg border border-border bg-background shadow-lg ${people ? "w-64" : "w-56"}`}>
+          <div className={card ? "absolute inset-x-0 top-full z-[80] mt-1 rounded-xl border border-border bg-background"
+            : `absolute left-0 top-full z-[80] mt-1 rounded-lg border border-border bg-background shadow-lg ${people ? "w-64" : "w-56"}`}>
             {people && <PeopleSection {...people} onClose={() => setOpen(false)} />}
             <WorkspacePanel workspaces={workspaces} onClose={() => setOpen(false)} />
           </div>

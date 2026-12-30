@@ -10,7 +10,7 @@ The rest is the conversation, and it only grows. Four layers keep it bounded:
 | layer | when | model call | code |
 | --- | --- | --- | --- |
 | cap at ingest | as a tool result or attachment arrives | no | `_exec_read`, `spill.spill` |
-| a tool's newest pictures | every call: the newest six stay, a line for each older one | no | `compact.recent` |
+| a tool's newest pictures | every call: the newest six stay, a line for each older one; every picture, the person's too, within 20 MB a request | no | `compact.recent` |
 | clear (tier 1) | past the trigger, or when a run starts after a pause | no | `Session.clear`, `compact.clear` |
 | summarize (tier 2) | past the trigger when clearing frees too little, or on overflow | yes | `Session.compact`, `compact.compact` |
 
@@ -31,7 +31,9 @@ so nothing here ever clears or summarizes it.
   the run's own model (three strips cut between lines, side calls billed to the chat) and
   kept in `.tmp/{chat_id}/`, so a chat reads each page once. `picture: true` sends the
   pages as images instead. When the parser is unavailable, `read` works as before: files
-  over 3 MB are refused (use bash), large PDFs need `pages`. Images go as base64 blocks.
+  over 3 MB are refused (use bash), large PDFs need `pages`. Images go as base64 blocks; one
+  past 512 KB, attached or read, goes as a JPEG no longer than 1568 px (`photos.preview`), the
+  file itself untouched.
 - **Every other string result** of 20,000 characters or more spills to
   `.tmp/{chat_id}/` and the model gets a preview (`spill.py`, 48h TTL). `read` and
   `skill` never spill; list-shaped results (MCP multi-part, images) don't either.
@@ -49,7 +51,12 @@ of an image) stays in the model's view while it is among the newest six (`PICTUR
 2026-11-26). A line
 stands in for each older one, `[picture: seen when it came back]`, in the model's view only
 (`compact.recent`, applied by `Session.context()`); the transcript keeps the picture.
-Pictures the person attached stay.
+Pictures the person attached are not counted among the six, but every picture counts toward one
+request's size (`PICTURE_BYTES`, 20 MB), newest first: past it the older ones give way to
+`[picture: out of view to keep the request small; read the file again to see it]`, an attached
+one's name still beside it. The hosts refuse a request with more than 30 MB of pictures
+(`413 - Downloaded image content cannot exceed 30MB`): a Super chat with ~30 attachments
+(2026-12-29) and a Haseef message of ~35 MB (2026-12-22) failed every later turn until this.
 
 Why not all: a picture is cheap in tokens (~580 on DeepSeek V4.1 Flash, ~1.5k on Claude) and
 dear in time, on every call it rides, cached or not. Measured on Super's hosts (2026-10-26): a

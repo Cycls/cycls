@@ -406,6 +406,34 @@ def test_exec_read_image_returns_base64(tmp_path):
     assert result[0]["source"]["media_type"] == "image/png"
 
 
+def test_exec_read_sends_a_picture_past_512_kb_as_a_smaller_copy(tmp_path, monkeypatch):
+    """A picture past 512 KB reaches the model through the preview (the model's size); a smaller one goes as it is."""
+    from cycls._agent.design import photos
+    monkeypatch.setattr(photos, "available", lambda: True)
+    monkeypatch.setattr(photos, "preview", lambda data, name: (b"small", "image/jpeg"))
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    (ws / "big.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * (600 * 1024))
+    (ws / "small.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * (100 * 1024))
+    big = asyncio.run(_exec_read({"path": "big.png"}, str(ws)))[0]["source"]
+    small = asyncio.run(_exec_read({"path": "small.png"}, str(ws)))[0]["source"]
+    assert (big["media_type"], big["data"]) == ("image/jpeg", "c21hbGw=")
+    assert small["media_type"] == "image/png" and len(small["data"]) > 100 * 1024
+
+
+def test_the_smaller_copy_is_1568_px_at_most_and_the_file_is_untouched(tmp_path):
+    PIL = pytest.importorskip("PIL.Image")
+    import base64, io, os
+    ws = tmp_path / "workspace"
+    ws.mkdir()
+    PIL.frombytes("RGB", (2000, 1600), os.urandom(2000 * 1600 * 3)).save(ws / "photo.png")
+    before = (ws / "photo.png").read_bytes()
+    src = asyncio.run(_exec_read({"path": "photo.png"}, str(ws)))[0]["source"]
+    seen = PIL.open(io.BytesIO(base64.b64decode(src["data"])))
+    assert src["media_type"] == "image/jpeg" and seen.size == (1568, 1254)
+    assert len(src["data"]) * 3 // 4 < len(before) / 4 and (ws / "photo.png").read_bytes() == before
+
+
 def test_exec_read_jpeg_extension(tmp_path):
     """Both .jpg and .jpeg should return image/jpeg."""
     ws = tmp_path / "workspace"
@@ -1473,6 +1501,27 @@ def test_a_chat_back_after_a_pause_is_cleared_before_its_first_call(agent_env):
         assert ("[Old tool result cleared]" in str(sent[0])) is cold
         assert ([i for i in items if isinstance(i, dict) and i.get("action") == "compacted"]
                 == ([{"type": "ui", "action": "compacted", "tier": 1, "reason": "cold", "tokens": 601_000, "ok": True}] if cold else []))
+
+
+def test_pictures_past_one_requests_budget_give_way_newest_first():
+    """Every picture, the person's included, counts toward one request's size, newest first: past it the older
+    ones give way to a line, the name of an attached one still beside it; a chat under it is sent as it is."""
+    from cycls._agent.harness.compact import AWAY, PICTURE_BYTES, recent
+    pic = lambda kb: {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "A" * (kb * 1024 * 4 // 3)}}
+    msgs = [{"role": "user", "content": [{"type": "text", "text": "[Attached: a.jpg]"}, pic(400)]},
+            {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+            {"role": "user", "content": [{"type": "text", "text": "[Attached: b.jpg]"}, pic(400)]},
+            {"role": "assistant", "content": [{"type": "tool_use", "id": "t1", "name": "read", "input": {"path": "c.png"}}]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": [pic(400)]}]}]
+    assert recent(msgs, budget=2_000_000) == msgs
+    out = recent(msgs, budget=1_000_000)
+    assert out[0]["content"] == [{"type": "text", "text": "[Attached: a.jpg]"}, {"type": "text", "text": AWAY}]
+    assert out[2:] == msgs[2:]
+    out = recent(msgs, budget=500_000)
+    assert out[2]["content"][1]["text"] == AWAY and out[4] == msgs[4]
+    chat = [{"role": "user", "content": [pic(850)]} for _ in range(30)] + [{"role": "user", "content": [pic(1700)]} for _ in range(6)]
+    kept = [b for m in recent(chat) for b in m["content"] if b["type"] == "image"]   # the Super chat's 35 MB, Dec 29
+    assert sum(len(b["source"]["data"]) * 3 // 4 for b in kept) <= PICTURE_BYTES and recent(chat)[-1] == chat[-1]
 
 
 def test_a_tools_newest_pictures_stay_in_view(agent_env):

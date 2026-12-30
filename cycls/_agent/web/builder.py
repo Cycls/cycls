@@ -171,7 +171,9 @@ class Web:
         own, without `og`) carry its icon, names and wordmark, in `accent` (the
         colour rising from below) and `fonts`: font files, read at build time
         too, one face for Latin and one for Arabic headlines (else Inter and
-        IBM Plex Sans Arabic) — so a licensed font ships with the agent alone."""
+        IBM Plex Sans Arabic) — so a licensed font ships with the agent alone.
+        The same faces are the page's primary font: the agent's name and its
+        greeting on the welcome screen."""
         cur = {**self._brand.get(locale, {})}
         if name is not None: cur["name"] = name
         if description is not None: cur["description"] = description

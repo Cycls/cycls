@@ -170,6 +170,7 @@ its last value while the other is active. Paid is any plan but `u:free_user` / `
 | `deck_exported` | a deck downloaded from the deck viewer | `format` (`pptx` / `pdf` / `images` / `fig`) — which file people take away |
 | `deck_slide_changed` | the owner changed the slides in the deck viewer: moved (drag), duplicated or deleted one, added one to start from, or wrote a slide's speaker notes | `op` (`move` / `duplicate` / `delete` / `add` / `notes`) — do people shape decks by hand, or ask the agent? |
 | `design_created` | "New design" — the canvas `+`, the Files panel, or File › New design in the editor | `source` (`canvas` / `files` / `editor`), `size` (the preset or `WxH`) — do people start designs by hand, not only by asking? |
+| `file_made` | "Make something new" — a Document, Spreadsheet, Note or Interactive page from Files or the canvas `+`, made untitled and opened | `kind` (`docx` / `xlsx` / `md` / `html`) — do people start files by hand, then ask about them? |
 | `design_previewed` | the Edit \| Preview switch of a design in the canvas, to Preview (only an older editor has it: a current one presents itself) | — how often a design is looked at without the editor |
 | `design_exported` | an export from the design editor, written into the workspace beside the design | `format`, `files` — which formats leave the editor |
 | `design_copied` | "Save a copy" in the design editor | — do people branch designs? |

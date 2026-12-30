@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { t, getLang, setLang } from "../lib/i18n";
-import { track } from "../lib/analytics";
+import { t, getLang } from "../lib/i18n";
 import { Icon } from "./icon";
 import { cn } from "../lib/utils";
 import { ConnectorIcon, Switch, connectorLabel, type Connector } from "./connectors-dialog";
@@ -412,19 +411,6 @@ export function InputBox({
           {(onOpenFilePicker || onOpenFiles) && (
             <AttachMenu onOpenFilePicker={onOpenFilePicker} onOpenFiles={onOpenFiles} connectors={connectors} onOpenConnectors={onOpenConnectors} onOpenSkills={onOpenSkills} onToggleConnector={onToggleConnector} />
           )}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              const next = getLang() === "en" ? "ar" : "en";
-              setLang(next);
-              track("language_changed", { to: next, source: "composer" });
-            }}
-            className="flex h-8 cursor-pointer items-center justify-center rounded-full px-2.5 text-xs font-semibold text-muted-foreground transition hover:bg-secondary hover:text-foreground"
-            aria-label="Toggle language"
-          >
-            {getLang() === "en" ? "عربي" : "En"}
-          </button>
         </div>
         {voice && (listening || transcribing) ? (
           // As the phone app: ✕ drops the recording, ■ puts its words after what is typed, ↑ sends the two together.

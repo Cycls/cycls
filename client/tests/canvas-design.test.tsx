@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, cleanup, act, fireEvent, screen } from "@testing-library/react";
+import { render, cleanup, act, fireEvent, screen, within } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Canvas, addMenuLeft, type CanvasFile } from "../src/components/canvas";
+import { Canvas, addMenuLeft, NEW_DESIGN, type CanvasFile } from "../src/components/canvas";
 import { DESIGN_PRESETS } from "../src/components/canvas-utils";
 import { encPath } from "../src/hooks/use-files";
 
@@ -46,6 +46,9 @@ async function older(container: HTMLElement, features: string[] = []) {
   await flush();
   return t;
 }
+// The ⋯ in the tab in view (every open tab keeps its own, hidden), and that tab's ×.
+const fileTab = () => screen.getAllByRole("tab", { selected: true }).find((el) => !el.closest("[data-testid=design-pages]"))!;
+const more = () => within(fileTab()).getByRole("button", { name: "More" });
 const toEdit = async () => { fireEvent.click(screen.getByRole("button", { name: "Edit" })); await flush(); };
 const toPreview = async () => { fireEvent.click(screen.getByRole("button", { name: "Preview" })); await flush(); await flush(); };
 
@@ -69,7 +72,7 @@ describe("a design's Download", () => {
     const openFile = vi.fn(async () => "blob:x");
     render(canvas("designs/a.fig", { openFile }));
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(more());
     for (const label of ["Download PNG", "Download PDF", "Download design (.fig)"]) expect(screen.getByText(label)).toBeTruthy();
     expect(screen.queryByText("Download")).toBeNull();
     openFile.mockClear();
@@ -80,7 +83,7 @@ describe("a design's Download", () => {
   it("another file keeps its one Download", async () => {
     render(canvas("notes.md"));
     await flush();
-    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(more());
     expect(screen.getByText("Download")).toBeTruthy();
     expect(screen.queryByText("Download PDF")).toBeNull();
   });
@@ -157,9 +160,9 @@ describe("a design opens in its editor", () => {
     const deck = JSON.stringify({ count: 8, slides: Array(8).fill("data:image/jpeg;base64,S"), fig: "designs/a.fig", kind: "deck" });
     render(canvas("designs/a.fig", { readFile: async (p: string) => (p.includes("?as=slides") ? deck : "") }));
     await flush();
-    expect(screen.getByTestId("design-kind").textContent).toBe("· Deck · 8 slides");
+    expect(screen.getByTestId("design-kind").textContent).toBe("Deck · 8 slides");
     expect(screen.getAllByText("a").length).toBeGreaterThan(0);               // its name, without ".fig"
-    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    fireEvent.click(more());
     for (const label of ["Download PDF", "Download PowerPoint", "Download images (.zip)", "Download design (.fig)"]) expect(screen.getByText(label)).toBeTruthy();
   });
 
@@ -437,13 +440,14 @@ describe("a design of several pages", () => {
   }
   const sent = (post: { mock: { calls: unknown[][] } }, type: string) =>
     post.mock.calls.map((c) => c[0] as Record<string, unknown>).filter((m) => m.type === type);
-  const tab = (name: string) => screen.getByRole("tab", { name });
+  const pages = () => within(screen.getByTestId("design-pages"));          // the design's pages, not the canvas's file tabs
+  const tab = (name: string) => pages().getByRole("tab", { name });
 
   it("its pages are tabs above the editor: one click goes to that page", async () => {
     // The docked editor is too narrow for its own Pages panel: Cycls has the tabs.
     const readFile = reader();
     const { post, say } = await open(readFile, "Story");
-    expect(screen.getAllByRole("tab").map((el) => el.textContent)).toEqual(["Post", "Story", "Carousel", "Blank"]);
+    expect(pages().getAllByRole("tab").map((el) => el.textContent)).toEqual(["Post", "Story", "Carousel", "Blank"]);
     expect(tab("Story").getAttribute("aria-selected")).toBe("true");
     readFile.mockClear();
     fireEvent.click(tab("Post"));
@@ -452,8 +456,8 @@ describe("a design of several pages", () => {
     say("pages", { doc: sent(post, "load")[0]?.doc, page: "Post", pages: ["Post", "Story"] });   // the editor says so; a page went
     await flush();
     expect(tab("Post").getAttribute("aria-selected")).toBe("true");
-    expect(screen.getAllByRole("tab")).toHaveLength(2);
-    expect(screen.getAllByRole("tablist")).toHaveLength(1);
+    expect(pages().getAllByRole("tab")).toHaveLength(2);
+    expect(screen.getAllByTestId("design-pages")).toHaveLength(1);
   });
 
   it("previews the page in view, and its tabs go to the others — in the editor too", async () => {
@@ -464,9 +468,9 @@ describe("a design of several pages", () => {
     await flush();
     expect(readFile).toHaveBeenCalledWith("designs/a.fig?as=slides&page=Story", true);   // not the first page's
     expect((screen.getByTestId("design-picture") as HTMLImageElement).src).toBe("data:image/jpeg;base64,Story1");
-    expect(screen.getAllByRole("tab").map((el) => el.textContent)).toEqual(["Post", "Story", "Carousel", "Blank"]);
+    expect(pages().getAllByRole("tab").map((el) => el.textContent)).toEqual(["Post", "Story", "Carousel", "Blank"]);
     expect(tab("Story").getAttribute("aria-selected")).toBe("true");
-    expect(screen.getAllByRole("tablist")).toHaveLength(1);                 // one row of tabs, not the preview's own too
+    expect(screen.getAllByTestId("design-pages")).toHaveLength(1);          // one row of pages, not the preview's own too
 
     fireEvent.click(tab("Carousel"));                                       // a page of several frames: its slides
     await flush();
@@ -487,7 +491,7 @@ describe("a design of several pages", () => {
     const openFile = vi.fn(async () => "blob:x");
     await open(reader(), "Story", { openFile });
     const download = async (label: string) => {
-      fireEvent.click(screen.getByRole("button", { name: "More" }));
+      fireEvent.click(more());
       await act(async () => { fireEvent.click(screen.getByText(label)); await new Promise((r) => setTimeout(r, 0)); });
     };
     openFile.mockClear();
@@ -535,7 +539,7 @@ describe("a design of several pages", () => {
     await older(container);
     await toPreview();
     expect(readFile).toHaveBeenCalledWith("designs/a.fig?as=slides", true);
-    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.queryByTestId("design-pages")).toBeNull();
   });
 });
 
@@ -587,7 +591,7 @@ describe("designs in the canvas", () => {
     say("ready", { protocol: 2 });
     await flush();
 
-    fireEvent.click(screen.getByLabelText("Close a.fig"));
+    fireEvent.click(within(fileTab()).getByLabelText("Close"));
     await flush();
     const ask = post.mock.calls.map((c) => c[0] as Record<string, unknown>).find((m) => m.type === "flush");
     expect(ask).toBeTruthy();
@@ -637,10 +641,15 @@ describe("designs in the canvas", () => {
     }
   });
 
-  it("offers New design in the + menu, with the server's sizes", async () => {
-    const onNewDesign = vi.fn();
-    render(canvas("notes.md", { onAddFile: () => {}, searchFiles: async () => [], onNewDesign }));
+  it("offers New design in the + menu, and its tab the server's sizes", async () => {
+    const make = vi.fn(), onNewDesign = vi.fn();
+    render(canvas("notes.md", { onAddFile: () => {}, searchFiles: async () => [], make: [{ kind: "design", label: "New design", onClick: make }] }));
     fireEvent.click(screen.getByLabelText("Open a file"));
+    await flush();
+    fireEvent.click(screen.getByText("New design"));
+    expect(make).toHaveBeenCalledOnce();
+    cleanup();
+    render(canvas(NEW_DESIGN, { tabs: [{ path: NEW_DESIGN, name: "New design", page: "new-design" }], onNewDesign }));
     await flush();
     fireEvent.click(screen.getByTestId("new-design-story"));
     expect(onNewDesign).toHaveBeenCalledWith("story");

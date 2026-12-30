@@ -101,27 +101,34 @@ def _stub(b):
 
 
 SEEN = "[picture: seen when it came back]"
+AWAY = "[picture: out of view to keep the request small; read the file again to see it]"
 PICTURES = 6   # a tool's newest pictures that stay in the model's view
+PICTURE_BYTES = 20_000_000   # every picture in one request together: the hosts refuse one past 30 MB
 
 
-def recent(messages, keep=PICTURES):
+def recent(messages, keep=PICTURES, budget=PICTURE_BYTES):
     """A tool's newest `keep` pictures stay in the model's view and a line stands in for each older one,
     so a check over a few pages sees them together. A picture costs time on every call it rides, and
-    when one drops out the host reads again what came after it: a few steps, not the chat. Pictures
-    the person attached stay."""
-    left = keep
+    when one drops out the host reads again what came after it: a few steps, not the chat. Every
+    picture, the person's included, also counts toward `budget` bytes, newest first; past it the older
+    ones give way to a line too, their files still in the workspace to read again."""
+    left, room = keep, budget
 
-    def swap(x):
-        nonlocal left
+    def swap(x, tool=False):
+        nonlocal left, room
         if not (isinstance(x, dict) and x.get("type") == "image"): return x
-        left -= 1
-        return x if left >= 0 else {"type": "text", "text": SEEN}
+        if tool:
+            left -= 1
+            if left < 0: return {"type": "text", "text": SEEN}
+        room -= len((x.get("source") or {}).get("data") or "") * 3 // 4
+        return x if room >= 0 else {"type": "text", "text": SEEN if tool else AWAY}
 
-    def result(b):
-        if not (isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("content"), list)): return b
-        return {**b, "content": [swap(x) for x in reversed(b["content"])][::-1]}
+    def block(b):
+        if isinstance(b, dict) and b.get("type") == "tool_result" and isinstance(b.get("content"), list):
+            return {**b, "content": [swap(x, True) for x in reversed(b["content"])][::-1]}
+        return swap(b)
 
-    return [{**m, "content": [result(b) for b in reversed(m["content"])][::-1]} if isinstance(m.get("content"), list)
+    return [{**m, "content": [block(b) for b in reversed(m["content"])][::-1]} if isinstance(m.get("content"), list)
             else m for m in reversed(messages)][::-1]
 
 
