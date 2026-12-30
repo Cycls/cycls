@@ -27,15 +27,15 @@ const HELLO = {
 };
 const ASK = {
   morning: [["وش خطتك اليوم؟", "What's the plan today?"], ["وش في بالك اليوم؟", "What's on your mind today?"], ["من وين نبدأ؟", "Where shall we start?"],
-    ["بشّر وش عندك اليوم؟", "What have you got today?"], ["وش نخلّص اليوم؟", "What shall we get done today?"]],
+    ["وش نخلّص اليوم؟", "What shall we get done today?"]],
   day: [["وش في بالك اليوم؟", "What's on your mind today?"], ["وش نشتغل عليه؟", "What shall we work on?"], ["كيف أقدر أساعدك؟", "How can I help?"],
-    ["بشّر وش عندك؟", "What have you got?"], ["وش ودّك نسوي؟", "What would you like to do?"]],
+    ["وش ودّك نسوي؟", "What would you like to do?"]],
   evening: [["وش في بالك الليلة؟", "What's on your mind tonight?"], ["وش نشتغل عليه؟", "What shall we work on?"], ["كيف أقدر أساعدك؟", "How can I help?"],
-    ["بشّر وش عندك؟", "What have you got?"], ["وش ودّك نسوي؟", "What would you like to do?"]],
-  night: [["وش شاغل بالك الليلة؟", "What's on your mind tonight?"], ["وش نخلّص الليلة؟", "What shall we finish tonight?"], ["بشّر وش عندك؟", "What have you got?"],
+    ["وش ودّك نسوي؟", "What would you like to do?"]],
+  night: [["وش شاغل بالك الليلة؟", "What's on your mind tonight?"], ["وش نخلّص الليلة؟", "What shall we finish tonight?"],
     ["وش ودّك نسوي؟", "What would you like to do?"]],
   late: [["وش تبي نمر عليه الليلة؟", "What shall we go over tonight?"], ["وش تبي نسمر عليه الليلة؟", "What shall we work on tonight?"],
-    ["وش شاغل بالك الليلة؟", "What's on your mind tonight?"], ["بشّر وش عندك؟", "What have you got?"]],
+    ["وش شاغل بالك الليلة؟", "What's on your mind tonight?"]],
 };
 export function greeting(now: Date, ar: boolean, last: number | null): string {
   const say = ([a, e]: string[]) => (ar ? a : e);
