@@ -134,8 +134,8 @@ export function Welcome({ agent, mark, agents, current, composer, recentFiles, r
                       className="mb-7 flex flex-col items-center">
             {agents && agents.length > 1 ? <AgentHand agents={agents} current={current ?? ""} />
               : mark && <span className="size-12 overflow-hidden rounded-[14px] [&>*]:size-full [&_svg]:size-full">{mark}</span>}
-            <span className="mt-2.5 text-sm font-medium text-muted-foreground">{agent}</span>
-            <h1 className="font-greeting mt-4 text-center text-[34px] leading-tight text-foreground">
+            <span className="font-greeting mt-2.5 text-lg text-muted-foreground">{agent}</span>
+            <h1 className="font-greeting mt-3 text-center text-[34px] leading-tight text-foreground">
               {hello}
             </h1>
           </motion.div>
