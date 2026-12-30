@@ -24,7 +24,7 @@ USED = ("Error: this approval was already used, so nothing was done again. Check
         "asking for the same change again.")
 UNVERIFIED = "Error: the approval could not be checked, so nothing was done. Try again in a moment."
 DONE = "Already done: this exact change was just made. Do not repeat it."
-UNKNOWN = ("Unconfirmed: an identical earlier request did not return a result, so it may already have been applied. "
+UNKNOWN = ("Unconfirmed: an identical earlier request did not return a result: it may or may not have been applied. "
            "Do not repeat it. Look it up with a read tool and tell the user what you found.")
 BLOCKED = "Error: this endpoint is not allowed, nothing was sent."
 

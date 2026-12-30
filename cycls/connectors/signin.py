@@ -241,7 +241,7 @@ class Brokered(base.OAuth2):
             return await self.service.request("POST", f"/v1/signin/{self.name}/{step}", json=body)
         except ServiceError as exc:
             if exc.status == 400 and step == "refresh":
-                raise TokenRefused(self.name, "invalid_grant" if "invalid_grant" in str(exc) else "") from None
+                raise TokenRefused(self.name, exc.kind) from None
             raise
 
     # the form the Connect window shows first
@@ -285,13 +285,15 @@ class Brokered(base.OAuth2):
         return {**grant, **new, "refresh_token": new.get("refresh_token") or grant["refresh_token"]}
 
     async def bearer(self, ws):
+        grant, _ = await connect.get_grant(ws, self.name)
         try:
             return await super().bearer(ws)
         except Exception as exc:  # noqa: BLE001 - an unavailable service or a refused refresh: not connected
             log("warn", message=f"{self.name}: refresh failed ({type(exc).__name__})")
-            if getattr(exc, "code", "") == "invalid_grant":
-                _, shared = await connect.get_grant(ws, self.name)
-                await _drop(ws, self.name, shared)
+            if getattr(exc, "code", "") == "invalid_grant" or "invalid_grant" in str(exc):   # refused for good
+                now, shared = await connect.get_grant(ws, self.name)
+                if (now or {}).get("refresh_token") == (grant or {}).get("refresh_token"):   # not rotated meanwhile
+                    await _drop(ws, self.name, shared)
             return None
 
     def setup_fields(self):

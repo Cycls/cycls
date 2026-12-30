@@ -13,9 +13,9 @@ transport = None   # tests put the service's ASGI app here
 class ServiceError(RuntimeError):
     """The service refused or could not be reached. The message is safe to show."""
 
-    def __init__(self, message, *, status=None, unknown=False):
+    def __init__(self, message, *, status=None, unknown=False, kind=""):
         super().__init__(message)
-        self.status, self.unknown = status, unknown   # unknown: a write may have been applied
+        self.status, self.unknown, self.kind = status, unknown, kind   # unknown: a write may have been applied
 
 
 def token():
@@ -54,7 +54,8 @@ class Service:
         unknown = write and (response.status_code >= 500 or (isinstance(data, dict) and data.get("outcome") == "unknown"))
         raise ServiceError(said if isinstance(said, str) and len(said) < 300 else
                            f"the connector service answered {response.status_code}",
-                           status=response.status_code, unknown=unknown)
+                           status=response.status_code, unknown=unknown,
+                           kind=str(data.get("kind") or "") if isinstance(data, dict) else "")
 
 
 @dataclass(frozen=True)

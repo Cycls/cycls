@@ -361,6 +361,22 @@ def test_a_vendor_sign_in_and_refresh_stay_on_approved_hosts(tmp_path, monkeypat
     asyncio.run(go())
 
 
+@pytest.mark.parametrize("kind, kept", [("invalid_grant", False), ("unreachable", True)])
+def test_a_brokered_sign_in_is_dropped_only_when_revoked(tmp_path, monkeypatch, kind, kept):
+    from cycls.connectors.signin import SiteSignIn
+    Fake(monkeypatch, lambda r: httpx2.Response(400, json={"error": "plain words", "kind": kind}))
+    site = SiteSignIn("site", service=service.Service(), intro="")
+
+    async def go():
+        ws = _ctx(tmp_path).workspace
+        await connect.put_secret(ws, "site", {"access_token": "a", "refresh_token": "r", "expires_at": 1})
+        assert await site.bearer(ws) is None
+        grant, _ = await connect.get_grant(ws, "site")
+        assert (grant is not None) is kept
+
+    asyncio.run(go())
+
+
 @pytest.mark.parametrize("value, ok", [
     ("https://company.odoo.com", True), ("https://company.odoo.com/mcp", True), ("https://localhost.local", False),
     ("https://10.0.0.1", False), ("https://metadata.google.internal", False), ("http://company.odoo.com", False),
