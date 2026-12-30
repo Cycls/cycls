@@ -324,6 +324,43 @@ def test_the_checked_address_is_the_one_dialled_and_redirects_are_not_followed(m
         ("8.8.8.8", "mcp.example.com", "mcp.example.com")]
 
 
+@pytest.mark.parametrize("methods", [["none"], ["client_secret_basic"]])
+def test_a_vendor_sign_in_and_refresh_stay_on_approved_hosts(tmp_path, monkeypatch, methods):
+    base_url, sent = "https://mcp.example.com", []
+
+    def vendor(request):
+        sent.append(request)
+        path = request.url.path
+        if "protected-resource" in path:
+            return httpx2.Response(200, json={"authorization_servers": [base_url], "resource": base_url + "/mcp"})
+        if "authorization-server" in path:
+            return httpx2.Response(200, json={"issuer": base_url, "token_endpoint_auth_methods_supported": methods,
+                                              "authorization_endpoint": base_url + "/authorize",
+                                              "token_endpoint": base_url + "/token",
+                                              "registration_endpoint": base_url + "/register"})
+        if path == "/register":
+            secret = {} if methods == ["none"] else {"client_secret": "its-own"}
+            return httpx2.Response(201, json={"client_id": "dyn", **secret})
+        return httpx2.Response(200, json={"access_token": "at", "refresh_token": "rt", "expires_in": 60})
+
+    async def resolved(host):
+        return {"8.8.8.8"}
+
+    monkeypatch.setattr(net, "_resolve", resolved)
+    monkeypatch.setattr(net, "transport", httpx2.MockTransport(vendor))
+
+    async def go():
+        board = _bundle().connectors[1]
+        ws = _ctx(tmp_path).workspace
+        client = await board.client(ws, "https://agent.example/connectors/board/callback")
+        grant = await board.exchange(client, "code", "https://agent.example/connectors/board/callback", "v")
+        assert grant["resource"] == base_url + "/mcp" and ("client_secret" in grant) is (methods != ["none"])
+        assert (await board.refresh(grant))["access_token"] == "at"
+        assert ("authorization" in sent[-1].headers) is (methods != ["none"])
+
+    asyncio.run(go())
+
+
 @pytest.mark.parametrize("value, ok", [
     ("https://company.odoo.com", True), ("https://company.odoo.com/mcp", True), ("https://localhost.local", False),
     ("https://10.0.0.1", False), ("https://metadata.google.internal", False), ("http://company.odoo.com", False),

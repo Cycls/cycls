@@ -32,7 +32,7 @@ from .net import UnsafeEndpoint, client as pinned_client
 from .service import URL, Service, ServiceError, ServiceHttp
 from .signin import (AddressSignIn, AppOAuth2, PinnedOAuth2, SetupForms, SiteSignIn, ZohoSignIn)
 
-__all__ = ["Settings", "Bundle", "ConfigError", "load_connectors", "fetch_catalog", "ServiceError", "UnsafeEndpoint"]
+__all__ = ["Settings", "Bundle", "SetupForms", "select_turn", "ConfigError", "load_connectors", "fetch_catalog", "ServiceError", "UnsafeEndpoint"]
 
 PROTOCOL = 1
 
@@ -92,11 +92,16 @@ class Bundle:
         return tuple(c.name for c in self.connectors)
 
     def select_turn(self, context: Any) -> list[str]:
-        chosen = [str(n).lstrip("@").strip().lower() for n in getattr(context, "connectors", None) or ()]
-        rules.selection.set(frozenset(chosen))
-        if chosen:
+        if chosen := select_turn(getattr(context, "connectors", None)):
             context.connectors, context.connectors_strict = chosen, True
         return chosen
+
+
+def select_turn(names: Iterable[object] | None) -> list[str]:
+    """Set this turn's selection (empty clears it) and return the canonical names."""
+    chosen = [str(n).lstrip("@").strip().lower() for n in names or ()]
+    rules.selection.set(frozenset(chosen))
+    return chosen
 
 
 def load_connectors(names: Iterable[str], *, settings: Settings | None = None) -> Bundle:

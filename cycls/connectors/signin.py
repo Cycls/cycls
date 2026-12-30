@@ -84,8 +84,26 @@ class AppOAuth2(base.OAuth2):
             return None
 
 
+class _Confidential(Exception):
+    """A registration that came back with a secret: that client is for this sign-in alone."""
+
+    def __init__(self, row):
+        super().__init__("confidential client")
+        self.row = row
+
+
+def _kept(client):
+    return {k: client[k] for k in ("client_secret", "auth_method") if client.get(k)}
+
+
+def _method(meta):
+    said = meta.get("token_endpoint_auth_methods_supported") or []
+    return next((m for m in ("none", "client_secret_post", "client_secret_basic") if m in said), "none")
+
+
 class PinnedOAuth2(base.OAuth2):
-    """An MCP server's own OAuth (RFC 9728, 8414, 7591) with every endpoint on approved hosts. Public clients."""
+    """An MCP server's own OAuth (RFC 9728, 8414, 7591) with every endpoint on approved hosts. A public client
+    where the server takes one, else a client of the person's own, its secret kept only in their encrypted grant."""
 
     def __init__(self, name, *, mcp, hosts, register_scope=False, **kw):
         super().__init__(name, mcp=mcp, **kw)
@@ -100,59 +118,102 @@ class PinnedOAuth2(base.OAuth2):
                 return None
         return body if isinstance(body, dict) else None
 
-    async def discover(self):
+    async def _found(self):
         u = urlparse(self.mcp)
-        origin = issuer = f"{u.scheme}://{u.netloc}"
+        origin, resource = f"{u.scheme}://{u.netloc}", None
+        issuer = origin
         for path in (f"/.well-known/oauth-protected-resource{u.path}", "/.well-known/oauth-protected-resource"):
-            servers = (await self._get(origin + path) or {}).get("authorization_servers")
+            prm = await self._get(origin + path) or {}
+            servers = prm.get("authorization_servers")
             if isinstance(servers, list) and servers and isinstance(servers[0], str):
-                issuer = servers[0]
+                issuer, resource = servers[0], prm.get("resource")
                 break
         if not host_ok(issuer, self.hosts):
             raise UnsafeEndpoint("authorization server is not on an approved https host")
         iu = urlparse(issuer)
-        base = f"{iu.scheme}://{iu.netloc}"
-        for url in (f"{base}/.well-known/oauth-authorization-server{iu.path.rstrip('/')}",
+        base_url = f"{iu.scheme}://{iu.netloc}"
+        for url in (f"{base_url}/.well-known/oauth-authorization-server{iu.path.rstrip('/')}",
                     f"{issuer.rstrip('/')}/.well-known/oauth-authorization-server",
                     f"{issuer.rstrip('/')}/.well-known/openid-configuration"):
             if meta := await self._get(url):
                 break
         else:
-            raise RuntimeError(f"{self.name}: no sign-in metadata")
+            raise _refuse(f"{self.title or self.name} did not answer with its sign-in details. Try again shortly.")
         for key in ("authorization_endpoint", "token_endpoint", "registration_endpoint"):
-            if meta.get(key) and not host_ok(meta[key], self.hosts):
+            if not meta.get(key) and key == "registration_endpoint":
+                continue
+            if not host_ok(meta.get(key), self.hosts):
                 raise UnsafeEndpoint(f"{key} is not on an approved https host")
-        methods = meta.get("token_endpoint_auth_methods_supported")
-        if methods and "none" not in methods:
-            raise RuntimeError(f"{self.name}: the server no longer takes public clients")
-        return meta
+        pkce = meta.get("code_challenge_methods_supported")
+        if pkce is not None and "S256" not in pkce:
+            raise UnsafeEndpoint("the server does not take PKCE with S256")
+        if not (isinstance(resource, str) and len(resource) < 512 and host_ok(resource, self.hosts)):
+            resource = self.mcp
+        return {**meta, "issuer": str(meta.get("issuer") or issuer), "resource": resource}
+
+    async def discover(self):
+        meta = await self._found()
+        # an issuer no stored row has: a server that stopped taking public clients is registered with again
+        issuer = meta["issuer"] if _method(meta) == "none" else f"{meta['issuer']}#confidential"
+        return {**meta, "issuer": issuer}
 
     async def register(self, meta, redirect):
+        if not meta.get("registration_endpoint"):
+            raise _refuse(f"{self.title or self.name} does not allow new apps to register. Ask your administrator.")
+        method = _method(meta)
         body = {"client_name": connect.CLIENT_NAME, "redirect_uris": [redirect],
                 "grant_types": ["authorization_code", "refresh_token"], "response_types": ["code"],
-                "token_endpoint_auth_method": "none",
+                "token_endpoint_auth_method": method,
                 **({"scope": " ".join(self.scopes)} if self.register_scope and self.scopes else {})}
         async with net.client(self.hosts, timeout=15.0) as http:
             response = await http.post(meta["registration_endpoint"], json=body)
-        client_id = response.json().get("client_id") if response.status_code in (200, 201) else None
+        try:
+            issued = response.json() if response.status_code in (200, 201) else {}
+        except ValueError:
+            issued = {}
+        client_id = issued.get("client_id")
         if not isinstance(client_id, str) or not client_id:
-            raise RuntimeError(f"{self.name}: the provider refused to register this app")
-        return {"client_id": client_id, "redirect": redirect, "issuer": meta.get("issuer"), "name": connect.CLIENT_NAME}
+            raise _refuse(f"{self.title or self.name} refused to register this app.")
+        if isinstance(secret := issued.get("client_secret"), str) and secret:
+            basic = (issued.get("token_endpoint_auth_method") or method) == "client_secret_basic"
+            raise _Confidential({"client_id": client_id, "client_secret": secret,
+                                 "auth_method": "client_secret_basic" if basic else "client_secret_post"})
+        return {"client_id": client_id, "redirect": redirect, "issuer": meta["issuer"],
+                "name": connect.CLIENT_NAME, "auth_method": "none"}
+
+    async def client(self, ws, redirect):
+        meta = await self._found()
+        try:
+            found = await super().client(ws, redirect)
+        except _Confidential as issued:
+            found = {"authorize": meta["authorization_endpoint"], "token": meta["token_endpoint"], **issued.row}
+        return {**found, "resource": meta["resource"]}
+
+    async def refresh(self, grant):
+        client = {"token": grant.get("token_endpoint"), "client_id": grant.get("client_id"),
+                  "resource": grant.get("resource"), **_kept(grant)}
+        new = await self._token(client, grant_type="refresh_token", refresh_token=grant["refresh_token"])
+        return {**grant, **new, "refresh_token": new["refresh_token"] or grant["refresh_token"]}
 
     async def _token(self, client, **form):
         if not host_ok(client.get("token"), self.hosts):
             raise UnsafeEndpoint("token endpoint is not on an approved https host")
         body = {"client_id": client["client_id"], **form,
                 **({"resource": client["resource"]} if client.get("resource") else {})}
+        auth, secret = None, client.get("client_secret")
+        if secret and client.get("auth_method") == "client_secret_basic":
+            auth = (body.pop("client_id"), secret)
+        elif secret:
+            body["client_secret"] = secret
         async with net.client(self.hosts) as http:
-            response = await http.post(client["token"], headers={"Accept": "application/json"}, data=body)
+            response = await http.post(client["token"], headers={"Accept": "application/json"}, data=body, auth=auth)
         try:
             data = response.json()
         except ValueError:
             data = {}
         if response.status_code >= 400 or not isinstance(data, dict) or "access_token" not in data:
             raise TokenRefused(self.name, "")
-        return _grant(client, data, expires_at=time.time() + float(data.get("expires_in") or 3600))
+        return {**_grant(client, data, expires_at=time.time() + float(data.get("expires_in") or 3600)), **_kept(client)}
 
     def authorize_url(self, client, redirect_uri, state, verifier):
         url = super().authorize_url(client, redirect_uri, state, verifier)
