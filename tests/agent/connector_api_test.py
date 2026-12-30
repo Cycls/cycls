@@ -776,34 +776,3 @@ def test_the_audit_log_records_calls_that_were_made_and_never_cards(tmp_path, mo
     with pytest.raises(TimeoutError):
         run(TimeoutError())
     assert rows == ["auto", "approved", "auto", "auto"]
-
-
-def test_a_suffixed_approval_is_the_calls_own_and_nothing_else_is(tmp_path, monkeypatch):
-    from cycls._agent.tools import ToolContext
-    ws = workspace("org:nobody", tmp_path, base=f"file://{tmp_path}")
-    key, other = c.approval_key("t", {"a": 1}), c.approval_key("t", {"a": 2})
-
-    def run(*approvals):
-        async def fn(inp, ctx):
-            return "ran"
-        out = asyncio.run(c.gated(fn, "t", "T", "x")({"a": 1}, ToolContext("u", ws, "c", frozenset(approvals), auto=False)))
-        return out if isinstance(out, str) else out["action"]
-
-    assert run(key) == run(f"{key}|request-1") == "ran"   # the SDK's own card, and a connector's
-    assert run() == "confirm"
-    for no in (other, f"{other}|{key}", f"abc|{key}", f"{key}x", f"{key}x|1", key[:-1], f" {key}|1",
-               c.approval_key("u", {"a": 1}) + "|1", "|" + key, ""):
-        assert run(no) == "confirm", no
-
-
-def test_a_card_keyed_with_a_request_id_shows_how_its_call_went():
-    from cycls._agent.web.routers import to_ui_messages
-    key = c.approval_key("t", {"a": 1})
-    use = lambda i: {"role": "assistant", "content": [{"type": "tool_use", "id": i, "name": "t", "input": {"a": 1}}]}
-    done = lambda i: {"type": "tool_result", "tool_use_id": i, "content": "sent"}
-    card = {"type": "ui", "action": "confirm", "id": "1", "key": f"{key}|request-1"}
-    raw = [use("1"), {"role": "user", "content": [done("1")], "cards": [card]},
-           {"role": "user", "content": "yes", "approvals": [f"{key}|request-1"], "internal": True},
-           use("2"), {"role": "user", "content": [done("2")]}]
-    states = [p["state"] for m in to_ui_messages(raw) for p in m.get("parts", []) if p.get("type") == "card"]
-    assert states == ["done"]

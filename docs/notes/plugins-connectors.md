@@ -671,9 +671,6 @@ replay cannot reuse it. The card's **Don't ask again** is Always allow: it sets 
 through `PUT /connectors/{name}/tools/{tool}` and then runs the call — one tap instead of a trip to the
 page. It is not offered on a delete, and a delete asks even after it.
 
-A connector with its own card may key it `<that key>|<request id>`: the SDK accepts it for the same call and no
-other, and does not itself check or spend the id — the connector does, inside the gate (`MCP.hooks(handler=)`).
-
 **The composer switch — Auto or Manual, per person, per device.** A pill in the composer's action row,
 shown only where the deployment has connectors. *Auto* (the default) lets a write run and pauses only
 for the destructive: the server's `destructiveHint`, a name that reads delete / remove / trash / cancel /
