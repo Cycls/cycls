@@ -1,12 +1,12 @@
 """How a person signs in. The flow, the state, the PKCE verifier and the grant are the agent's; client secrets
 except the service's own never leave it. Three providers' rules run in the connector service (`Brokered`)."""
-import asyncio
 import base64
 import hashlib
 import html
 import re
 import secrets
 import time
+from types import MappingProxyType
 from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 import httpx2
@@ -20,8 +20,7 @@ from .service import ServiceError
 
 SETUP_TTL = 3600.0
 ADDRESS_TTL = 7 * 86400.0   # the longest a note lives
-_CODES = ("invalid_client_secret invalid_request invalid_client invalid_grant unauthorized_client "
-          "unsupported_grant_type invalid_scope access_denied server_error temporarily_unavailable").split()
+_CODES = ["invalid_client_secret", "invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope", "access_denied", "server_error", "temporarily_unavailable"]
 
 
 class TokenRefused(RuntimeError):
@@ -424,8 +423,8 @@ class SetupForms:
     """The page Connect opens before sign-in, for the connectors that have one. Only the SDK's signed state is
     trusted; what was typed is checked by the service."""
 
-    _HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
-                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"}
+    _HEADERS = MappingProxyType({"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"})
 
     def __init__(self, connectors):
         self.connectors = dict(connectors)

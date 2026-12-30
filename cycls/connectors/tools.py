@@ -113,8 +113,8 @@ def once(name, label, raw, inner):
 
 
 def _refused_before_sending(exc):
-    if isinstance(exc, BaseExceptionGroup):
-        return all(_refused_before_sending(e) for e in exc.exceptions)
+    if grouped := getattr(exc, "exceptions", None):   # an exception group, whose builtin is 3.11+
+        return all(_refused_before_sending(e) for e in grouped)
     return isinstance(exc, UnsafeEndpoint)
 
 
@@ -136,7 +136,7 @@ def guarded(name, label, raw, inner, *, write, check=None, mark=None):
             result = await inner(inp, ctx)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 - no URL, header or message text leaves here
+        except Exception as exc:
             if write:
                 raise
             log("warn", message=f"{name}: call failed ({type(exc).__name__})")

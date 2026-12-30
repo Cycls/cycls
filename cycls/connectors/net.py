@@ -67,7 +67,7 @@ class PinnedTransport(httpx2.AsyncBaseTransport):
             raise UnsafeEndpoint("endpoint host did not resolve") from None
         if not found or not all(public_address(a) for a in found):
             raise UnsafeEndpoint("endpoint host resolves to a non-public address")
-        request.url = request.url.copy_with(host=sorted(found, key=lambda a: ":" in a)[0])
+        request.url = request.url.copy_with(host=min(found, key=lambda a: ":" in a))   # IPv4 first
         request.extensions = {**request.extensions, "sni_hostname": host}
         return await self.inner.handle_async_request(request)
 

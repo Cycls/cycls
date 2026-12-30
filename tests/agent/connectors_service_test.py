@@ -13,7 +13,8 @@ import pytest
 from cycls import connectors as cc
 from cycls._agent import connect
 from cycls._app.db import workspace
-from cycls.connectors import net, service, tools as rules
+from cycls.connectors import net, service
+from cycls.connectors import tools as rules
 
 KEY = "cycls-key-that-must-not-travel"
 

@@ -28,11 +28,19 @@ from .._agent import connectors as base
 from .._agent.logs import log
 from .._agent.mcp import MCP
 from . import tools as rules
-from .net import UnsafeEndpoint, client as pinned_client
+from .net import UnsafeEndpoint
+from .net import client as pinned_client
 from .service import URL, Service, ServiceError, ServiceHttp
-from .signin import (AddressSignIn, AppOAuth2, PinnedOAuth2, SetupForms, SiteSignIn, ZohoSignIn)
+from .signin import (
+    AddressSignIn,
+    AppOAuth2,
+    PinnedOAuth2,
+    SetupForms,
+    SiteSignIn,
+    ZohoSignIn,
+)
 
-__all__ = ["Settings", "Bundle", "SetupForms", "select_turn", "ConfigError", "load_connectors", "fetch_catalog", "ServiceError", "UnsafeEndpoint"]
+__all__ = ["Bundle", "ConfigError", "ServiceError", "Settings", "SetupForms", "UnsafeEndpoint", "fetch_catalog", "load_connectors", "select_turn"]
 
 PROTOCOL = 1
 
