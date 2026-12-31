@@ -382,3 +382,22 @@ def test_a_connector_s_hand_over_file_goes_once_imported_and_stays_when_the_impo
     assert "export it from Figma again" in _run(tmp_path, path=rel)
     rel = _pptx(tmp_path, ".cache/figma/Bad.figma.zip", b"bad")
     assert "couldn't be brought in" in _run(tmp_path, path=rel) and (tmp_path / rel).exists()
+
+
+def test_a_hand_over_folder_swapped_for_a_link_loses_nothing_outside(monkeypatch, tmp_path):
+    ws, out = tmp_path / "ws", tmp_path / "out"
+    ws.mkdir()
+    out.mkdir()
+    (out / "Shop.figma.zip").write_bytes(b"theirs")
+
+    async def _post(path, body, user_id=None):   # the sandbox swaps the folder while the service works
+        (ws / ".cache" / "figma").rename(ws / ".cache" / "moved")
+        try:
+            (ws / ".cache" / "figma").symlink_to(out, target_is_directory=True)
+        except OSError:
+            pytest.skip("this system doesn't let the tests make links")
+        return {"ok": True, "fig_base64": base64.b64encode(b"FIG").decode(), "frames": 1, "report": {}}
+    monkeypatch.setattr(client, "_post", _post)
+    rel = _pptx(ws, ".cache/figma/Shop.figma.zip", b"PK ok")
+    assert "brought in from Figma" in _text(_run(ws, path=rel))
+    assert (out / "Shop.figma.zip").read_bytes() == b"theirs" and (ws / "Shop.fig").read_bytes() == b"FIG"

@@ -1,8 +1,9 @@
 """The Design tool's `import` action for a Figma design: the `<name>.figma.zip` a Figma connector (or anyone) saved —
 Figma's REST reply and its pictures — opened as a design to change. The service (cycls-design `POST /import`) builds
 it from that data, not from a picture of it; the model never reads the file."""
-import asyncio, hashlib, json, pathlib
+import asyncio, contextlib, hashlib, json, os, pathlib
 
+from ..paths import held
 from .powerpoint import _IMPORT_MAX, _imported_as, _looked_at, _mb, _remember
 
 
@@ -15,10 +16,16 @@ def _said(report):
     return "; ".join([*bits, *(str(n) for n in report.get("fonts") or [])])
 
 
+def _drop(root, name):
+    """A hand-over file removed from `.cache/figma`, and nowhere a link swapped in there since would lead."""
+    with contextlib.suppress(OSError, ValueError), held(root, ".cache/figma", make=False) as (folder, fd):
+        os.unlink(folder / name, dir_fd=fd)
+
+
 async def _import_figma(inp, workspace, name, path, src):
     from cycls._agent import design
     from .deck import lock
-    from .files import _free_design, _opened, _render_again, _replacing
+    from .files import _create_design, _opened, _render_again, _replacing
     root, subject = pathlib.Path(workspace.root), getattr(workspace, "subject", None)
     async with lock(path):
         data = await asyncio.to_thread(path.read_bytes)
@@ -30,7 +37,7 @@ async def _import_figma(inp, workspace, name, path, src):
         replacing = _replacing(root, name, inp)
         if not replacing and (there := await asyncio.to_thread(_imported_as, root, sha)):
             if handed_over:
-                await asyncio.to_thread(path.unlink, missing_ok=True)
+                await asyncio.to_thread(_drop, root, path.name)
             ack, ui = _opened(there, f"{src} is already in as {there}")
             return {"_model": f"{ack} Nothing new was made.", "_ui": ui}
         try:
@@ -41,17 +48,14 @@ async def _import_figma(inp, workspace, name, path, src):
         except Exception as e:
             return f"Error: {src} couldn't be brought in — {e}. Nothing was saved."
         requested = name
-        name = name if replacing else await asyncio.to_thread(_free_design, root, name)
+        name = name if replacing else await asyncio.to_thread(_create_design, root, name, r["fig"])
         fig_rel = f"{name}.fig"
         if replacing:
             again = await _render_again(workspace, fig_rel, r["fig"], {"intent": f"brought in again from {path.name}"})
-        else:
-            await asyncio.to_thread((root / fig_rel).parent.mkdir, parents=True, exist_ok=True)
-            await asyncio.to_thread((root / fig_rel).write_bytes, r["fig"])
         await asyncio.to_thread(_remember, root, sha, fig_rel, src)
         # A connector's hand-over file has done its job: the design is the person's copy. One they keep elsewhere stays.
         if handed_over:
-            await asyncio.to_thread(path.unlink, missing_ok=True)
+            await asyncio.to_thread(_drop, root, path.name)
     from cycls._agent.design import refresh
     refresh.schedule(workspace.root, fig_rel, subject)
     named = f", named '{name}' so it doesn't overwrite the existing '{requested}'" if name != requested else ""
