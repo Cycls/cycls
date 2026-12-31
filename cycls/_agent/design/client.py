@@ -371,6 +371,16 @@ async def asset(name, kind=None, pick=0, user_id=None):
     return dict(data.get("asset") or {}), base64.b64decode(data["data_base64"])
 
 
+async def import_figma(bundle, keep=None, preview=True, user_id=None):
+    """A `.figma.zip`'s bytes → {fig, frames (on its first page), report ({unsupported, degraded, missingAssets,
+    fonts, …}), previews}."""
+    body = {"figma": base64.b64encode(bundle).decode(), "preview": bool(preview), **({"keep": keep} if keep else {})}
+    data = await _post("/import", body, user_id)
+    return {"fig": base64.b64decode(data["fig_base64"]), "frames": int(data.get("frames") or 0),
+            "report": data.get("report") if isinstance(data.get("report"), dict) else {},
+            "previews": _b64s(data.get("previews_base64"))}
+
+
 async def import_deck(pptx, start=0, fig=None, keep=None, preview=True, user_id=None):
     """A PowerPoint file's bytes → one part of it as a design: up to 60 slides from `start` (0-based), fewer when
     they hold many shapes. A later part goes with the design so far (`fig`) and is added after its slides; `keep`

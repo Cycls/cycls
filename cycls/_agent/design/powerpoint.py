@@ -117,6 +117,26 @@ def _how_to_change(fig_rel, name):
             f"import the file again.")
 
 
+def _looked_at(r, unit):
+    """An import's first frames as image blocks, the rest small on contact sheets, within what one reply carries."""
+    blocks, total = [], 0
+    def add(label, jpg):
+        blocks.extend([{"type": "text", "text": label},
+                       {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                                    "data": base64.b64encode(jpg).decode()}}])
+    for n, jpg in enumerate(r["previews"][:_DESIGN_QA_SLIDES], 1):
+        if blocks and total + len(jpg) > _DESIGN_QA_MAX:
+            break
+        total += len(jpg)
+        add(f"{unit} {n}:", jpg)
+    for span, jpg in zip(r.get("sheet_pages", []), r.get("sheets", [])):
+        if total + len(jpg) > _DESIGN_QA_MAX:
+            break
+        total += len(jpg)
+        add(f"{unit}s {span[0]}–{span[1]}, small:", jpg)
+    return blocks
+
+
 async def _import_deck(inp, workspace, name):
     """`import {path, name?, replace?}` → the deck as `<name>.fig`, open on the canvas, its first slides to look at."""
     from cycls._agent import design
@@ -131,7 +151,11 @@ async def _import_deck(inp, workspace, name):
     except ValueError as e:
         return f"Error: {e}"
     if not path.is_file():
-        return f"Error: {src} doesn't exist in the workspace."
+        gone = " It was removed once imported, or expired: export it from Figma again." if ".cache/figma/" in src else ""
+        return f"Error: {src} doesn't exist in the workspace.{gone}"
+    if path.name.lower().endswith(".figma.zip"):             # a Figma design (figma.py)
+        from .figma import _import_figma
+        return await _import_figma(inp, workspace, name, path, src)
     suffix = path.suffix.lower()
     if suffix == ".ppt":
         return (f"Error: {src} is an old PowerPoint file (.ppt), which can't be brought in. Nothing was done. "
@@ -210,21 +234,7 @@ async def _import_deck(inp, workspace, name):
             "added; a slide made with Design's layouts) is made anew from the design inside their file, the rest "
             "still theirs; `export` says which slides.")
     # The model looks at the deck it was given: its first slides, the rest small on contact sheets.
-    blocks, total = [], 0
-    for n, jpg in enumerate(first["previews"][:_DESIGN_QA_SLIDES], 1):
-        if blocks and total + len(jpg) > _DESIGN_QA_MAX:
-            break
-        total += len(jpg)
-        blocks += [{"type": "text", "text": f"Slide {n}:"},
-                   {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
-                                                "data": base64.b64encode(jpg).decode()}}]
-    for span, jpg in zip(first["sheet_pages"], first["sheets"]):
-        if total + len(jpg) > _DESIGN_QA_MAX:
-            break
-        total += len(jpg)
-        blocks += [{"type": "text", "text": f"Slides {span[0]}–{span[1]}, small:"},
-                   {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
-                                                "data": base64.b64encode(jpg).decode()}}]
+    blocks = _looked_at(first, "Slide")
     if not blocks:
         return {"_model": ack, "_ui": ui}
     ack += (" Its slides are attached as they came in (the first to read, any others small): look at them to know "

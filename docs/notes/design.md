@@ -639,6 +639,15 @@ each shape named after its PowerPoint shape); `import {path, name?}` is the tool
 - **The attachment says so.** With Design offered, an attached deck is introduced as one
   (`harness/main.py` `_ingest`): its text below, and the `import` call that changes it — also
   when its text couldn't be read.
+- **A Figma design is the same action.** `import` of a `.figma.zip` (`figma.py`; a Figma
+  connector writes it — the SDK knows only the file) sends it whole to `/import {figma}`,
+  which builds the design from Figma's REST data, not from a picture of it. Once by sha256,
+  like a deck; the reply relays the service's report as kinds and counts, never the file's
+  own layer names. A bundle in `.cache/figma/` is a connector's hand-over file and is removed
+  once imported; one the person keeps elsewhere stays. The `.fig` is theirs. The model gets
+  previews and, through `inspect`, layer names and text; never the raw JSON from this action.
+  It needs a design service with `/import {figma}`: deploy that before an SDK with this.
+  Tests: `tests/agent/design_import_test.py`.
 
 ## Two smaller things
 

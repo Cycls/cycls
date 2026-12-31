@@ -316,6 +316,8 @@ _DESIGN_TOOL = {
         "translated, restyled, extended or fixed — never rebuild it with render; a script over the .pptx only "
         "when they need their own file kept exactly as it was apart from the change. The reply says what didn't come through (animations, some effects, fonts that aren't open): tell "
         "them once. The same file imported again only points at its design; \"replace\": true brings it in again over it.\n"
+        "  A Figma design saved as <name>.figma.zip (what a Figma export tool writes) imports the same way, as an "
+        "editable copy of its pages and layers: never rebuild one from a description or a picture of it.\n"
         "- script {script, name, format?} — escape hatch: a raw Figma "
         "plugin-API script for what the spec can't express. It MUST end with "
         "`console.log('__FRAME__'+frame.id)` naming the frame to export. It MAKES A NEW design — it never "
@@ -415,7 +417,7 @@ _DESIGN_TOOL = {
         "section": {"type": "object", "description": "For add_section / update_section: the section {title, blocks: […]}. update_section takes just the keys that change — {blocks} rewrites it, {title} renames it."},
         "sections": {"type": "array", "items": {"type": "object"}, "description": "For add_section: several sections added in one call, in order, each as `section` is; the document is laid out once. With `at`, the first lands there and the rest follow it."},
         "document": {"type": "object", "description": "For update_document: the document's own keys that change — title, subtitle, author, date, theme, look, cover, size, footnotes, numbering… (null removes one). Not its sections."},
-        "path": {"type": "string", "description": "For `extract`: the PDF in the workspace, e.g. attachments/report.pdf. For `import`: the PowerPoint file, e.g. attachments/pitch.pptx."},
+        "path": {"type": "string", "description": "For `extract`: the PDF in the workspace, e.g. attachments/report.pdf. For `import`: the PowerPoint file, e.g. attachments/pitch.pptx, or a .figma.zip."},
         "page": {"type": ["string", "integer"], "description": "For `inspect` / `edit` on a design with several pages: the page's name (default: the first page). For `extract`: the PDF's page to look at, a number from 1."},
         "area": {"type": "array", "items": {"type": "number"}, "description": "For `extract` with `page`: the part of that page to cut out and save as a picture — [left, top, width, height], each a part of the page from 0 to 1."},
         "pages": {"type": ["string", "integer"], "description": "For `extract`: read on in a long PDF — the pages whose text to show, e.g. \"5-12\" (the reply says which are left)."},

@@ -266,7 +266,8 @@ async def _design_call(inp, workspace):
     if action == "extract" and not inp.get("name") and isinstance(inp.get("path"), str):
         name = _stem_of(inp["path"].rsplit(".", 1)[0])                     # its parts beside the PDF
     elif action == "import" and not inp.get("name") and isinstance(inp.get("path"), str):
-        name = _stem_of(inp["path"].replace("\\", "/").rsplit("/", 1)[-1], folder)   # the deck's own name, where the person is
+        base = inp["path"].replace("\\", "/").rsplit("/", 1)[-1].replace(".figma.zip", ".fig")
+        name = _stem_of(base, folder)                                                  # its own name, where the person is
     elif action in ("render", "script", "extract", "import"):
         name = _stem_of(inp.get("name") or "design", folder)
     else:
@@ -282,7 +283,7 @@ async def _design_call(inp, workspace):
         return await _exec_document(action, inp, workspace, name)
     if action == "extract":
         return await _pdf_parts(inp, workspace, name)
-    if action == "import":                                  # a PowerPoint deck, opened as a design to change
+    if action == "import":                                  # a deck or Figma design, opened to change
         return await _import_deck(inp, workspace, name)
     if action in _FILE_ACTIONS:
         return await _exec_design_file(action, inp, workspace, name)
