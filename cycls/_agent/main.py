@@ -77,6 +77,7 @@ class Agent(App):
             name=name, title=web._title, pass_metadata=brand,
             auth=web._auth is not None, cms=web._cms, analytics=web._analytics,
             notifications=web._notifications, routines=web._routines,
+            import_chats=web._import_chats and web._auth is not None,
             suggestions=web._suggestions, affiliate=web._affiliate, mobile_app=web._mobile_app, plans=web._plans,
             transcription=web._voice,
             max_upload=web._max_upload, workspaces=web._workspaces,

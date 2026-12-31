@@ -347,6 +347,7 @@ function UserBubble({ message, team, anchor, first = true, last = true, reaction
               const tile = "border border-border bg-background hover:bg-secondary/50 flex items-center gap-3 rounded-2xl p-2 pr-3 transition-colors cursor-pointer";
               return att.path && onOpenFile
                 ? <button key={att.name + i} type="button" onClick={() => onOpenFile(att.path!)} className={tile}><AttachmentBody attachment={att} /></button>
+                : !att.url ? <div key={att.name + i} className={tile.replace(" cursor-pointer", "").replace("hover:bg-secondary/50 ", "")}><AttachmentBody attachment={att} /></div>
                 : <a key={att.name + i} href={att.url} target="_blank" rel="noopener noreferrer" className={tile}><AttachmentBody attachment={att} /></a>;
             })}
           </div>

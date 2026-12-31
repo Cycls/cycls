@@ -191,6 +191,7 @@ export interface AppConfig {
   analytics?: { provider: string; events?: string[]; [k: string]: unknown }[] | null;
   notifications?: { provider: string; [k: string]: unknown }[] | null;   // push plugins
   routines?: { name: string; name_ar?: string; prompt: string; prompt_ar?: string; icon?: string }[] | null;   // on, with these examples
+  import_chats?: boolean;   // Web.import_chats: a button that brings chats from Claude or ChatGPT
   suggestions?: boolean;
   affiliate?: string;
   mobile_app?: { ios?: string; android?: string } | null;   // store links for the phone banner

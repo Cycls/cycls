@@ -33,6 +33,7 @@ class Config(BaseModel):
     analytics: Optional[list] = None  # analytics plugins: [{provider, ...}] — one event pipe, fanned out client-side
     notifications: Optional[list] = None  # push plugins: [{provider, app_id}] — the FE owns the prompt UI
     routines: Optional[list] = None   # Web.routines: on, with these examples (docs/rfc-routines.md)
+    import_chats: bool = False        # Web.import_chats: the button that brings chats from Claude or ChatGPT
     suggestions: bool = False
     voice: bool = False                # the mic shows: set from `transcription` as the server starts
     transcription: Optional[Any] = None  # Web.voice: {model, base_url, api_key, headers}, or False; server-side

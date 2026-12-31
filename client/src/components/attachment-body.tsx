@@ -1,9 +1,11 @@
 import type { Attachment } from "../hooks/use-chat";
 import { tintTile, tintLabel } from "./canvas-utils";
+import { t } from "../lib/i18n";
 
 export function AttachmentBody({ attachment }: { attachment: Attachment }) {
   const { name, type, url, size, status } = attachment;
-  const isImg = type.startsWith("image/");
+  const gone = !attachment.path && !url && !status;   // sent in another assistant, and not in what it exported
+  const isImg = type.startsWith("image/") && !gone;
   return (
     <>
       <div className="bg-secondary flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg relative" style={isImg ? undefined : tintTile(name)}>
@@ -26,7 +28,7 @@ export function AttachmentBody({ attachment }: { attachment: Attachment }) {
       <div className="flex flex-col overflow-hidden min-w-0">
         <span className={`truncate text-xs font-medium max-w-[120px] ${status === "error" ? "text-red-600 dark:text-red-400" : "text-foreground"}`}>{name}</span>
         <span className={`text-xs ${status === "error" ? "text-red-500 dark:text-red-400" : "text-muted-foreground"}`}>
-          {status === "error" ? "Upload failed" : (size / 1024).toFixed(1) + " kB"}
+          {status === "error" ? "Upload failed" : gone ? t(size ? "fileTextOnly" : "fileNotMoved") : (size / 1024).toFixed(1) + " kB"}
         </span>
       </div>
     </>
