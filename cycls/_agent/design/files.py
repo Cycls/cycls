@@ -1,6 +1,6 @@
 """A design's file in the workspace — `<stem>.fig`, wherever it is — its name, and a render's pages written out."""
 import asyncio, base64, json, os, pathlib
-from ..paths import _safe_filename
+from ..paths import _safe_filename, create, put
 from .images import _DESIGN_QA_MAX, _DESIGN_QA_SLIDES
 from .report import _layout_check
 
@@ -37,13 +37,25 @@ def _find_design(root, raw, folder=""):
 
 def _free_design(root, stem):
     """A stem no design has (`launch`, `launch-2`, …), so a fresh render never overwrites one."""
-    taken = lambda s: (pathlib.Path(root) / f"{s}.fig").exists()
+    taken = lambda s: os.path.lexists(pathlib.Path(root) / f"{s}.fig")   # a dangling link holds its name too
     if not taken(stem):
         return stem
     n = 2
     while taken(f"{stem}-{n}"):
         n += 1
     return f"{stem}-{n}"
+
+
+def _create_design(root, stem, data):
+    """`data` written as a new design at the first name nothing holds (`launch`, `launch-2`, …) → that stem."""
+    while True:
+        free = _free_design(root, stem)
+        try:
+            create(root, f"{free}.fig", data)
+            return free
+        except FileExistsError:
+            if not os.path.lexists(pathlib.Path(root) / f"{free}.fig"):
+                raise                        # not the name: a file where a folder goes
 
 
 def _replacing(root, stem, inp):
@@ -77,10 +89,8 @@ def _designs_there(root):
     return ", ".join(found[:30]) + (", …" if len(found) > 30 else "") if found else "none yet"
 
 
-async def _write_beside(path, data):
-    tmp = path.with_name(f".{path.name}.part")
-    await asyncio.to_thread(tmp.write_bytes, data)
-    await asyncio.to_thread(tmp.replace, path)
+async def _write_beside(root, rel, data):
+    await asyncio.to_thread(put, root, rel, data)
 
 
 def _rendered_copy(root, fig_rel, ext="fig"):
@@ -103,13 +113,10 @@ async def _save_pages(r, stem, fmt, workspace, notes, inp):
     """Save a multi-page render (a design's variants): its one `.fig`."""
     root = pathlib.Path(workspace.root)
     replacing = _replacing(root, stem, inp)
-    requested, stem = stem, stem if replacing else _free_design(root, stem)
+    requested, stem = stem, stem if replacing else await asyncio.to_thread(_create_design, root, stem, r.fig)
     fig_rel = f"{stem}.fig"
     if replacing:
         again = await _render_again(workspace, fig_rel, r.fig, inp)
-    else:
-        await asyncio.to_thread((root / fig_rel).parent.mkdir, parents=True, exist_ok=True)
-        await asyncio.to_thread((root / fig_rel).write_bytes, r.fig)
     from cycls._agent.design import refresh
     refresh.schedule(workspace.root, fig_rel, getattr(workspace, "subject", None))
     listed = [json.dumps(p["name"], ensure_ascii=False) + (f" ({p['frames']} slides)" if p["frames"] > 1 else "") for p in r.pages]

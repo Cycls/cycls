@@ -13,10 +13,10 @@ import hashlib
 import json
 import os
 import time
-import uuid
 from pathlib import Path
 
 from .. import versions
+from ..paths import put
 
 
 class Stale(Exception):
@@ -88,16 +88,10 @@ async def write_fig(root, rel, data, *, base=None, by="user", reason="save", int
 
 
 def _write(root, rel, data, current, now, base, by, reason, intent, force, who=None):
-    path = root / rel
     if base is not None and not force and base != now:
         raise Stale(now)
     if current is not None and current != data:
         versions.snapshot(root, rel, current, by=by, reason=reason, intent=intent,
                           always=force or reason != "save", who=who)
-    scratch = root / ".tmp"
-    scratch.mkdir(parents=True, exist_ok=True)
-    tmp = scratch / f"{uuid.uuid4().hex}.part"
-    tmp.write_bytes(data)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp.replace(path)
+    put(root, rel, data, scratch=".tmp")
     return version_of(data)

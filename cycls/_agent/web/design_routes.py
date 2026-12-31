@@ -1,6 +1,6 @@
 """Design routes (/deck, /design/*, /brand, /versions, /comments), and the cached slide and export
 renders the files routes serve for `?as=…`."""
-import asyncio, base64, hashlib, json, re, shutil, tempfile, unicodedata, uuid, zipfile
+import asyncio, base64, hashlib, json, re, tempfile, unicodedata, uuid, zipfile
 from pathlib import Path
 from typing import Any
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse
 
 from cycls._app.db import Workspace
 from cycls._agent.design import comments
+from cycls._agent.paths import put
 from cycls._agent.design import refresh as design_refresh
 from cycls._agent.web.shared import _NO_CACHE, _free_rel, _safe_path, person
 
@@ -303,7 +304,7 @@ def design_router(ws_dep, user_dep, changed):
         """A blank design: {name?, size?: a preset or [w, h], background?, folder?} → <folder>/<name>.fig."""
         from cycls._agent import design
         from cycls._agent.design.brand import _norm_hex
-        from cycls._agent.design.files import _free_design
+        from cycls._agent.design.files import _create_design
         from cycls._agent.design.prepare import _DESIGN_SIZES
         if not design.configured():
             raise HTTPException(503, "The design service isn't set up")
@@ -334,12 +335,8 @@ def design_router(ws_dep, user_dep, changed):
         except RuntimeError as e:
             raise HTTPException(422, str(e))
         root = Path(ws.root)
-        stem = await asyncio.to_thread(_free_design, root, f"{folder}/{_design_file_name(body.get('name'))}".lstrip("/"))
-        out_path = root / f"{stem}.fig"
-        await asyncio.to_thread(out_path.parent.mkdir, parents=True, exist_ok=True)
-        tmp = out_path.with_name(f".{out_path.name}.part")
-        await asyncio.to_thread(tmp.write_bytes, out.fig)
-        await asyncio.to_thread(tmp.replace, out_path)
+        stem = await asyncio.to_thread(_create_design, root, f"{folder}/{_design_file_name(body.get('name'))}".lstrip("/"),
+                                       out.fig)
         changed(ws.root)
         return {"path": f"{stem}.fig", "name": stem.rsplit("/", 1)[-1], "size": wh}
 
@@ -370,13 +367,7 @@ def design_router(ws_dep, user_dep, changed):
             raise _design_error(e)
         root = Path(ws.root).resolve()
         rel = _free_rel(root, src.with_name(f"{src.stem}{f'-{_page_label(name)}' if page else ''}.{fmt}").relative_to(root).as_posix())
-        out = root / rel
-        tmp = out.with_name(f".{out.name}.part")
-        if data is None:
-            await asyncio.to_thread(shutil.copyfile, made, tmp)
-        else:
-            await asyncio.to_thread(tmp.write_bytes, data)
-        await asyncio.to_thread(tmp.replace, out)
+        await asyncio.to_thread(lambda: put(root, rel, Path(made).read_bytes() if data is None else data))
         changed(ws.root)
         from cycls._agent import activity
         try:

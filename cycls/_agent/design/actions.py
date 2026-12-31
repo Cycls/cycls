@@ -2,12 +2,14 @@
 comments, and the file itself (export, rename, duplicate, delete, versions). Called from run.py."""
 import asyncio, base64, json, pathlib
 from .. import trash
+from ..paths import move, put
+from ..paths import move, put
 from .brand import _load_brand
 from .images import _DESIGN_QA_MAX, _DESIGN_QA_SLIDES
 from .prepare import _num, _prepare_document, _prepare_slide, _quiet_decor, _quiet_note, _settle_look, _theme_base
 from . import recent
 from .report import _fixed_line, _layout_check, _page_changes
-from .files import (_DECK_EXTS, _DESIGN_EXTS, _designs_there, _free_design, _opened, _render_again, _rendered_copy,
+from .files import (_DECK_EXTS, _DESIGN_EXTS, _designs_there, _create_design, _free_design, _opened, _render_again, _rendered_copy,
     _replacing, _stem_of, _write_beside)
 
 
@@ -380,7 +382,7 @@ async def _exec_design_file(action, inp, workspace, name):
                 await asyncio.to_thread(trash.trash_path, str(root), out_rel, "agent", "replace")
                 replaced.append(out_rel)
         for out_rel, data in outs:
-            await _write_beside(root / out_rel, data)
+            await _write_beside(root, out_rel, data)
         kb = sum(len(d) for _, d in outs) // 1024
         what = (f"{outs[0][0]}{where}" if len(outs) == 1 else f"{len(outs)} images, {outs[0][0]} … {outs[-1][0]}")
         old = (f" The earlier {'copy' if len(replaced) == 1 else f'{len(replaced)} files'} of that name went to the trash." if replaced else "")
@@ -394,17 +396,14 @@ async def _exec_design_file(action, inp, workspace, name):
             return "Error: `rename` needs `new_name` — the design's new name."
         to = _stem_of(asked or f"{name}-copy", rel.rsplit("/", 1)[0] if "/" in rel else "")   # a bare name stays in its folder
         if action == "duplicate":
-            to = await asyncio.to_thread(_free_design, root, to)
+            to = await asyncio.to_thread(lambda: _create_design(root, to, fig_path.read_bytes()))
         new_rel = f"{to}.fig"
-        if (root / new_rel).exists():
-            return f"Error: {new_rel} is already a design — choose another `new_name`. Nothing was changed."
-        await asyncio.to_thread((root / new_rel).parent.mkdir, parents=True, exist_ok=True)
         if action == "rename":
-            await asyncio.to_thread(fig_path.rename, root / new_rel)
+            if (root / new_rel).exists():
+                return f"Error: {new_rel} is already a design — choose another `new_name`. Nothing was changed."
+            await asyncio.to_thread(move, root, fig_path, new_rel)
             await asyncio.to_thread(versions.move, str(root), rel, new_rel)
             await _comments_follow(workspace, "move", rel, new_rel)
-        else:
-            await asyncio.to_thread(lambda: (root / new_rel).write_bytes(fig_path.read_bytes()))
         ack = (f"Renamed {rel} to {new_rel}. Its name is now \"{to}\" — use that in the next call."
                if action == "rename" else
                f"Copied {rel} to {new_rel}. The copy is \"{to}\": change it freely with Design edit — \"{name}\" stays as it is.")
@@ -560,22 +559,17 @@ async def _render_document(inp, workspace, name, kept=False):
         notes.append("The pages changed after the last render were laid out again from the source; they are kept in History.")
     requested = name
     if not replacing:
-        name = await asyncio.to_thread(_free_design, root, name)
+        name = await asyncio.to_thread(_create_design, root, name, r.fig)
     fig_rel = f"{name}.fig"
-    await asyncio.to_thread((root / fig_rel).parent.mkdir, parents=True, exist_ok=True)
     if replacing:
         again = await _render_again(workspace, fig_rel, r.fig, {**inp, "intent": inp.get("intent") or "re-rendered"})
-    else:
-        await asyncio.to_thread((root / fig_rel).write_bytes, r.fig)
     refresh.schedule(workspace.root, fig_rel, subject)
 
     def keep_rendered():                                           # what _edits_since_render diffs against, and what was seen
         try:
-            copy = _rendered_copy(root, fig_rel)
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            copy.write_bytes(r.fig)
-            _rendered_copy(root, fig_rel, "json").write_text(json.dumps({"hashes": r.hashes}), encoding="utf-8")
-        except OSError:
+            for ext, data in (("fig", r.fig), ("json", json.dumps({"hashes": r.hashes}).encode("utf-8"))):
+                put(root, _rendered_copy(root, fig_rel, ext).relative_to(root), data)
+        except (OSError, ValueError):
             pass
     await asyncio.to_thread(keep_rendered)
     count = max(len(r.slides), 1)

@@ -5,7 +5,7 @@ PowerPoint draws it, every shape named after its PowerPoint shape — up to 60 s
 asked for here, not by the model, and the design is written only when the whole deck is in. A file already
 brought in points at its design instead of making a second one: an import asked for again is no new work."""
 import asyncio, base64, hashlib, json, pathlib
-from ..paths import _resolve_path
+from ..paths import _resolve_path, put
 from .images import _DESIGN_QA_MAX, _DESIGN_QA_SLIDES
 
 DECK_SUFFIXES = (".pptx", ".pptm", ".ppsx", ".ppsm", ".potx", ".potm")   # PowerPoint's own (OOXML) files
@@ -41,10 +41,7 @@ def _remember(root, sha, fig_rel, src):
     except (OSError, ValueError):
         index = {}
     index[sha] = {"fig": fig_rel, "source": src}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.part")
-    tmp.write_text(json.dumps(index, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    put(root, "/".join(_INDEX), json.dumps(index, ensure_ascii=False).encode("utf-8"))
 
 
 _ORIGINALS = (".cache", "design", "decks")   # each deck brought in, as it came: <sha256>.pptx
@@ -56,10 +53,7 @@ def _keep_original(root, sha, data):
     path = pathlib.Path(root, *_ORIGINALS, f"{sha}.pptx")
     if path.is_file():
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.part")
-    tmp.write_bytes(data)
-    tmp.replace(path)
+    put(root, path.relative_to(root), data)
 
 
 async def original_for(root, fig, user_id=None):
@@ -141,7 +135,7 @@ async def _import_deck(inp, workspace, name):
     """`import {path, name?, replace?}` → the deck as `<name>.fig`, open on the canvas, its first slides to look at."""
     from cycls._agent import design
     from .deck import lock
-    from .files import _free_design, _opened, _render_again, _replacing
+    from .files import _create_design, _opened, _render_again, _replacing
     src = inp.get("path") or inp.get("src")
     if not isinstance(src, str) or not src.strip():
         return 'Error: `import` needs `path` — the PowerPoint file in the workspace, e.g. "attachments/pitch.pptx".'
@@ -207,13 +201,10 @@ async def _import_deck(inp, workspace, name):
                     f"change that: tell the person what is wrong with the file.")
         # Only the whole deck is written: a fresh name (pitch, pitch-2, …), or over its design with `replace`.
         requested = name
-        name = name if replacing else await asyncio.to_thread(_free_design, root, name)
+        name = name if replacing else await asyncio.to_thread(_create_design, root, name, fig)
         fig_rel = f"{name}.fig"
         if replacing:
             again = await _render_again(workspace, fig_rel, fig, {"intent": f"brought in again from {path.name}"})
-        else:
-            await asyncio.to_thread((root / fig_rel).parent.mkdir, parents=True, exist_ok=True)
-            await asyncio.to_thread((root / fig_rel).write_bytes, fig)
         await asyncio.to_thread(_remember, root, sha, fig_rel, src)
         await asyncio.to_thread(_keep_original, root, sha, data)
     from cycls._agent.design import refresh

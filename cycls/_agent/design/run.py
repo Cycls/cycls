@@ -13,7 +13,7 @@ from . import recent
 from .extract import _pdf_parts
 from .powerpoint import _import_deck
 from .report import _edit_names, _fixed_line, _layout_check, _outline_text
-from .files import (_DECK_EXTS, _DESIGN_EXTS, _designs_there, _find_design, _free_design, _opened, _render_again,
+from .files import (_DECK_EXTS, _DESIGN_EXTS, _designs_there, _find_design, _create_design, _free_design, _opened, _render_again,
     _replacing, _save_pages, _stem_of)
 from .actions import (_DOCUMENT_ACTIONS, _FILE_ACTIONS, _SLIDE_ACTIONS, _comments_note, _exec_comments,
     _exec_design_file, _exec_document, _exec_slides, _render_document, _sections_text, _to_the_room)
@@ -478,13 +478,10 @@ async def _design_call(inp, workspace):
     # never clobber an earlier design: launch → launch-2 → …; `replace` renders this one again
     root = pathlib.Path(workspace.root)
     replacing = _replacing(root, name, inp)
-    requested, name = name, name if replacing else await asyncio.to_thread(_free_design, root, name)
+    requested, name = name, name if replacing else await asyncio.to_thread(_create_design, root, name, fig)
     fig_rel = f"{name}.fig"
     if replacing:
         again = await _render_again(workspace, fig_rel, fig, inp)
-    else:
-        await asyncio.to_thread((root / fig_rel).parent.mkdir, parents=True, exist_ok=True)
-        await asyncio.to_thread((root / fig_rel).write_bytes, fig)
     from cycls._agent.design import refresh
     refresh.schedule(workspace.root, fig_rel, subject)        # its preview, made ready
     note = (f", named '{name}' so it doesn't overwrite the existing '{requested}'" if name != requested else "")
