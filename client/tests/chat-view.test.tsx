@@ -75,6 +75,24 @@ test("a team workspace's people head its menu, folded to their faces, you first;
   expect(list.getByText("Everyone in the organization")).toBeTruthy();
 });
 
+test("a chat brought from Claude is like any other in the list; opened, a line at its top says where it was held", async () => {
+  browser(true);
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  sessionStorage.setItem("cycls_panel", "1");
+  sessionStorage.setItem("cycls_panel_tab", "chats");
+  global.fetch = vi.fn(async (url: string) => new Response(JSON.stringify(
+    String(url).includes("/chats/claude-1") ? { title: "Trip to Abha", next: 1, run: null, messages: [{ role: "user", content: "hi", id: "m00001" }] }
+    : String(url).includes("/chats") ? [{ id: "claude-1", title: "Trip to Abha", source: "claude", updatedAt: "2026-05-01T09:00:00Z" }] : []),
+    { headers: { "Content-Type": "application/json" } })) as unknown as typeof fetch;
+  let chat!: ChatApi;
+  const Harness = () => { chat = useChat(""); return <Chat chat={chat} view="held" account={{ user: { id: "u_me" } } as never} />; };
+  render(<Harness />);
+  expect(await screen.findByText("Trip to Abha")).toBeTruthy();
+  expect(screen.queryByText(/Claude/)).toBeNull();
+  act(() => { void chat.loadChat("claude-1"); });
+  expect(await screen.findByText("This chat was held in Claude")).toBeTruthy();
+});
+
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
 
 test("search reaches every workspace you're in: a hit from another says where it lives, and opens there as it loads", async () => {

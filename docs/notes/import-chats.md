@@ -25,6 +25,7 @@ each chat in it a chat of theirs here: in the list under its old name and date, 
 - Its index row has `source`, `sourceUpdated` (its date there) and `files` (they came along). `updatedAt` starts equal to
   `sourceUpdated`; a message here moves it, which is how a chat that **went on here** is told apart. That one is never
   written over by a later export. A renamed or starred one keeps its name and star.
+- In the list it looks like any other chat; opened, a line at its top says where it was held.
 - Its first turn carries a line for the model alone (`state.MOVED`): where it was held, and that the replies are not its own.
 - A document the assistant made is a `canvas` call with its result, so the chat shows the file's card. Files the person
   sent are attachments; Claude's export has their text, not the files, and the tile says "Text only" or "Not moved".

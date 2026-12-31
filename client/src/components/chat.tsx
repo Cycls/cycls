@@ -2456,7 +2456,6 @@ function ChatsPanel({ chats, places, team, loading, activeId, onShare, onMoveToT
             <bdi>{s.title || t("untitled")}</bdi>
           </span>
         )}
-        {s.source && renaming !== s.id && <span className="shrink-0 text-[11px] text-muted-foreground/70">{SERVICES[s.source] ?? s.source}</span>}
         {s.mention && <span className="shrink-0 rounded-full bg-[#3171F6] px-1.5 text-[11px] font-semibold leading-5 text-white">@</span>}
         <div className="relative flex shrink-0 items-center">
           {(s.waiting || (s.unread && !s.mention)) && (   // in the menu's place until hover; beside it where nothing hovers
