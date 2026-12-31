@@ -1427,7 +1427,6 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
       openFileInCanvas("AGENT.md", t("instructions"), { writable: true });
       if (isDesktop) setRightExpanded(true); else setFilesOpen(false);   // writing wants the room
     }, active: canvasShowing && canvasActive === "AGENT.md" },
-    offersImport && { id: "import", icon: "download", label: t("importChats"), onClick: () => setImporting(true) },
     has.shared && { id: "shared", icon: "share", label: t("sharedLinks"), onClick: () => openPage("shared"), active: onPage("shared") },
     has.trash && { id: "trash", icon: "trash", label: t("trash"), count: trashRows.length, onClick: () => openPage("trash"), active: onPage("trash") },
   ];
@@ -2239,6 +2238,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
             </div>
             {user && wsNav && <div dir={uiDir()} className="shrink-0 px-2 pb-2 pt-2"><WorkspaceMenu workspaces={wsNav} people={people} card /></div>}
             <ChatsPanel chats={account ? chats : undefined} places={<Places items={places} />} {...chatList}
+                        onImport={offersImport ? () => setImporting(true) : undefined}
                         onLoad={(id) => { leavePage(); onLoadChat?.(id); if (!isDesktop) setFilesOpen(false); }} />
             {inPanel && avatar && <div dir={uiDir()} className="shrink-0 border-t border-border/60 p-2">{avatarAt("row")}</div>}
           </motion.div>
@@ -2261,7 +2261,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
 function besideRow(row: DOMRect, rtl: boolean): React.CSSProperties {
   const room = (rtl ? row.left : innerWidth - row.right) >= 260;
   const x = room ? (rtl ? innerWidth - row.left : row.right) + 14 : rtl ? innerWidth - row.right : row.left;
-  return { top: Math.min(room ? row.top - 6 : row.bottom + 4, innerHeight - 310), [rtl ? "right" : "left"]: x };
+  return { top: Math.min(room ? row.top - 6 : row.bottom + 4, innerHeight - 280), [rtl ? "right" : "left"]: x };
 }
 
 function DayLine({ at }: { at: string }) {
@@ -2409,12 +2409,13 @@ function ChatTitle({ row, actions, onRename }: { row: ChatRow; actions: ChatActi
 // on hover: the unread alone, or grouped by date. The Team page's: the team's chats, under New team chat, as the phone
 // has them, the starred first. A starred row has its star before its title. A dot holds the menu's place until hover:
 // blue, a reply unread; amber, a card waiting on you. The rest (star, share, rename, move, delete) is in the menu.
-function ChatsPanel({ chats, places, team, loading, activeId, onShare, onMoveToTeam, onLoad, onDelete, onRename, onToggleFavorite }: {
+function ChatsPanel({ chats, places, team, loading, activeId, onImport, onShare, onMoveToTeam, onLoad, onDelete, onRename, onToggleFavorite }: {
   chats?: ChatRow[];   // none without an account: the places alone
   places: React.ReactNode;
   team?: boolean;      // the team's chats, not the person's own
   loading: boolean;
   activeId?: string | null;
+  onImport?: () => void;   // chats from Claude or ChatGPT: offered while the list is empty, then in Settings alone
   onShare?: (id: string, title: string, at?: DOMRect) => void;   // at: the row, for the dialog to open beside
   onMoveToTeam?: (id: string) => void;
   onLoad: (id: string) => void;
@@ -2514,6 +2515,12 @@ function ChatsPanel({ chats, places, team, loading, activeId, onShare, onMoveToT
             </div>
           </>}
           {empty && !loading && (team || open("recent")) && <p className="px-4.5 py-1 text-sm text-muted-foreground/70">{empty}</p>}
+          {onImport && !team && !mine.length && !loading && open("recent") && (
+            <p className="px-4.5 py-1 text-sm leading-relaxed text-muted-foreground/70">
+              {t("importComing")}{" "}
+              <button onClick={onImport} className="cursor-pointer text-foreground underline underline-offset-2">{t("importBring")}</button>
+            </p>
+          )}
         </>}
       </div>
     </div>

@@ -191,6 +191,8 @@ export function ImportChatsDialog({ api, team, maxUpload, onDone, onClose }: {
               <span>{t("importWithFiles")}<span className="block text-xs leading-relaxed text-muted-foreground">{t(team ? "importWithFilesTeam" : "importWithFilesSub")}</span></span>
             </label>
 
+            {Object.keys(moved).filter((s) => moved[s] > 0).map((s) => <Remembered key={s} api={api} service={s} later before={remembered.includes(s)} />)}
+
             <div className="mt-5 flex items-center justify-between gap-3">
               <span className="min-w-0 text-xs text-muted-foreground">
                 {undo && typeof undo === "object" ? <>{tn("importRemoved", undo.removed)}{undo.kept > 0 && <> {tn("importKept", undo.kept)}</>}</>
@@ -268,8 +270,8 @@ function Outcome({ r, names }: { r: Result; names: (list: string[]) => string })
 const MEMORY_MAX = 20_000;   // import_chats.REMEMBERED
 
 // What the other assistant remembered about the person. It would shape every answer here, so they read it and add it
-// themselves; an export without it leaves a place to paste it.
-function Remembered({ api, service, found, before }: { api: ChatApi["api"]; service: string; found: string; before: boolean }) {
+// themselves; an export without it leaves a place to paste it, there later too for one whose chats are already here.
+function Remembered({ api, service, found = "", later, before }: { api: ChatApi["api"]; service: string; found?: string; later?: boolean; before: boolean }) {
   const [text, setText] = useState(found);
   const [open, setOpen] = useState(!!found);
   const [at, setAt] = useState<"busy" | "failed" | "added" | "off" | null>(null);
@@ -288,7 +290,7 @@ function Remembered({ api, service, found, before }: { api: ChatApi["api"]; serv
   );
   if (!open) return (
     <p className="mt-3 px-1 text-xs leading-relaxed text-muted-foreground">
-      {say(before ? "importMemoryBefore" : "importMemoryNone")}{" "}
+      {say(before ? "importMemoryBefore" : later ? "importMemoryHere" : "importMemoryNone")}{" "}
       <button onClick={() => setOpen(true)} className="cursor-pointer underline underline-offset-2 hover:text-foreground">{t("importMemoryPaste")}</button>
     </p>
   );

@@ -173,3 +173,20 @@ test("an export without memory leaves a place to paste it", async () => {
   expect(screen.getByText(/Ask ChatGPT: “List everything you remember about me.”/).textContent).toContain("It takes the place of what you added from ChatGPT before.");
   expect((screen.getByRole("button", { name: "Add to my memory" }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+test("one whose chats are already here adds what Claude remembered without importing again", async () => {
+  const s = server({ moved: { claude: 152 } });
+  show(s);
+  expect(await screen.findByText(/You can add what Claude remembered about you too\./)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Paste it here" }));
+  fireEvent.change(screen.getByRole("textbox", { name: "What Claude remembered about you" }), { target: { value: "Lives in Riyadh" } });
+  fireEvent.click(screen.getByRole("button", { name: "Add to my memory" }));
+  expect(await screen.findByText(/Added to your memory/)).toBeTruthy();
+  expect(s.calls.filter((c) => c.method === "POST").map((c) => [c.path, c.json])).toEqual([["/import-chats/memory", { service: "claude", text: "Lives in Riyadh" }]]);
+});
+
+test("nothing about memory before any chat is here", async () => {
+  show(server({ files: [{ name: "a.zip", size: 9 }] }));
+  await screen.findByText("a.zip");
+  expect(screen.queryByRole("button", { name: "Paste it here" })).toBeNull();
+});

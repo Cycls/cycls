@@ -4,7 +4,8 @@
 each chat in it a chat of theirs here: in the list under its old name and date, opened and gone on with like any other.
 **No model takes part**: it costs no tokens, gives the same result each time, and nothing said in an old chat can steer it.
 
-`cycls.Web().auth(...).import_chats()` turns it on. The button is **More > Import chats**, and a row in Settings > General.
+`cycls.Web().auth(...).import_chats()` turns it on. It is done once, so it stays out of the menus:
+**Settings > General > Import from Claude or ChatGPT**, and a link under an empty chat list, gone with the first chat.
 
 ## Shape
 
@@ -47,7 +48,8 @@ box. **Nothing is added by itself**: memory shapes every answer and may be old, 
 changes it, and presses Add. `POST /import-chats/memory` keeps it as a note of its own, `memory/from-claude` (20,000
 characters at most), with a line in `memory/index` that leads the agent to it; the index keeps the shape it had. Added
 again, it takes the old note's place. It is theirs alone, in that workspace, and Settings > Memory edits or deletes it.
-An export without it, as ChatGPT's always is, leaves a place to paste what the other assistant answers when asked.
+An export without it, as ChatGPT's always is, leaves a place to paste what the other assistant answers when asked; the
+window has the same place later, for one whose chats are already here.
 
 Custom instructions stay a file: they are orders to another product.
 
