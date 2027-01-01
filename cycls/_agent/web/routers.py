@@ -3078,8 +3078,6 @@ def inbox_router(user_dep, volume, base):
     return r
 
 
-# ---- Mount ----
-
 # ---- Chats from Claude or ChatGPT (docs/notes/import-chats.md) ----
 
 def import_chats_router(cycls_app, ws_dep, user_dep):
@@ -3138,6 +3136,8 @@ def import_chats_router(cycls_app, ws_dep, user_dep):
 
     return r
 
+
+# ---- Mount ----
 
 def install_routers(cycls_app, app, required_auth, volume, base):
     mode = getattr(getattr(cycls_app, "config", None), "workspaces", None)

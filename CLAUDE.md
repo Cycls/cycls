@@ -84,6 +84,7 @@ cycls/
     │   └── comments.py     # what people pin on a design — threads kept by the workspace (`.comments`), where a pin is now; docs/notes/design.md "Comments"
     ├── transcribe/         # cycls Transcribe tool + the mic, two engines: ElevenLabs Scribe (elevenlabs.py) and the cycls-transcribe service on Modal GPUs (client.py: Cohere Transcribe Arabic, Whisper); TRANSCRIBE_ENGINE picks the first; usage.py the daily allowance; docs/notes/transcribe.md
     ├── office/             # Cycls Sheets / Cycls Docs: thin client to the cycls-office service (its own repo; Univer engine), org gating (SHEETS_ORGS/DOCS_ORGS), the agent's `sheets` tool (sheets.py: read / edit / create, live replay via sheets_command) and `docs` tool (docs.py); guard.py keeps bash off their files; docs/notes/office.md
+    ├── import_chats/       # chats brought from a Claude or ChatGPT export (Web.import_chats): the upload slot, turns and rows written here; export_reader/ the program that reads the export, with none of the server's environment (docs/notes/import-chats.md)
     ├── paths.py            # a path a tool was given, kept inside the workspace
     ├── tools/              # tool schemas + execution + `Tool` rows: run/step/once/terminal/prompt (docs/notes/tool-rows.md); Design and Video are imported from their packages; ondemand.py swaps a tool's whole form in on first use
     │   └── agent.py        # the `agent` tool: agents a run hands work to, in the background; their reports wake the parent; the developer's own (cycls.Subagent, LLM.subagents) (docs/rfc-subagents.md)
@@ -181,6 +182,7 @@ tests/
 │   ├── activity_test.py         # file records and their faces, the walk after a run, the audit log and its routes, a chat's files
 │   ├── team_chats_test.py       # a team workspace's chats: who sees them, a message to the team alone, moving a chat there, reactions, edits, typing, unread, paging, writes at the same moment, a look that finds nothing new
 │   ├── inbox_test.py            # the inbox: a mention, a reply and @all reach who they name, never the sender, whoever had the chat open, nor twice; push words and picks; a task ended while away; read, seen, a chat opened, the newest 30; Web Push (RFC 8291's example, a browser's push read back, one gone dropped, OneSignal to phones only)
+│   ├── import_chats_test.py     # chats from Claude or ChatGPT: each service's shapes, never twice, a stop halfway, undo, files never written over nor through a link, limits, two at once
 │   ├── routines_test.py         # routines: local time across clock changes, set up only from the card, the clock starting each once, a run as its owner off the chat list, tell, three failures pausing it
 │   ├── events_test.py           # to_ui wire shapes for the typed events
 │   ├── pdf_test.py              # PDF page parsing

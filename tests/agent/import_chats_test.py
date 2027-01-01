@@ -351,6 +351,58 @@ def test_names_cannot_leave_the_folder(tmp_path):
     assert {p.name for p in tmp_path.rglob("*.zip")} <= {"x.zip", "zip"} and all(import_chats.place(app.ws) in p.parents for p in tmp_path.rglob("*.zip"))
 
 
+
+def test_a_link_in_their_folder_takes_nothing_out(tmp_path):
+    app, outside = App(tmp_path / "v"), tmp_path / "outside"
+    (outside / "work").mkdir(parents=True)
+    (outside / "report.html").write_text("theirs", "utf-8")
+    (app.ws.root / "Claude" / "Agent work").mkdir(parents=True)
+    (app.ws.root / "Claude" / "Agent work" / "report.html").symlink_to(outside / "report.html")   # a command of theirs left these
+    (app.ws.root / "Claude" / "Working files").symlink_to(outside / "work")
+    got = app.bring({"conversations.json": [ex.cl_agent(ME)]})
+    assert got["added"] == 1 and (outside / "report.html").read_text("utf-8") == "theirs" and not any((outside / "work").iterdir())
+    assert "Claude/Agent work/report (2).html" in app.files()
+
+
+def test_a_zip_that_claims_too_much_or_holds_zips_in_zips_is_refused(tmp_path, monkeypatch):
+    big = tmp_path / "big.zip"
+    big.write_bytes(ex.zipped({"conversations.json": [_plain()], "a.bin": b"x" * 5000}))
+    monkeypatch.setattr(reader_files, "MAX_UNPACKED", 4000)
+    with pytest.raises(reader_files.Problem) as e: reader_files.members([str(big)], tmp_path / "s")
+    assert e.value.facts == {"code": "too_large", "file": "big.zip"}
+    inner = ex.zipped({"conversations.json": [_plain()]})
+    many = tmp_path / "many.zip"
+    many.write_bytes(ex.zipped({f"part-{i}.zip": inner for i in range(3)}))
+    monkeypatch.setattr(reader_files, "MAX_ZIPS", 2)
+    with pytest.raises(reader_files.Problem) as e: reader_files.members([str(many)], tmp_path / "s")
+    assert e.value.facts["code"] == "nested"
+
+
+def test_a_reader_that_hangs_is_stopped(tmp_path, monkeypatch):
+    app = App(tmp_path)
+    monkeypatch.setattr(import_chats, "_START", "import time; time.sleep(60)")
+    monkeypatch.setattr(import_chats, "STALL", 0.5)
+    monkeypatch.setattr(import_chats, "PULSE", 0.1)
+    got = app.bring(_claude(_plain()))
+    assert got == {"code": "failed", "why": "the reader took too long"} and not import_chats._one.locked()
+
+
+def test_two_at_once_read_the_export_once_and_a_file_sent_meanwhile_waits(tmp_path):
+    app = App(tmp_path)
+    app.send("export-0.zip", _claude(*(_plain(f"Chat {i}") for i in range(6))))
+
+    async def go():
+        async def run(later=False):
+            last = None
+            async for last in import_chats.bring(app.ws):
+                if later and "done" in last: (import_chats.place(app.ws) / "later.zip").write_bytes(b"PK")
+            return last
+        return await asyncio.gather(run(later=True), run())
+    first, second = asyncio.run(go())
+    # the second waited its turn, then read what was there by then: the file sent meanwhile, not the export brought before it
+    assert first["result"]["added"] == 6 and second == {"problem": {"code": "damaged", "file": "later.zip"}}
+    assert [f["name"] for f in app.http.get("/import-chats").json()["files"]] == ["later.zip"]
+
 # ---- Whose it is ----
 
 def test_in_a_team_workspace_only_its_person_sees_them(tmp_path):

@@ -7,7 +7,7 @@ A program of its own reads it (export_reader); this side turns what it says into
 A chat keeps the layout state.py gives every chat. Its row says where it is from (`source`), the date it had there
 (`sourceUpdated`), by which one that went on here is told apart and never written over, and whether its files came along.
 """
-import asyncio, json, mimetypes, os, shutil, sys, time
+import asyncio, json, mimetypes, os, shutil, sys, time, uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -18,7 +18,9 @@ from ..logs import log
 NAMES = {"claude": "Claude", "chatgpt": "ChatGPT"}
 WIDTH = 32                # writes at one moment
 AT_ONCE = 4               # chats being written at one moment
-LINE = 256 << 20          # bytes of one chat as the reader gives it: it stops at 30,000,000 characters
+LINE = 64 << 20           # bytes of one chat as the reader gives it: it stops at 8,000,000 characters
+BIG = 8 << 20             # a chat this large is saved alone, the others' saves done first
+STALL, LONGEST = 600, 3600   # seconds the reader may say nothing, and may take in all, before it is stopped
 KEPT = 48 * 3600          # seconds an upload nobody imported stays
 PULSE = 10                # seconds of silence before a line that keeps the connection open
 
@@ -164,11 +166,15 @@ def place(ws):
 
 
 def waiting(ws):
-    """[(name, bytes)] of the files sent and not imported yet. Looking is also the sweep: old ones go."""
+    """[(name, bytes)] of the files sent and not imported yet. Looking is also the sweep: old ones go, and a run's
+    folder a restart left."""
     out = []
     for p in sorted(place(ws).glob("*")):
-        if p.is_file() and not p.name.endswith(".part"):
-            if time.time() - p.stat().st_mtime > KEPT: p.unlink(missing_ok=True)
+        old = time.time() - p.lstat().st_mtime > KEPT
+        if p.is_dir() and not p.is_symlink():
+            if old: shutil.rmtree(p, True)
+        elif p.is_file() and not p.name.endswith(".part"):
+            if old: p.unlink(missing_ok=True)
             else: out.append((p.name, p.stat().st_size))
     return out
 
@@ -223,22 +229,25 @@ async def bring(ws, files=True, lang="en", user=None):
     """Brings what waits in `place(ws)` into the person's list. Yields `{"done", "of"}` as it goes, then `{"result"}`, or
     `{"problem"}` when nothing could be read. One that stops halfway, at a closed page or a restart, is run again: it goes
     past what is there and does the rest. `files`: the documents and pictures of the chats too, into the workspace's files."""
-    paths = [str(place(ws) / n) for n, _ in await asyncio.to_thread(waiting, ws)]
-    if not paths:
-        yield {"problem": {"code": "nothing"}}
-        return
-    while _one.locked():
-        yield {"waiting": True}
-        try: await asyncio.wait_for(_one.acquire(), PULSE)
-        except asyncio.TimeoutError: continue
-        _one.release()
-        break
-    async with _one:
+    got = asyncio.ensure_future(_one.acquire())
+    try:
+        while not (await asyncio.wait([got], timeout=PULSE))[0]:
+            yield {"waiting": True}
+    except BaseException:   # the page closed while it waited
+        if not got.cancel(): _one.release()
+        raise
+    try:   # what waits is read once it is this one's turn: an import before it may have taken it
+        paths = [str(place(ws) / n) for n, _ in await asyncio.to_thread(waiting, ws)]
+        if not paths:
+            yield {"problem": {"code": "nothing"}}
+            return
         async for event in _bring(ws, paths, files, lang, user): yield event
+    finally:
+        _one.release()
 
 
 async def _bring(ws, paths, files, lang, user):
-    began, scratch = time.monotonic(), place(ws) / "inside"
+    began, scratch = time.monotonic(), place(ws) / f"inside-{uuid.uuid4().hex[:12]}"   # this run's alone
     brought = await _brought(ws)
     job = {"paths": paths, "root": str(ws.root), "scratch": str(scratch), "files": files, "lang": lang,
            "known": {cid: [_stays(m, went), "" if m.get("deletedAt") else m.get("sourceUpdated", ""), bool(m.get("files"))]
@@ -249,6 +258,7 @@ async def _bring(ws, paths, files, lang, user):
         sys.executable, "-I", "-c", _START, str(Path(__file__).parent), env=env, limit=LINE, stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
     store, saving, of, end, problem, told, line = _Store(ws, brought, files, user), set(), 0, None, None, 0.0, None
+    heard = time.monotonic()
     try:
         proc.stdin.write(json.dumps(job).encode())
         await proc.stdin.drain()
@@ -256,15 +266,19 @@ async def _bring(ws, paths, files, lang, user):
         while True:
             line = line or asyncio.ensure_future(proc.stdout.readline())
             await asyncio.wait([line], timeout=PULSE)
+            if not line.done() and (time.monotonic() - heard > STALL or time.monotonic() - began > LONGEST):
+                proc.kill()
+                problem = {"code": "failed", "why": "the reader took too long"}
+                break
             if line.done():
-                raw, line = line.result(), None
+                raw, line, heard = line.result(), None, time.monotonic()
                 if not raw: break
                 said = await asyncio.to_thread(json.loads, raw)
                 of, end, problem = said.get("of", of), said.get("end", end), said.get("problem", problem)
                 if "left" in said: store.became(said["left"])
                 if "skipped" in said: store.skip(said["skipped"])
                 if "chat" in said:
-                    if len(saving) >= AT_ONCE:
+                    while saving and (len(saving) >= AT_ONCE or len(raw) > BIG):
                         ended, saving = await asyncio.wait(saving, return_when=asyncio.FIRST_COMPLETED)
                         for t in ended: t.result()
                     saving.add(asyncio.ensure_future(store.take(said["chat"])))
@@ -290,6 +304,6 @@ async def _bring(ws, paths, files, lang, user):
               **({"skipped_chats": store.skipped[:20]} if store.skipped else {})}
     log("import_chats", user=user, ok=True, seconds=round(time.monotonic() - began), files=files,
         **{k: v for k, v in result.items() if isinstance(v, int) and k != "files"}, saved_files=end.get("files", 0))
-    if not store.skipped:   # what could not be saved can be tried again
-        await asyncio.to_thread(shutil.rmtree, place(ws), True)
+    if not store.skipped:   # what could not be saved can be tried again; a file sent meanwhile waits for the next
+        for p in paths: Path(p).unlink(missing_ok=True)
     yield {"result": result}

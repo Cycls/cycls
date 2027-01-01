@@ -35,7 +35,7 @@ async function steps(res: Response, onStep: (s: Step) => void): Promise<Step | n
   }
 }
 
-const PROBLEMS = { nothing: "importNoFiles", damaged: "importDamaged", password: "importPassword", nested: "importNested", only_a_list: "importOnlyList",
+const PROBLEMS = { nothing: "importNoFiles", damaged: "importDamaged", password: "importPassword", nested: "importNested", too_large: "importTooLarge", only_a_list: "importOnlyList",
                    no_chats: "importNoChats", company: "importCompany", lost: "importLost", failed: "importFailed" } as const;
 
 const size = (bytes: number) => bytes < 1 << 20 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1 << 20)).toFixed(1)} MB`;

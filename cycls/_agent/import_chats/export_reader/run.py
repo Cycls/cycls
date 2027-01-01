@@ -19,7 +19,7 @@ from .model import Paper, clean, file_name, title_of
 MEMORY = 600 << 20
 INLINE = 20_000             # characters of a sent file's text its message carries; a longer one is a file of its own
 TEXT_MAX = 400_000          # characters of one message
-CHAT_MAX = 30_000_000       # characters of one chat, everything in it
+CHAT_MAX = 8_000_000        # characters of one chat, everything in it: the server holds a few at once
 COPY_MAX, COPIES = 200 << 20, 4 << 30   # one file, and all of them: a zip can claim any size
 NAMES = {"claude": "Claude", "chatgpt": "ChatGPT"}
 PLAIN = {"md", "txt", "csv", "tsv", "json", "html", "htm", "css", "js", "jsx", "ts", "tsx", "py", "sql", "xml", "yaml", "yml", "svg", "mmd", "sh"}
@@ -36,10 +36,19 @@ def say(**row):
     sys.stdout.buffer.flush()
 
 
+def _new(path):
+    """A file made here, never one there already nor through a link."""
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644), "wb")
+
+
 class Folder:
-    """Where the files go. One already there is never written over: the same bytes are the same file, others get a new name."""
+    """Where the files go. One already there is never written over: the same bytes are the same file, others get a new name.
+    Nothing goes through a link or out of `root`: the person's own commands can leave a link in their folder."""
     def __init__(self, root):
-        self.root, self.count, self.bytes, self.left = Path(root), 0, 0, 0
+        self.root, self.count, self.bytes, self.left = Path(root).resolve(), 0, 0, 0
+
+    def _inside(self, folder):
+        if folder.resolve() != folder or not folder.is_relative_to(self.root): raise OSError("a link on the way")
 
     def _place(self, folder, name, same):
         stem, dot, ext = name.rpartition(".")
@@ -47,16 +56,24 @@ class Folder:
         for n in range(1, 1000):
             rel = f"{folder}/{name if n == 1 else f'{stem} ({n}){dot}{ext}'}"
             path = self.root / rel
-            if not path.exists():
+            self._inside(path.parent)
+            if not os.path.lexists(path):
                 path.parent.mkdir(parents=True, exist_ok=True)
+                self._inside(path.parent)   # and once made: a link put there meanwhile
                 return rel, path, False
-            if path.is_file() and same(path): return rel, path, True
+            if not path.is_symlink() and path.is_file() and same(path): return rel, path, True
         raise OSError("too many files of one name")
 
     def write(self, folder, name, text):
+        """Its path, or "" when it can't be written there."""
         data = text.encode("utf-8", "replace")
-        rel, path, there = self._place(folder, name, lambda p: p.stat().st_size == len(data) and p.read_bytes() == data)
-        if not there: path.write_bytes(data)
+        try:
+            rel, path, there = self._place(folder, name, lambda p: p.stat().st_size == len(data) and p.read_bytes() == data)
+            if not there:
+                with _new(path) as f: f.write(data)
+        except OSError:
+            self.left += 1
+            return ""
         self.count += 1
         return rel
 
@@ -77,7 +94,7 @@ class Folder:
             if not there:
                 part = path.with_name(f".{path.name}.part")
                 try:
-                    with member.open() as src, open(part, "wb") as dst:
+                    with member.open() as src, _new(part) as dst:
                         room = COPY_MAX
                         while chunk := src.read(files.CHUNK):
                             room -= len(chunk)
@@ -206,15 +223,14 @@ class Reader:
 
     def sent(self, p, folder):
         name, path = self.bring(p, folder)
-        if not path and self.with_files and len(p.text) > INLINE:
-            path = self.folder.write(folder, self.text_file(p), p.text)
+        if not path and self.with_files and len(p.text) > INLINE and (path := self.folder.write(folder, self.text_file(p), p.text)):
             return {"name": path.rsplit("/", 1)[-1], "path": path, "text": ""}
         return {"name": name, "path": path, "text": "" if path else p.text[:TEXT_MAX]}
 
     def made(self, p, folder, made, text):
         """A document the assistant made: a file with its card, or its words in the message when files stay out."""
-        if p.text and self.with_files:
-            made.append(self.folder.write(folder, self.text_file(p), p.text))
+        if p.text and self.with_files and (path := self.folder.write(folder, self.text_file(p), p.text)):
+            made.append(path)
         elif p.text:
             fence = "" if self.text_file(p).endswith((".md", ".txt")) else "`" * max(3, 1 + max(map(len, re.findall("`+", p.text)), default=0))
             text = f"{text}\n\n**{p.name}**\n\n{fence}\n{p.text[:TEXT_MAX]}\n{fence}".strip()

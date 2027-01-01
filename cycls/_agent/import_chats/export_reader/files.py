@@ -14,6 +14,8 @@ CHUNK = 1 << 20
 MAX_ITEM = 80 << 20       # one chat, as JSON; a larger one is skipped and named
 MAX_SMALL = 24 << 20      # a JSON file that is read whole (projects, memory, the lists)
 MAX_NESTED = 600 << 20    # a zip inside a zip
+MAX_ZIPS = 20             # zips inside zips, in all
+MAX_UNPACKED = 8 << 30    # every file of the export as its zips say they unpack, and no zip unpacks more than it says
 MAX_DEPTH = 3
 DAMAGED = (zipfile.BadZipFile, zlib.error, EOFError, OSError)
 
@@ -69,19 +71,19 @@ class Member:
 
 def members(paths, scratch):
     """(every file inside `paths`, the names of the zips). Problem when one can't be read."""
-    found, zips = [], []
+    found, zips, room = [], [], {"zips": MAX_ZIPS, "bytes": MAX_UNPACKED}
     for p in map(Path, paths):
         with open(p, "rb") as f:
             head = f.read(4)
         ext = p.suffix.lower().lstrip(".")
         if ext == "zip" or (head[:2] == b"PK" and ext not in DOCUMENTS):   # a Word file is a zip too
-            _zip(p, p.name, p.name, found, zips, scratch, 1)
+            _zip(p, p.name, p.name, found, zips, scratch, 1, room)
         else:
             found.append(Member(p.name, p.name, p.stat().st_size, lambda p=p: open(p, "rb")))
     return found, zips
 
 
-def _zip(path, name, top, found, zips, scratch, depth):
+def _zip(path, name, top, found, zips, scratch, depth, room):
     zips.append(name)
     try:
         z = zipfile.ZipFile(path)
@@ -94,10 +96,14 @@ def _zip(path, name, top, found, zips, scratch, depth):
             continue
         if info.flag_bits & 1:
             raise Problem("password", top)
+        room["bytes"] -= info.file_size
+        if room["bytes"] < 0:   # a zip that claims more than any export: reading it is all the work
+            raise Problem("too_large", top)
         if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
             raise Problem("damaged", top)
         if base.lower().endswith(".zip"):
-            if depth >= MAX_DEPTH or info.file_size > MAX_NESTED:
+            room["zips"] -= 1
+            if depth >= MAX_DEPTH or info.file_size > MAX_NESTED or room["zips"] < 0:
                 raise Problem("nested", top, inside=base)
             # copied out once: reading it needs to jump around in it
             out = scratch / f"{hashlib.sha1(f'{top}|{inner}|{depth}'.encode('utf-8', 'replace')).hexdigest()[:16]}.zip"
@@ -107,7 +113,7 @@ def _zip(path, name, top, found, zips, scratch, depth):
                     shutil.copyfileobj(src, dst, CHUNK)
             except DAMAGED:
                 raise Problem("damaged", top)
-            _zip(out, base, top, found, zips, scratch, depth + 1)
+            _zip(out, base, top, found, zips, scratch, depth + 1, room)
             continue
         found.append(Member(top, inner, info.file_size, lambda z=z, info=info: z.open(info)))
 

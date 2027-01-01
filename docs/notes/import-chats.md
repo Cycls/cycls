@@ -11,12 +11,18 @@ each chat in it a chat of theirs here: in the list under its old name and date, 
 
 1. The window sends each file to `PUT /import-chats/{name}`. It waits in `.import/{person}/`, a managed slot
    (`paths.MANAGED`): no tool, no bash command, no `/files` request and no teammate reaches it. It goes when the import
-   ends, or after 48 hours.
+   ends, or after 48 hours. An import waiting for another reads what is there once its turn comes.
 2. `POST /import-chats` starts the reader and answers with a JSON line a step: `{"done", "of"}`, then `{"result"}` or
    `{"problem": {"code"}}`. The client puts the codes in words (`import-chats.tsx`).
 3. **The reader** (`import_chats/export_reader`) is a program of its own: standard library only, 600 MB of memory at
    most (`RLIMIT_AS`), a lower priority than the server's, none of its environment but `PATH` and the like, one at a
    time in a container. It streams a zip's members and gives a chat a line, so a 1 GB export is never in memory whole.
+   It runs as the server's own user, on its disk and network: what keeps it apart is its environment and its limits.
+   An export that says it unpacks past 8 GB, or holds more than 20 zips inside zips, is refused before any reading; a
+   reader silent 10 minutes, or running an hour, is stopped. It writes only new files, never through a link, and never
+   outside the workspace: the person's own commands can leave a link in their folder. The zips inside a zip are copied
+   to a folder of that run alone, on the workspace's disk, not the container's, which is memory.
+   The files an import read go when it ends; one sent while it ran waits for the next.
 4. **The server** (`import_chats/__init__.py`) turns each into turns and writes them: turns first, the index row last. A
    chat stopped halfway is in no list, and the next import does it over.
 
