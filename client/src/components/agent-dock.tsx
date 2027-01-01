@@ -9,9 +9,10 @@ import type { PassAgent } from "./chat";
 const TILE = 44, SLOT = 56;
 
 // The agents, a dock at the screen's far edge (the side panel's opposite): a slim handle there, the dock on hover or a
-// click (or the welcome's agent name), over the page until the pointer leaves it, a click elsewhere or Escape
-export function AgentDock({ agents, current, open, onOpen, onClose }: {
-  agents: PassAgent[]; current: string; open: boolean; onOpen: () => void; onClose: () => void;
+// click (or the welcome's agent name), over the page until the pointer leaves it, a click elsewhere or Escape. `peek`: it
+// slides out and back on its own, nothing held behind it, to say where another agent is; a pointer on it keeps it open
+export function AgentDock({ agents, current, open, peek, onOpen, onClose }: {
+  agents: PassAgent[]; current: string; open: boolean; peek?: boolean; onOpen: () => void; onClose: () => void;
 }) {
   const ar = getLang() === "ar";
   const left = ar;   // the far side, mirrored by the language
@@ -28,11 +29,11 @@ export function AgentDock({ agents, current, open, onOpen, onClose }: {
       </button>
       {open && <div className="fixed inset-0 z-40" onClick={onClose} />}
       <AnimatePresence>
-        {open && (
+        {(open || peek) && (
           <motion.div key="dock"
                       initial={{ opacity: 0, x: left ? -16 : 16 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: left ? -16 : 16 }}
                       transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-                      onMouseEnter={() => clearTimeout(leave.current)} onMouseLeave={() => { leave.current = setTimeout(onClose, 260); }}
+                      onMouseEnter={() => { clearTimeout(leave.current); if (!open) onOpen(); }} onMouseLeave={() => { leave.current = setTimeout(onClose, 260); }}
                       className={cn("fixed top-1/2 z-50 -translate-y-1/2", left ? "left-0 ps-2" : "right-0 pe-2")}>
             {/* its hover reaches the screen's edge, where the handle is: a pointer resting there keeps it open */}
             <div className="rounded-[22px] border border-border bg-card p-1.5">
@@ -93,7 +94,8 @@ function Tiles({ agents, current, left, ar, onPick }: { agents: PassAgent[]; cur
 }
 
 // The agents on the welcome, dealt like a hand of cards as the plans window deals them: the one in use in the middle,
-// upright and larger, the others tilted beside it; a hover lifts one and says who it is and what it does, a click opens it
+// upright and larger, the others tilted beside it and faded, so the one in use stands out; a hover lifts one, in its colour,
+// and says who it is and what it does, a click opens it
 export function AgentHand({ agents, current }: { agents: PassAgent[]; current: string }) {
   const ar = getLang() === "ar";
   const [dealt, setDealt] = useState(false);
@@ -117,7 +119,8 @@ export function AgentHand({ agents, current }: { agents: PassAgent[]; current: s
                onMouseEnter={() => setNamed(a.slug)}>
             <a href={on ? undefined : href} aria-label={title} aria-current={on || undefined}
                onClick={() => { if (!on) track("explore_agent_clicked", { agent_slug: a.slug, agent_title: a.title, agent_link: href, source: "welcome" }); }}
-               className={cn("block overflow-hidden ring-2 ring-background transition-transform duration-200", on ? "size-14 rounded-[16px]" : "size-11 cursor-pointer rounded-[13px]")}
+               className={cn("relative block overflow-hidden ring-2 ring-background transition-[transform,filter,opacity] duration-200", on ? "size-14 rounded-[16px]" : "size-11 cursor-pointer rounded-[13px]",
+                             !on && !up && "opacity-[.42] saturate-[.6]")}
                style={{ transform: up ? "translateY(-6px) rotate(0deg)" : dealt && !on ? `rotate(${d * 9 * flip}deg)` : undefined }}>
               {a.icon_svg?.startsWith("<") ? <span className="block size-full [&>svg]:size-full" dangerouslySetInnerHTML={{ __html: a.icon_svg }} />
                 : a.icon_svg ? <img src={a.icon_svg} alt="" className="size-full object-cover" />

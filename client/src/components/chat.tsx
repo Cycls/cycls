@@ -557,6 +557,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   }, [messages]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSubmitRef = useRef<(overrideText?: string, origin?: string, extra?: SendExtra) => void>(() => {});
+  const peekDock = useRef(() => {});
   // The connect card in the agent's message: Connect signs in; once a connector its last message waits on is linked,
   // the agent carries on by itself; Not now tells it to go on without.
   const labelOf = (name: string) => connectorLabel(connectors?.find((c) => c.name === name) ?? { name });
@@ -844,6 +845,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
       holdSend(text, origin, extra);
       return;
     }
+    peekDock.current();
     const sendAttachments = attachments.length > 0 ? [...attachments] : undefined;
     const mentioned = pillsRef.current.filter((p) => text.includes(`@${connectorLabel(p)}`)).map((p) => p.name);
     if (mentioned.length) { extra = { ...extra, connectors: mentioned }; setPills([]); }
@@ -1053,6 +1055,14 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   }, [pricingFor, config, exploreAgents.length, loadExplore]);
 
   const [dockOpen, setDockOpen] = useState(false);
+  // The first message of a visit sends the agents' dock out and back: another agent is a click away, there
+  const [dockPeek, setDockPeek] = useState(false);
+  peekDock.current = () => {
+    if (!isDesktop || !account || exploreAgents.length < 2 || sessionStorage.getItem("cycls_dock_peek")) return;
+    sessionStorage.setItem("cycls_dock_peek", "1");
+    setTimeout(() => setDockPeek(true), 700);
+    setTimeout(() => setDockPeek(false), 2600);
+  };
   useEffect(() => { if (account && !exploreAgents.length) loadExplore().then(setExploreAgents).catch(() => {}); }, [account?.user.id]);   // eslint-disable-line react-hooks/exhaustive-deps
   const ownMark = meta?.logo || exploreAgents.find((a) => a.slug === name)?.icon_svg;
   const agentMark = ownMark ? (ownMark.startsWith("<") ? <span dangerouslySetInnerHTML={{ __html: ownMark }} /> : <img src={ownMark} alt="" className="object-cover" />) : undefined;
@@ -1711,7 +1721,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
         <div dir={uiDir()}><Places items={moreItems.map((p) => p && { ...p, onClick: (e) => { setMoreAt(null); p.onClick(e); } })} /></div>
       </Popover>
       {isDesktop && account && exploreAgents.length > 1 && (
-        <AgentDock agents={exploreAgents} current={name || ""} open={dockOpen} onOpen={() => setDockOpen(true)} onClose={() => setDockOpen(false)} />
+        <AgentDock agents={exploreAgents} current={name || ""} open={dockOpen} peek={dockPeek} onOpen={() => setDockOpen(true)} onClose={() => setDockOpen(false)} />
       )}
       {connectorsOpen && (
         <ConnectorsDialog
@@ -2240,7 +2250,12 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
             <ChatsPanel chats={account ? chats : undefined} places={<Places items={places} />} {...chatList}
                         onImport={offersImport ? () => setImporting(true) : undefined}
                         onLoad={(id) => { leavePage(); onLoadChat?.(id); if (!isDesktop) setFilesOpen(false); }} />
-            {inPanel && avatar && <div dir={uiDir()} className="shrink-0 border-t border-border/60 p-2">{avatarAt("row")}</div>}
+            {inPanel && avatar && (   // the account, and beside it light or dark and the language at a click
+              <div dir={uiDir()} className="flex shrink-0 items-center gap-0.5 border-t border-border/60 p-2">
+                <div className="min-w-0 flex-1">{avatarAt("row")}</div>
+                <QuickToggles />
+              </div>
+            )}
           </motion.div>
           {isDesktop && !filesOpen && (
             <div className={cn("absolute top-0 flex h-13.5 items-center", isAr ? "right-[15px]" : "left-[15px]")}
@@ -2283,6 +2298,24 @@ function formatShortDate(iso: string) {
 }
 
 const TITLES = { files: "files", apps: "apps", routines: "routines", team: "teamChats", shared: "sharedLinks", trash: "trash" } as const;
+
+// The panel foot's light/dark and language, a click each (the avatar's menu has both too)
+function QuickToggles() {
+  const [dark, setDark] = useState(() => document.body.classList.contains("dark"));
+  const ar = getLang() === "ar", btn = "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground";
+  return (
+    <>
+      <button onClick={() => { toggleDark("panel"); setDark(document.body.classList.contains("dark")); }} className={btn}
+              aria-label={t(dark ? "lightMode" : "darkMode")} title={t(dark ? "lightMode" : "darkMode")}>
+        <Icon name={dark ? "sun" : "moon"} className="size-4" />
+      </button>
+      <button onClick={() => { const next = ar ? "en" : "ar"; setLang(next); track("language_changed", { to: next, source: "panel" }); }} className={btn}
+              aria-label={ar ? "English" : "العربية"} title={ar ? "English" : "العربية"}>
+        <span className="text-[13px] font-medium">{ar ? "En" : "ع"}</span>
+      </button>
+    </>
+  );
+}
 
 type Place = { id: string; icon: IconName; label: string; onClick: (e: React.MouseEvent<HTMLButtonElement>) => void; active?: boolean; count?: number; badge?: number; primary?: boolean; kbd?: string; tint?: string };
 
