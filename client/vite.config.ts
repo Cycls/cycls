@@ -10,7 +10,7 @@ const stampSources = {
 };
 
 const backend = process.env.CYCLS_BACKEND || "http://localhost:8080";
-const apis = ["/config", "/explore", "/chat", "/chats", "/sessions", "/files", "/shared-assets", "/transcribe", "/workspaces", "/connectors"];
+const apis = ["/config", "/explore", "/chat", "/chats", "/import-chats", "/sessions", "/files", "/shared-assets", "/transcribe", "/workspaces", "/connectors"];
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), stampSources],

@@ -16,11 +16,12 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from cycls._app.db import DB, Conflict, Workspace, workspace
 from cycls._agent import catalog, connectors as oauth, credentials, spill, state, trash
 from cycls._agent.web import office
-from cycls._agent import activity, inbox, routines
+from cycls._agent import activity, import_chats, inbox, routines
 from cycls._agent.design import refresh as design_refresh
 from cycls._agent.logs import log
 from cycls._agent.tools import tool_step, detailed, excerpt, pdf, skills
 from cycls._agent.connectors import approval_key
+from cycls._agent.paths import _safe_filename
 from cycls._agent.web.shared import _NO_CACHE, _free_rel, _safe_path, person, resolve_path
 from cycls._agent.web.design_routes import _DESIGN_AS, _design_doc, _design_export, _design_response, design_router
 from cycls._agent.web.video_routes import _VIDEO_HTML_LIMIT, _composition, _versioned, _video_response, video_router
@@ -314,6 +315,7 @@ def chats_router(ws_dep):
                     "updatedAt": data.get("updatedAt", ""),
                     "favoritedAt": state.pairs(data.get("favoritedBy")).get(me, "") if team else data.get("favoritedAt", ""),
                     "cost": data.get("cost", "0"),
+                    **({"source": data["source"]} if data.get("source") else {}),   # the assistant it was brought from
                     "run": state.run_status(runs.get(cid)),
                     "unread": bool(asked and row.get("unseen")) or (team and data.get("updatedAt", "") > read.get(cid, "")),
                     "waiting": bool(asked and row.get("waiting")),
@@ -895,9 +897,37 @@ async def _admin(cycls_app, user, ws, volume, base):
     return (await state.resolve_role(user, ws.ws, orgdb)) in ("owner", "admin")
 
 
+def _max_bytes(cycls_app):
+    return (getattr(getattr(cycls_app, "config", None), "max_upload", None) or DEFAULT_MAX_UPLOAD_MB) * 1024 * 1024
+
+
+def _fits(request, max_bytes):
+    """A body that says it is too large is refused before any of it is read."""
+    if int(request.headers.get("content-length") or 0) > max_bytes:
+        raise HTTPException(413, f"File exceeds the {max_bytes // (1024 * 1024)} MB limit")
+
+
+async def _spool(source, folder, max_bytes):
+    """A body as a file in `folder`, for the caller to put in place. Its name is unique, and out of the way: a shared
+    one lets two writers interleave into a torn file."""
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp, size = folder / f"{uuid.uuid4().hex}.part", 0
+    try:
+        with open(tmp, "wb") as out:
+            async for chunk in source:
+                size += len(chunk)
+                if size > max_bytes:
+                    raise HTTPException(413, f"File exceeds the {max_bytes // (1024 * 1024)} MB limit")
+                out.write(chunk)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return tmp
+
+
 def files_router(cycls_app, ws_dep, user_dep, volume, base):
     r = APIRouter()
-    max_bytes = (getattr(getattr(cycls_app, "config", None), "max_upload", None) or DEFAULT_MAX_UPLOAD_MB) * 1024 * 1024
+    max_bytes = _max_bytes(cycls_app)
 
     def _dir_mtime(path):
         """gcsfuse synthesizes directory mtimes (≈ its cache-refresh clock, so
@@ -1045,9 +1075,7 @@ def files_router(cycls_app, ws_dep, user_dep, volume, base):
         file_path = _safe_path(ws.root, path)
         existed = file_path.exists()
         design_file = _versioned(file_path.name) and not dedupe
-        limit_msg = f"File exceeds the {max_bytes // (1024 * 1024)} MB limit"
-        if int(request.headers.get("content-length") or 0) > max_bytes:
-            raise HTTPException(413, limit_msg)
+        _fits(request, max_bytes)
         if request.headers.get("content-type", "").startswith("multipart/form-data"):
             form = await request.form()
             up = form.get("file")
@@ -1060,23 +1088,9 @@ def files_router(cycls_app, ws_dep, user_dep, volume, base):
         else:
             source = request.stream()
         file_path.parent.mkdir(parents=True, exist_ok=True)
-        # unique, and out of the way: a shared name lets two writers interleave into a torn file
-        scratch = Path(ws.root) / ".tmp"
-        scratch.mkdir(parents=True, exist_ok=True)
-        tmp = scratch / f"{uuid.uuid4().hex}.part"
-        size = 0
-        try:
-            with open(tmp, "wb") as out:
-                async for chunk in source:
-                    size += len(chunk)
-                    if size > max_bytes:
-                        raise HTTPException(413, limit_msg)
-                    out.write(chunk)
-            if not design_file:
-                tmp.replace(file_path)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+        tmp = await _spool(source, Path(ws.root) / ".tmp", max_bytes)
+        if not design_file:
+            tmp.replace(file_path)
         rel = file_path.relative_to(Path(ws.root).resolve()).as_posix()
         reply = {"ok": True, "path": rel}
         if design_file:
@@ -3066,6 +3080,65 @@ def inbox_router(user_dep, volume, base):
 
 # ---- Mount ----
 
+# ---- Chats from Claude or ChatGPT (docs/notes/import-chats.md) ----
+
+def import_chats_router(cycls_app, ws_dep, user_dep):
+    """A person's export, sent file by file and then brought in. What is sent is theirs alone, in a team workspace too."""
+    r, max_bytes = APIRouter(), _max_bytes(cycls_app)
+
+    def _file(ws, name):
+        name = _safe_filename(unicodedata.normalize("NFC", name))
+        if not name.lower().endswith((".zip", ".json")):
+            raise HTTPException(status_code=400, detail="An export is a .zip or a .json file")
+        return import_chats.place(ws) / name
+
+    @r.get("/import-chats")
+    async def look(ws: Workspace = ws_dep):
+        """What was sent and not brought in yet, and how many chats of each service are here."""
+        files, moved, known = await asyncio.gather(asyncio.to_thread(import_chats.waiting, ws), import_chats.moved(ws), import_chats.remembered(ws))
+        return {"files": [{"name": n, "size": s} for n, s in files], "moved": moved, "remembered": known}
+
+    @r.post("/import-chats/memory")
+    async def remember(request: Request, ws: Workspace = ws_dep, user: Any = user_dep):
+        """What the other assistant remembered, read by the person and added to their own memory here."""
+        body = await request.json()
+        service, text = body.get("service"), str(body.get("text") or "").strip()
+        if service not in import_chats.NAMES or not text or len(text) > import_chats.REMEMBERED:
+            raise HTTPException(status_code=400, detail=f"A service and up to {import_chats.REMEMBERED} characters")
+        await import_chats.remember(ws, service, text)
+        log("import_chats_memory", user=user, service=service, chars=len(text))
+        return {"ok": True, "off": (await state.settings_db(ws).get("tools", {})).get("database") == "never"}
+
+    @r.put("/import-chats/{name}")
+    async def send(name: str, request: Request, ws: Workspace = ws_dep):
+        path = _file(ws, name)
+        _fits(request, max_bytes)
+        (await _spool(request.stream(), path.parent, max_bytes)).replace(path)
+        return {"ok": True, "name": path.name}
+
+    @r.delete("/import-chats/{name}")
+    async def drop(name: str, ws: Workspace = ws_dep):
+        await asyncio.to_thread(_file(ws, name).unlink, True)
+        return {"ok": True}
+
+    @r.post("/import-chats")
+    async def bring(request: Request, ws: Workspace = ws_dep, user: Any = user_dep):
+        """Brings them in, a JSON line for each step (import_chats.bring). Called again after a break, it goes on."""
+        body = await request.json()
+
+        async def lines():
+            async for event in import_chats.bring(ws, bool(body.get("files", True)), str(body.get("lang") or "en"), user):
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+            _catalog_drop(ws.root)
+        return StreamingResponse(lines(), media_type="application/x-ndjson", headers=_NO_CACHE)
+
+    @r.delete("/import-chats")
+    async def undo(ws: Workspace = ws_dep):
+        return await import_chats.undo(ws)
+
+    return r
+
+
 def install_routers(cycls_app, app, required_auth, volume, base):
     mode = getattr(getattr(cycls_app, "config", None), "workspaces", None)
 
@@ -3086,6 +3159,8 @@ def install_routers(cycls_app, app, required_auth, volume, base):
     app.include_router(inbox_router(required_auth, volume, base))
     if getattr(getattr(cycls_app, "config", None), "routines", None) is not None:
         app.include_router(routines_router(ws_dep))
+    if getattr(getattr(cycls_app, "config", None), "import_chats", False):
+        app.include_router(import_chats_router(cycls_app, ws_dep, required_auth))
     if mode:
         app.include_router(workspaces_router(cycls_app, required_auth, volume, base))
     if getattr(cycls_app, "connectors", None):

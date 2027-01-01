@@ -93,6 +93,7 @@ class Web:
         self._analytics: Optional[list] = None
         self._notifications: Optional[list] = None
         self._routines: Optional[list] = None
+        self._import_chats: bool = False
         self._on_run = None
         self._suggestions: bool = False
         self._affiliate: Optional[str] = None
@@ -395,6 +396,12 @@ class Web:
             raise ValueError(f"voice {model!r}: give base_url, the service's OpenAI-compatible root")
         return self._copy(_voice={"model": model, "base_url": base_url, "api_key": api_key,
                                   "headers": dict(headers) if headers else None})
+
+    def import_chats(self):
+        """A button that brings a person's chats from Claude or ChatGPT (docs/notes/import-chats.md): they upload the
+        export they downloaded there, and each chat is in their list under its old name and date. No model takes part.
+        Off by default. Requires `auth(...)`: the chats are kept for one person."""
+        return self._copy(_import_chats=True)
 
     def workspaces(self, create: str = "member"):
         """Enable multi-workspace mode (docs/workspaces.md): every user gets a

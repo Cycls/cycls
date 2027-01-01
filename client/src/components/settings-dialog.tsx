@@ -49,13 +49,14 @@ const dateLocale = () => (getLang() === "ar" ? "ar" : "en");
 const fmtDate = (d: string | Date) => new Date(d).toLocaleDateString(dateLocale(), { month: "short", day: "numeric", year: "numeric" });
 const fmtDateTime = (d: string | Date) => new Date(d).toLocaleString(dateLocale(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-export function SettingsDialog({ account, plans, workspace, onClose, onOpenConnectors, onOpenSkills }: {
+export function SettingsDialog({ account, plans, workspace, onClose, onOpenConnectors, onOpenSkills, onImportChats }: {
   account: AccountInfo;
   plans?: AppConfig["plans"];   // Web.plans, for the plans Billing offers
   workspace?: string | null;   // open on this workspace's page
   onClose: () => void;
   onOpenConnectors?: () => void;
   onOpenSkills?: () => void;
+  onImportChats?: () => void;
 }) {
   const [tab, setTab] = useState<Tab>(workspace ? "workspaces" : "account");
   useEffect(() => { if (workspace) setTab("workspaces"); }, [workspace]);
@@ -129,7 +130,7 @@ export function SettingsDialog({ account, plans, workspace, onClose, onOpenConne
 
           <div className="min-w-0 flex-1 overflow-y-auto px-5 py-5 sm:px-8">
             <h2 className="font-display mb-4 hidden text-lg font-semibold text-foreground sm:block">{t(tab)}</h2>
-            {tab === "general" && <GeneralTab onOpenConnectors={onOpenConnectors} onOpenSkills={onOpenSkills} />}
+            {tab === "general" && <GeneralTab onOpenConnectors={onOpenConnectors} onOpenSkills={onOpenSkills} onImportChats={onImportChats} />}
             {tab === "notifications" && <NotificationsTab />}
             {tab === "sharedLinks" && <SharedLinksTab org={account.activeOrg?.name} />}
             {tab === "account" && <AccountTab account={account} />}
@@ -628,7 +629,7 @@ function MemorySection() {
   );
 }
 
-function GeneralTab({ onOpenConnectors, onOpenSkills }: { onOpenConnectors?: () => void; onOpenSkills?: () => void }) {
+function GeneralTab({ onOpenConnectors, onOpenSkills, onImportChats }: { onOpenConnectors?: () => void; onOpenSkills?: () => void; onImportChats?: () => void }) {
   const [mode, setMode] = useState<ThemeMode>(getThemeMode());
   const [followUps, setFollowUps] = useState(followUpsEnabled);
   const [askOn, setAskOn] = useState(askEnabled);
@@ -655,6 +656,9 @@ function GeneralTab({ onOpenConnectors, onOpenSkills }: { onOpenConnectors?: () 
       )}
       {onOpenSkills && (
         <Row label={t("skills")} sub={t("skillsSub")} control={<Icon name="chevron-right" className="size-4 rtl:rotate-180" />} onClick={onOpenSkills} />
+      )}
+      {onImportChats && (
+        <Row label={t("importRow")} sub={t("importRowSub")} control={<Icon name="chevron-right" className="size-4 rtl:rotate-180" />} onClick={onImportChats} />
       )}
       <Row
         label={t("appearance")}

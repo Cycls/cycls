@@ -35,6 +35,7 @@ import { ShareDialog, type ShareLink, type ShareLinks } from "./share-dialog";
 import { PricingCards } from "./pricing-cards";
 import { UserMenu, type UserInfo, type PlanInfo } from "./user-menu";
 import { SettingsDialog } from "./settings-dialog";
+import { ImportChatsDialog, SERVICES } from "./import-chats";
 import { WorkspaceMenu, type People, type WorkspacesMenu } from "./workspace-switcher";
 import { isTeamChat, type Attachment, type ChatApi, type Message, type AppConfig, type SendExtra, type Part, type Connection, type Quote } from "../hooks/use-chat";
 import { UpgradeContext, UsageLine, nearLimit, usedUp, firstTime, useLimitOpensPlans } from "./usage";
@@ -172,7 +173,8 @@ const TOGGLE = "text-foreground hover:bg-transparent [&>svg]:size-4.5 ltr:[&>svg
 const CANVAS_TOGGLE = "text-foreground hover:bg-transparent [&>svg]:size-4.5 rtl:[&>svg]:-scale-x-100";   // its pane on the other side: the icon mirrored   // the side panel's toggle: the icon alone, no fill, no glow
 
 type ChatRow = { id: string; title: string; updatedAt: string; favoritedAt?: string; run?: string | null; team?: boolean; unread?: boolean; mention?: boolean;
-                 waiting?: boolean };   // a card in it waits on you: an approval, a question
+                 waiting?: boolean;   // a card in it waits on you: an approval, a question
+                 source?: string };   // the assistant it was held in, before it was brought here
 // Switching workspace remounts Chat: each one keeps what it showed — the open chat, the canvas tabs, the chat list, its
 // people — and shows it again at once when it's back, while the fresh copy loads.
 const kept = new Map<string, { chat: string | null; tabs: CanvasFile[]; active: string | null; hidden: boolean; chats: ChatRow[]; members: People["members"] }>();
@@ -475,6 +477,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   const [searchOpen, setSearchOpen] = useState(false);
   // Survives the ChatApp remount on org/workspace switch (App keys by org), so
   // changing context inside the settings dialog doesn't close it.
+  const [importing, setImporting] = useState(false);   // chats from Claude or ChatGPT
   const [settingsOpen, _setSettingsOpen] = useState(() => sessionStorage.getItem("cycls_settings") === "1");
   // A workspace is managed in Settings: the navbar's members button opens it there, on that workspace.
   const [settingsWs, setSettingsWs] = useState<string | null>(null);
@@ -1415,6 +1418,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
   const onPage = (p: Page) => page === p;
   // What More holds: the team's chats as a view of their own (what waits on you there counted on More too), connectors,
   // the agent's instructions, shared links, the trash
+  const offersImport = !!(config?.import_chats && account);
   const teamWaiting = has.team ? chats.filter((c) => c.team && (c.unread || c.mention)).length : 0;
   const moreItems: (Place | false)[] = [
     has.team && { id: "team", icon: "users", label: t("teamChats"), badge: teamWaiting, onClick: () => openPage("team"), active: onPage("team") },
@@ -1703,7 +1707,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
     <div className="h-dvh flex overflow-hidden">
       {/* More, a menu beside the panel, toward the page: to the panel's left in Arabic, its right in English */}
       <Popover open={!!moreAt} onClose={() => setMoreAt(null)} className="w-60 rounded-[14px] border border-border bg-background pt-1.5"
-               style={moreAt ? { top: Math.min(moreAt.top - 6, innerHeight - 280), ...(isAr ? { right: innerWidth - moreAt.left + 14 } : { left: moreAt.right + 14 }) } : undefined}>
+               style={moreAt ? besideRow(moreAt, isAr) : undefined}>
         <div dir={uiDir()}><Places items={moreItems.map((p) => p && { ...p, onClick: (e) => { setMoreAt(null); p.onClick(e); } })} /></div>
       </Popover>
       {isDesktop && account && exploreAgents.length > 1 && (
@@ -1921,6 +1925,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
                 <ConnectorsContext.Provider value={connectors ?? []}>
                 <FileActions.Provider value={fileActions}>
                 {older && <div ref={topRef} className="h-px w-full" />}
+                {!older && openRow?.source && !openRow.team && <Line>{t("heldIn").replace("{name}", SERVICES[openRow.source] ?? openRow.source)}</Line>}
                 <ConnectContext.Provider value={connectCard}>
                 <RoutinesContext.Provider value={routinesCtx}>
                 <ApprovalContext.Provider value={{ agent: meta?.name || "" }}>{shown.map((msg, i) => {
@@ -2112,7 +2117,12 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
       {settingsOpen && account && (
         <SettingsDialog account={account} plans={config?.plans} workspace={settingsWs} onClose={() => setSettingsOpen(false)}
                         onOpenConnectors={connectors?.length ? () => { setSettingsOpen(false); openConnectors("settings"); } : undefined}
-                        onOpenSkills={() => { setSettingsOpen(false); openConnectors("settings", undefined, "skills"); }} />
+                        onOpenSkills={() => { setSettingsOpen(false); openConnectors("settings", undefined, "skills"); }}
+                        onImportChats={offersImport ? () => { setSettingsOpen(false); setImporting(true); } : undefined} />
+      )}
+      {importing && (
+        <ImportChatsDialog api={api} team={!!teamWs} maxUpload={config?.max_upload ?? 512} onClose={() => setImporting(false)}
+                           onDone={() => { onListChats?.().then(setChats).catch(() => {}); files?.onReload(files.path); }} />
       )}
       </div>
       </div>
@@ -2228,6 +2238,7 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
             </div>
             {user && wsNav && <div dir={uiDir()} className="shrink-0 px-2 pb-2 pt-2"><WorkspaceMenu workspaces={wsNav} people={people} card /></div>}
             <ChatsPanel chats={account ? chats : undefined} places={<Places items={places} />} {...chatList}
+                        onImport={offersImport ? () => setImporting(true) : undefined}
                         onLoad={(id) => { leavePage(); onLoadChat?.(id); if (!isDesktop) setFilesOpen(false); }} />
             {inPanel && avatar && <div dir={uiDir()} className="shrink-0 border-t border-border/60 p-2">{avatarAt("row")}</div>}
           </motion.div>
@@ -2246,17 +2257,26 @@ export function Chat({ chat, onShare, files, account, config, view = "" }: {
 
 
 // Where a team chat's day begins: Today, Yesterday, else the day itself.
+// More's menu: beside its row, or under it on a phone, where the panel fills the screen
+function besideRow(row: DOMRect, rtl: boolean): React.CSSProperties {
+  const room = (rtl ? row.left : innerWidth - row.right) >= 260;
+  const x = room ? (rtl ? innerWidth - row.left : row.right) + 14 : rtl ? innerWidth - row.right : row.left;
+  return { top: Math.min(room ? row.top - 6 : row.bottom + 4, innerHeight - 280), [rtl ? "right" : "left"]: x };
+}
+
 function DayLine({ at }: { at: string }) {
   const d = new Date(at), today = new Date();
   const ago = Math.round((new Date(today.toDateString()).getTime() - new Date(d.toDateString()).getTime()) / 864e5);
   const label = ago === 0 ? t("dayToday") : ago === 1 ? t("dayYesterday")
     : d.toLocaleDateString(getLang(), { weekday: "long", month: "short", day: "numeric", ...(d.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}) });
-  return (
-    <div className="flex w-full max-w-3xl items-center gap-3 px-6 py-3 text-xs font-medium text-muted-foreground">
-      <span className="h-px flex-1 bg-border" />{label}<span className="h-px flex-1 bg-border" />
-    </div>
-  );
+  return <Line>{label}</Line>;
 }
+
+const Line = ({ children }: { children: React.ReactNode }) => (
+  <div className="flex w-full max-w-3xl items-center gap-3 px-6 py-3 text-xs font-medium text-muted-foreground">
+    <span className="h-px flex-1 bg-border" /><span dir="auto">{children}</span><span className="h-px flex-1 bg-border" />
+  </div>
+);
 
 function formatShortDate(iso: string) {
   return new Date(iso).toLocaleDateString(getLang(), { month: "short", day: "numeric" });
@@ -2389,12 +2409,13 @@ function ChatTitle({ row, actions, onRename }: { row: ChatRow; actions: ChatActi
 // on hover: the unread alone, or grouped by date. The Team page's: the team's chats, under New team chat, as the phone
 // has them, the starred first. A starred row has its star before its title. A dot holds the menu's place until hover:
 // blue, a reply unread; amber, a card waiting on you. The rest (star, share, rename, move, delete) is in the menu.
-function ChatsPanel({ chats, places, team, loading, activeId, onShare, onMoveToTeam, onLoad, onDelete, onRename, onToggleFavorite }: {
+function ChatsPanel({ chats, places, team, loading, activeId, onImport, onShare, onMoveToTeam, onLoad, onDelete, onRename, onToggleFavorite }: {
   chats?: ChatRow[];   // none without an account: the places alone
   places: React.ReactNode;
   team?: boolean;      // the team's chats, not the person's own
   loading: boolean;
   activeId?: string | null;
+  onImport?: () => void;   // chats from Claude or ChatGPT: offered while the list is empty, then in Settings alone
   onShare?: (id: string, title: string, at?: DOMRect) => void;   // at: the row, for the dialog to open beside
   onMoveToTeam?: (id: string) => void;
   onLoad: (id: string) => void;
@@ -2494,6 +2515,12 @@ function ChatsPanel({ chats, places, team, loading, activeId, onShare, onMoveToT
             </div>
           </>}
           {empty && !loading && (team || open("recent")) && <p className="px-4.5 py-1 text-sm text-muted-foreground/70">{empty}</p>}
+          {onImport && !team && !mine.length && !loading && open("recent") && (
+            <p className="px-4.5 py-1 text-sm leading-relaxed text-muted-foreground/70">
+              {t("importComing")}{" "}
+              <button onClick={onImport} className="cursor-pointer text-foreground underline underline-offset-2">{t("importBring")}</button>
+            </p>
+          )}
         </>}
       </div>
     </div>

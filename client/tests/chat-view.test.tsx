@@ -75,6 +75,50 @@ test("a team workspace's people head its menu, folded to their faces, you first;
   expect(list.getByText("Everyone in the organization")).toBeTruthy();
 });
 
+test("a chat brought from Claude is like any other in the list; opened, a line at its top says where it was held", async () => {
+  browser(true);
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  sessionStorage.setItem("cycls_panel", "1");
+  sessionStorage.setItem("cycls_panel_tab", "chats");
+  global.fetch = vi.fn(async (url: string) => new Response(JSON.stringify(
+    String(url).includes("/chats/claude-1") ? { title: "Trip to Abha", next: 1, run: null, messages: [{ role: "user", content: "hi", id: "m00001" }] }
+    : String(url).includes("/chats") ? [{ id: "claude-1", title: "Trip to Abha", source: "claude", updatedAt: "2026-05-01T09:00:00Z" }] : []),
+    { headers: { "Content-Type": "application/json" } })) as unknown as typeof fetch;
+  let chat!: ChatApi;
+  const Harness = () => { chat = useChat(""); return <Chat chat={chat} view="held" account={{ user: { id: "u_me" } } as never} />; };
+  render(<Harness />);
+  expect(await screen.findByText("Trip to Abha")).toBeTruthy();
+  expect(screen.queryByText(/Claude/)).toBeNull();
+  act(() => { void chat.loadChat("claude-1"); });
+  expect(await screen.findByText("This chat was held in Claude")).toBeTruthy();
+});
+
+test("bringing chats over is offered where the list is empty, and in Settings; never in More", async () => {
+  browser(true);
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  sessionStorage.setItem("cycls_panel", "1");
+  sessionStorage.setItem("cycls_panel_tab", "chats");
+  let list: unknown[] = [];
+  global.fetch = vi.fn(async (url: string) => new Response(JSON.stringify(/\/chats(\?|$)/.test(String(url)) ? list
+    : String(url).includes("/import-chats") ? { files: [], moved: {}, remembered: [] } : []),
+    { headers: { "Content-Type": "application/json" } })) as unknown as typeof fetch;
+  const Harness = ({ on, view }: { on: boolean; view: string }) => <Chat key={view} view={view} chat={useChat("")} config={{ name: "super", import_chats: on } as never}
+    account={{ user: { id: "u_me" } } as never} />;
+  const { rerender } = render(<Harness on view="import:none" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Bring your chats" }));
+  expect(await screen.findByRole("dialog", { name: "Import chats" })).toBeTruthy();
+  rerender(<Harness on={false} view="import:off" />);   // an agent that doesn't have it
+  await screen.findByText("No chats yet");
+  expect(screen.queryByText("Bring your chats")).toBeNull();
+  list = [{ id: "c1", title: "Launch plan", updatedAt: "2026-11-20T10:00:00Z" }];
+  rerender(<Harness on view="import:some" />);
+  await screen.findByText("Launch plan");
+  expect(screen.queryByText("Bring your chats")).toBeNull();
+  fireEvent.click(screen.getAllByRole("button", { name: "More" })[0]);
+  expect(await screen.findByText("Shared links")).toBeTruthy();
+  expect(screen.queryByText("Import chats")).toBeNull();
+});
+
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
 
 test("search reaches every workspace you're in: a hit from another says where it lives, and opens there as it loads", async () => {
