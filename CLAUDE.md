@@ -82,7 +82,7 @@ cycls/
     │   ├── powerpoint.py   # `import`: a PowerPoint deck the person brought, opened as a design to change (docs/notes/design.md "A PowerPoint deck brought in")
     │   ├── client.py       # the service client; deck.py slide ops, store.py versions + bases, refresh.py a design's preview made ready, live.py rooms, stock.py photos, assets.py the media library
     │   └── comments.py     # what people pin on a design — threads kept by the workspace (`.comments`), where a pin is now; docs/notes/design.md "Comments"
-    ├── transcribe/         # cycls Transcribe tool + the mic, two engines: ElevenLabs Scribe (elevenlabs.py) and the cycls-transcribe service on Modal GPUs (client.py: Cohere Transcribe Arabic, Whisper); TRANSCRIBE_ENGINE picks the first; usage.py the daily allowance; docs/notes/transcribe.md
+    ├── transcribe/         # cycls Transcribe tool (run.py), heard by a deployed function called by name (examples/functions/transcribe.py: tinyasr on CPU, Arabic and English, the language found by itself); or by a speech service set with LLM.transcribe (humain.py, the mic's too through Web.voice); + the mic's own engines: a speech API (elevenlabs.py) and the cycls-transcribe service on GPUs (client.py), TRANSCRIBE_ENGINE picks the first; usage.py the daily allowance; docs/notes/transcribe.md
     ├── office/             # Cycls Sheets / Cycls Docs: thin client to the cycls-office service (its own repo; Univer engine), org gating (SHEETS_ORGS/DOCS_ORGS), the agent's `sheets` tool (sheets.py: read / edit / create, live replay via sheets_command) and `docs` tool (docs.py); guard.py keeps bash off their files; docs/notes/office.md
     ├── import_chats/       # chats brought from a Claude or ChatGPT export (Web.import_chats): the upload slot, turns and rows written here; export_reader/ the program that reads the export, with none of the server's environment (docs/notes/import-chats.md)
     ├── paths.py            # a path a tool was given, kept inside the workspace
@@ -174,7 +174,7 @@ tests/
 │   ├── design_import_test.py    # a PowerPoint deck brought in: part by part, written once whole, the same file once, refusals, the attachment hint
 │   ├── video_test.py            # Video tool: client, signed contract, short/whole forms + the ondemand seam, executor, ?as=player
 │   ├── sheets_test.py           # Sheets tool: schema, gating, the service wire, edit/create, the stale-file retry
-│   ├── transcribe_test.py       # Transcribe tool: client, executor (files beside the recording, kept, collected later), attachment hint, the mic + its fallback
+│   ├── transcribe_test.py       # Transcribe tool: executor over its function (files beside the recording, kept, another language named), the language rule, attachment hint, the mic's engines + fallback
 │   ├── skills_test.py           # skill discovery, catalog text, the `skill` tool
 │   ├── delegation_test.py       # agents consulting agents: the key and the callers list, read-only, depth one, the wait, the card and its reload
 │   ├── subagents_test.py        # agents in the background, reports waking the parent, four at once or the developer's number, their own agents with fixed instructions, file holds, cost

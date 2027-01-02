@@ -1,9 +1,12 @@
 """Voice input: a recording made words on the server, so the browser gets the text and never learns which model
 heard it. One shape for every service, OpenAI's audio transcriptions API: OpenAI, Groq, Mistral and a self-hosted
-Whisper speak it, and a gateway puts it in front of the rest."""
+Whisper speak it, and a gateway puts it in front of the rest. What the Transcribe tool can
+be heard by, the mic can too, each in its own shape (transcribe/services.py)."""
 import os
 
 import httpx
+
+from ..transcribe import services
 
 OPENAI = "https://api.openai.com/v1"
 FORMATS = ("m4a", "mp4", "webm", "ogg", "mp3", "wav")
@@ -19,6 +22,12 @@ def resolve(setting):
 async def transcribe(setting, audio, filename, content_type):
     """The words in `audio`. The key is the one given, else VENDOR_API_KEY from the environment."""
     vendor, model = setting["model"].split("/", 1)
+    if vendor in services.NAMED:
+        ext = (filename or "").rsplit(".", 1)[-1].lower()
+        heard = await services.hear(setting, audio, f"voice.{ext if ext in FORMATS else 'm4a'}", timeout=60)
+        if heard.get("error"):
+            raise RuntimeError(heard["error"])
+        return " ".join(w["text"] for w in heard["words"])
     key = setting.get("api_key") or os.environ.get(f"{vendor.upper()}_API_KEY")
     # The service reads the format off the name: Firefox records webm, Safari and Chrome m4a.
     ext = (filename or "").rsplit(".", 1)[-1].lower()

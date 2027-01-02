@@ -26,7 +26,7 @@ from ..design.tool import (DESIGN_ASK, DESIGN_CHECKED, DESIGN_FOLDER, DESIGN_HEA
 from ..tools import ondemand
 from ..video.client import offered as video_offered
 from ..office.client import offered as office_offered
-from ..transcribe.client import configured as transcribe_configured
+from ..transcribe.run import offered as transcribe_offered
 from ..design.client import configured as design_configured
 from ..tools import skills as skills_mod
 
@@ -583,7 +583,7 @@ async def _run(*, context, system="", tools=None, allowed_tools=[],
                thinking="adaptive", vision=True, web_search="brave",
                instructions="AGENT.md", skills=[], price=None, context_window=None,
                extra_body=None, approvals=(), declined=(), mentions=(), strict_mentions=False, auto=True, api_connectors=(),
-               team=None, me=None, deferred_tools=None, base=True):
+               team=None, me=None, deferred_tools=None, base=True, transcribe=None):
     prelude.mark("agent function")   # the deployment's own code before it calls run (Super: its usage count)
     vendor, bare_model = model.split("/", 1)
     provider = make_provider(model, client=client, base_url=base_url, api_key=api_key,
@@ -625,12 +625,12 @@ async def _run(*, context, system="", tools=None, allowed_tools=[],
     look = _reader(provider, bill, max_tokens=min(max_tokens, DEFAULT_MAX_TOKENS), thinking=thinking,
                    extra_body=extra_body, session=session.chat_id) if vision else None
     ctx = ToolContext(user, workspace, session.chat_id, frozenset(approvals), auto, modes, team=team, me=me,
-                      agent=str(getattr(context, "agent_name", "") or ""), look=look)
+                      agent=str(getattr(context, "agent_name", "") or ""), look=look, transcribe=transcribe)
     lead = team if me is None else None   # the parent follows its agents; an agent has none of its own
     if not session.replay:   # a replay runs the saved turn again, as it was
         incoming = context.messages.raw[-1]
         content = await _ingest(incoming.get("content", ""), workspace.root, vision, video="Video" in allowed_tools,
-                                transcribe="Transcribe" in allowed_tools and transcribe_configured(),
+                                transcribe="Transcribe" in allowed_tools and transcribe_offered(transcribe),
                                 chat_id=session.chat_id, design="Design" in allowed_tools and design_configured())
         prelude.mark("message prepared")
         if mentions:
@@ -719,7 +719,7 @@ async def _run(*, context, system="", tools=None, allowed_tools=[],
     for _ in vendor_skips(allowed_tools, vendor, web_search):
         log("warn", user=user, chat_id=billed,
                  message=f"native web search unavailable on {vendor}/* — use .web_search('brave') or an anthropic model")
-    tools_list = build_tools(allowed_tools, tools or [], vendor=vendor, web_search=web_search)
+    tools_list = build_tools(allowed_tools, tools or [], vendor=vendor, web_search=web_search, transcribe=transcribe)
     if lead: tools_list = [lead.tool if t.get("name") == "agent" else t for t in tools_list]   # its limit, its kinds
     # Routines (docs/rfc-routines.md): a run tells what it found; elsewhere, with Web.routines on, the agent offers one
     if routine := getattr(context, "routine", None):

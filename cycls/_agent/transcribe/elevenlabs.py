@@ -19,6 +19,7 @@ import httpx
 from .client import OverAllowance, Refused, Unavailable
 
 URL = "https://api.elevenlabs.io/v1/speech-to-text"
+KEY = "ELEVENLABS_API_KEY"
 MODEL = "scribe_v2"
 TIMEOUT = httpx.Timeout(900.0, connect=15.0)     # a long recording is heard in the one request
 # ISO 639-3 (what Scribe names) → the two letters the rest of the SDK uses.
@@ -68,13 +69,28 @@ def _detail(resp):
     return str(d or resp.text)[:200]
 
 
-async def transcribe(*, data=None, path=None, filename="audio", language=None, diarize=True, names=None):
+def key_of(setting):
+    return setting.get("api_key") or os.environ.get(KEY)
+
+
+async def hear(setting, audio, name, *, language="auto", names=(), speakers=False, timeout=120):
+    """Named in the code (LLM.transcribe, Web.voice), its words as every service there gives them."""
+    t = await transcribe(data=audio, filename=name, language=language, diarize=speakers, names=names, timeout=timeout,
+                         setting=setting)
+    words = t["words"] if speakers else [{k: v for k, v in w.items() if k != "speaker"} for w in t["words"]]
+    return {"language": t["language"], "duration": t["duration"], "words": words, "unheard": []}
+
+
+async def transcribe(*, data=None, path=None, filename="audio", language=None, diarize=True, names=None, setting=None,
+                     timeout=None):
     """One recording (bytes, or a file read as it is sent) → our transcript. Raises Unavailable (no key,
     unreachable, refused, busy), OverAllowance (the account's quota is used) or Refused (not audio)."""
-    key = os.environ.get("ELEVENLABS_API_KEY")
-    if not key:
+    setting = setting or {}
+    url = f"{setting['base_url'].rstrip('/')}/v1/speech-to-text" if setting.get("base_url") else URL
+    key, extra = key_of(setting), setting.get("headers") or {}
+    if not key and not extra:
         raise Unavailable("ElevenLabs is not configured (ELEVENLABS_API_KEY)")
-    form = {"model_id": _model(), "tag_audio_events": "false", "timestamps_granularity": "word",
+    form = {"model_id": setting["model"].split("/", 1)[1] if setting else _model(), "tag_audio_events": "false", "timestamps_granularity": "word",
             "diarize": "true" if diarize else "false"}
     if language and language != "auto":
         form["language_code"] = language
@@ -83,8 +99,8 @@ async def transcribe(*, data=None, path=None, filename="audio", language=None, d
     handle = open(path, "rb") if path is not None else None
     try:
         files = {"file": (filename or "audio", handle if handle is not None else data, "application/octet-stream")}
-        async with httpx.AsyncClient(timeout=TIMEOUT, follow_redirects=False) as client:
-            resp = await client.post(URL, headers={"xi-api-key": key}, data=form, files=files)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=15.0) if timeout else TIMEOUT, follow_redirects=False) as client:
+            resp = await client.post(url, headers={**({"xi-api-key": key} if key else {}), **extra}, data=form, files=files)
     except httpx.HTTPError as e:
         raise Unavailable(f"ElevenLabs is unreachable: {type(e).__name__}") from e
     finally:

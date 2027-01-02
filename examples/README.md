@@ -24,6 +24,7 @@ named endpoint.
 | [functions/dev_loop.py](functions/dev_loop.py) | `--remote`, `local_entrypoint`, and `.map()` |
 | [functions/fanout.py](functions/fanout.py) | one call per item across instances, errors returned as data |
 | [functions/warm_model.py](functions/warm_model.py) | an embedding model loaded once per instance |
+| [functions/transcribe.py](functions/transcribe.py) | speech to text on CPU, Arabic and English; what the `Transcribe` tool calls |
 | [functions/toolchain.py](functions/toolchain.py) | apt packages and an arbitrary toolchain in the image |
 | [functions/nightly.py](functions/nightly.py) | a scheduled function writing to a volume |
 

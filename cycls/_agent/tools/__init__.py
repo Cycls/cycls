@@ -39,10 +39,9 @@ from ..design.run import _design_step, _exec_design
 # model is given it (short until a chat uses it; tools/ondemand.py swaps in the whole form), and
 # the executor.
 from ..video.tool import VIDEO_PROMPT, video_tool
-# The Transcribe tool lives in cycls/_agent/transcribe: the client to the cycls-transcribe service,
-# the tool's schema and its executor.
-from ..transcribe.tool import TRANSCRIBE_TOOL, transcribe_step
-from ..transcribe.run import exec_transcribe
+# The Transcribe tool lives in cycls/_agent/transcribe: its schema, and its executor over a deployed function.
+from ..transcribe.tool import transcribe_step, transcribe_tool
+from ..transcribe.run import exec_transcribe, offered as transcribe_offered
 from ..video.run import _exec_video, _video_step
 from ..office.docs import DOCS_PROMPT, DOCS_TOOL, docs_step, exec_docs
 from ..office.sheets import PRINT_SHEET_TOOL, SHEETS_PROMPT, SHEETS_TOOL, exec_print_sheet, exec_sheets, print_step, sheets_step
@@ -441,7 +440,7 @@ def _normalize_tool(spec):
             "input_schema": spec.get("inputSchema", spec.get("input_schema", {}))}
 
 
-def build_tools(allowed_tools, custom, vendor=None, web_search="brave"):
+def build_tools(allowed_tools, custom, vendor=None, web_search="brave", transcribe=None):
     """Provider-neutral list. The Anthropic provider attaches a `cache_control`
     breakpoint to the last tool at request time."""
     tools = []
@@ -467,11 +466,8 @@ def build_tools(allowed_tools, custom, vendor=None, web_search="brave"):
             if _video.configured():
                 tools.append(video_tool(False))
         elif name == "Transcribe":
-            # like Design: offered only when the service is configured (TRANSCRIBE_URL); its daily
-            # allowance per organisation and person is the service's to keep
-            from cycls._agent import transcribe as _transcribe
-            if _transcribe.configured():
-                tools.append(TRANSCRIBE_TOOL)
+            if transcribe_offered(transcribe):   # what hears is named (LLM.transcribe, or the function), with its key
+                tools.append(transcribe_tool(transcribe))
         elif name == "Sheets":
             # like Video: offered when the office service is configured (OFFICE_URL); who may use it
             # (SHEETS_ORGS) is decided per run, where the organisation is known (harness/main.py)
@@ -1409,8 +1405,7 @@ _TOOLS = {
                        interrupted="The composition is saved as it was. A render that was started keeps running "
                                    "on the service: call render again with the same name to collect it."),
     "transcribe": Tool(lambda inp, ws, ctx=None, **_: exec_transcribe(inp, ws, ctx), transcribe_step,
-                       interrupted="A transcription that was started keeps running on the service: call "
-                                   "transcribe again with the same path to collect it."),
+                       interrupted="Nothing was written: call transcribe again with the same path."),
     "print_sheet": Tool(lambda inp, ws, ctx=None, **_: exec_print_sheet(inp, ws, ctx), print_step,
                         interrupted="The workbook is as it was before this call, or has the whole layout: read it "
                                     "before changing it again."),
@@ -1665,6 +1660,7 @@ class ToolContext:
     routine: dict = None                 # a routine's run: {id, name, at} — what `tell` tells about
     tz: str = ""                         # the person's time zone: a routine's when, unless they say otherwise
     look: object = None                  # a picture's words, read by the run's model (a scanned page); None: no vision
+    transcribe: dict = None              # LLM.transcribe: what hears the Transcribe tool; None: the function
     only: frozenset = None               # a consult's run (delegation.py): the tools it was offered, and no others
 
     async def secret(self, name):

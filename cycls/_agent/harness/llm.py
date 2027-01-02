@@ -53,6 +53,7 @@ class LLM:
         self._thinking = "adaptive"
         self._vision = True
         self._web_search = "brave"
+        self._transcribe = None
         self._instructions = "AGENT.md"
         self._skills = []
         self._extra_body = None
@@ -201,6 +202,16 @@ class LLM:
         search (Anthropic only, for now; skipped with a warning elsewhere)."""
         return self._copy(_web_search=mode)
 
+    def transcribe(self, model, *, base_url=None, api_key=None, headers=None):
+        """What hears the Transcribe tool: "cycls/<name>", a function deployed under your key that answers as
+        examples/functions/transcribe.py does (unset: cycls/cycls-transcribe), or a service with its `base_url`,
+        "humain/<model>" or "elevenlabs/<model>", which also tells voices apart; `api_key`, else
+        HUMAIN_VOICE_API_KEY or ELEVENLABS_API_KEY from the environment. Web.voice takes the same for the mic."""
+        from ..transcribe.services import check
+        check("transcribe", model, base_url)
+        return self._copy(_transcribe={"model": model, "base_url": base_url, "api_key": api_key,
+                                       "headers": dict(headers) if headers else None})
+
     def loop(self, fn):
         """Run a custom loop instead of the built-in one. `fn` is an async
         generator with the default loop's signature (context, system, tools,
@@ -263,6 +274,7 @@ class LLM:
         if loop is _run and not getattr(self, "_base", True): kw["base"] = False
         if getattr(context, "connectors_strict", False):   # only when set: a custom loop written before it still runs
             kw["strict_mentions"] = True
+        if getattr(self, "_transcribe", None): kw["transcribe"] = self._transcribe   # likewise
         deferred = getattr(self, "_deferred", {})   # only when set: a custom loop written before it still runs
         if consult := getattr(context, "delegation", None):   # another agent asks: read-only, nothing needing the person
             keep = set(consult.get("tools") or ())

@@ -1,11 +1,70 @@
 # Transcribe
 
+**Since 2027-01-01 the tool and the mic are heard apart.** The `Transcribe` tool calls a deployed Cycls function,
+`cycls-transcribe` (`examples/functions/transcribe.py`: tinyasr on CPU), by name as `read` calls the parser. The
+microphone stays on the speech API, with the GPU service behind it. All below the next section is the record of
+the engines the tool used before, which are now the mic's alone; `names` go to the function, `speakers` only
+relabels a transcript the speech API wrote.
+
+## Set from the SDK (2027-01-02)
+
+`LLM.transcribe(...)` names what hears the tool and `Web.voice(...)` what hears the mic, in the same shape
+(`vendor/model`, `base_url`, `api_key`). `Web.voice`, when set, is the mic's only engine: the environment's engines
+are read only without it. `transcribe/services.py` holds what both can name: a deployed function (`cycls/<name>`), the
+speech API the mic already had, and a second service (`transcribe/humain.py`), here against the function:
+
+| | the service | the function |
+|---|---|---|
+| Saudi with English words (45 clips): WER | 14.8 % | 39.4 % |
+| Gulf + Omani dialect (4 clips): CER | 7.0 % | 7.7 % |
+| English: WER | 2.7 % | 3.9 % |
+| A 17-minute recording | 7 s | about a minute |
+| Speakers | yes | no |
+| Another language | nonsense, or nothing | named, nothing written |
+| Where the recording goes | to the service | stays with us |
+
+Its quick route takes 3 minutes of mp4, mp3, wav, flac or aac; anything longer, webm and ogg (Firefox), and the tool,
+which wants the voices, go as a job (up to 4 hours, 2 with voices), whose result the service clears once read. A key
+is allowed 5 requests a second and 60 a minute, shared by every agent that uses it.
+
+## The function: tinyasr on CPU
+
+tinyasr (Apache-2.0, pinned to `c2e03f26` and built from source in the image): int4 models of about
+30 MB a language, one language a pass. It has no automatic mode, so the function adds one.
+
+**Finding the language.** `tinylid`, its detector, gives each language a share, over up to eight half-minutes of speech spread over
+the recording. The likeliest is the wrong rule: English words pull Arabic speech to `en`, `ur`, `am`. But speech in
+any other language gives `ar` almost nothing (at most 0.025, over 631 clips in 15 languages). So: Arabic when its
+share is 0.03 or more and at least a sixth of English's; else English; else the language is named and nothing is
+written. Right on single clips of about 6 s (a longer recording has more to go by):
+
+| | likeliest | the rule |
+|---|---|---|
+| Egyptian with English words (300) | 225 | 284 |
+| Saudi with English words (300) | 295 | 300 |
+
+**A change of language.** A pass leaves out speech in another language without a word. So each gap of 1.5 s or more
+with speech in it is heard again on its own, in the language it sounds like; what still gives no words is `unheard`,
+with its times. Arabic, English, Arabic in one file: English errors 100 % → 3 %.
+
+**Accuracy** (the 22 clips below, scored the same way, through the function, language not given): Arabic WER / CER
+14.8 / 5.3 %, English WER 3.9 %. Alone: Gulf + Omani dialect CER 7.7 % (the speech API 7.5, our Cohere model 9.0), MSA 4.4 %.
+
+**English inside an Arabic sentence is its weak side**: spelled in Arabic letters («كود ريفيو»), sometimes misheard
+(feature → «فيوتشر»). On Perle-ai/ASR_Code_Switch (300 clips each, arXiv 2605.19069) WER is 37 % on Saudi and 50 % on
+Egyptian, language found by its own detector; the paper gives the speech API 21.3 % and 13.1 %. The Arabic words around
+them are right 86 % of the time on Saudi. The reply tells the model to write such words in English when it quotes them.
+
+**Limits.** 100 MB (the file is sent whole, held in the agent's memory) and 3 hours. No speakers.
+
+## Before: the engines that are now the mic's
+
 Speech in, text out, for every Cycls agent: a recording in the workspace (the `Transcribe` tool) or the
-chat microphone, written down by a shared service on Modal GPUs. Strong on Gulf Arabic first, MSA and
+chat microphone, written down by a shared service on our GPUs. Strong on Gulf Arabic first, MSA and
 English next; other languages work too.
 
 Status (2026-10-20): built, tested, and **deployed to dev with Cohere's model**
-(`https://cycls--cycls-transcribe-dev-web.us-east.modal.run`, key and URL in
+(key and URL in
 `~/.cycls/cycls-transcribe-dev.env`). On cycls-video's 22 real-speech clips, through the same service:
 
 | | Whisper turbo | Cohere Transcribe Arabic |
@@ -30,7 +89,7 @@ they were unrelated clips); the turn took 50 s and $0.13, no errors. The microph
 same site: the same recording through `POST /transcribe` in 5.2 s, `engine: cycls`, Arabic.
 
 **The service in production** since 2026-10-20 (`cycls-transcribe`,
-`https://cycls--cycls-transcribe-web.us-east.modal.run`, key and URL in
+key and URL in
 `~/.cycls/cycls-transcribe-prod.env`; the real-speech check gives dev's numbers), and **super-dev on it**
 (`super-dev-00097-fkx` = SDK `0f42f188`; `.providers.env` points at production). Checked again in the
 app: a 53 s WhatsApp-style ogg (Omani dialect + MSA) asked in Gulf Arabic → `transcribe` (19 s, a
@@ -43,38 +102,38 @@ ledger shows the Cycls organisation's 2 jobs (106 s of audio, 17 GPU seconds).
 After a comparison of providers on the same 22 clips (the team doc "Arabic speech-to-text: providers
 compared"; cycls-transcribe `docs/quirks.md`), the tool and the mic take either engine:
 
-| | ElevenLabs Scribe v2 | cycls-transcribe (Cohere) |
+| | the speech API | cycls-transcribe (Cohere) |
 |---|---|---|
 | Gulf dialect, character errors | 7.5 % | 9.0 % |
 | MSA clean / noisy | 6.3 % / 5.0 % | 2.2 % / 3.2 % |
 | English, word errors | 1.9 % | 2.8 % |
 | Cost | $0.22 per audio hour | ~$0.035 per audio hour + idle GPU (~$0.035 a separate use after tuning); $0 unused |
 | Speakers | yes | not yet |
-| Data | ElevenLabs (US by default) | ours |
+| Data | the vendor's (US by default) | ours |
 
-At our volume (far under the ~470 audio hours a month where our GPU pays for itself) ElevenLabs is
-cheaper and better on dialect, so super-dev hears first on ElevenLabs (`TRANSCRIBE_ENGINE=elevenlabs`)
+At our volume (far under the ~470 audio hours a month where our GPU pays for itself) the speech API is
+cheaper and better on dialect, so super-dev hears first on the speech API (`TRANSCRIBE_ENGINE` set to it)
 with the service behind it — live since `super-dev-00099-tpd` (SDK `88a4d569`). Checked in the app: a
 55 s two-speaker recording (Emirati, then Omani) → `transcribe` in 4.2 s (19–20 s on a cold GPU of
 ours), "who said what" written as Speaker 1 / Speaker 2 and told apart right, the whole turn 21 s; the
-mic's route 4.9 s, `engine: elevenlabs`, no GPU warm-up; our service's ledger untouched by either. The
+mic's route 4.9 s, the speech API, no GPU warm-up; our service's ledger untouched by either. The
 service was tuned the same day (a listener stops 1 minute after its last part, 2 cores / 12 GiB; the door
 1 core / 2 GiB / 5 minutes): dev and production redeployed, same accuracy. `client.engine()` / `fallback()` pick them; `hear_short()` is the mic's
-router; `elevenlabs.py` turns Scribe's reply into our transcript shape (words with `speaker`, sentences
-broken at a change of speaker, `speakers`); the tool's `[mm:ss] Speaker N:` lines come from that. OpenAI is
-only the mic's last resort, as `gpt-4o-mini-transcribe`: `gpt-4o-transcribe` returned only the first
+router; its adapter turns the speech API's reply into our transcript shape (words with `speaker`, sentences
+broken at a change of speaker, `speakers`); the tool's `[mm:ss] Speaker N:` lines come from that. `Web.voice`'s model is
+only the mic's last resort, and a small one: the vendor's larger model returned only the first
 sentence of clips with pauses.
 
 ## Allowance, names, speakers (2026-10-20)
 
-- **Allowance** (`usage.py`): ElevenLabs keeps no ledger of ours, so the SDK counts seconds of audio per
+- **Allowance** (`usage.py`): the speech API keeps no ledger of ours, so the SDK counts seconds of audio per
   organisation and per person per day (UTC) in the organisation's `.usage` store, whatever engine heard
   it; past `TRANSCRIBE_DAILY_HOURS_ORG` (24) or `TRANSCRIBE_DAILY_HOURS_USER` (6) the tool answers an
   Error and the mic 429, until midnight UTC. Checked before, charged the real length after (so one
   recording can run past it). A saved transcript read back costs nothing. Each transcription is a log
   line `level: "transcribe"` (engine, via tool|mic, audio_s, ms) for `cycls sql`.
-- **Names** (`names` on the tool): sent to Scribe as `keyterms`, repeated form fields (a JSON list is
-  refused), each under 50 characters and 5 words, none of `<>{}[]\`, at most 100 (past 100 Scribe bills a
+- **Names** (`names` on the tool): sent to the speech API as `keyterms`, repeated form fields (a JSON list is
+  refused), each under 50 characters and 5 words, none of `<>{}[]\`, at most 100 (past 100 the speech API bills a
   20 s minimum; key terms add 20 % to the hour). The service ignores them (Cohere's model takes none).
 - **Speakers** (`speakers` on the tool): `{"1": "Khalfan"}` renames voices in the saved transcript
   (`speaker_names` in the words file) without hearing it again; a reply with unnamed voices says how.
@@ -107,9 +166,9 @@ What the model does not do, and what covers it:
 Copied from cycls-video's proven pieces (the loudness gate, windows, guard and halves heard again;
 the aligner; the number reader; the job tokens; the door's key and hashed headers; the ledger).
 
-- **Two Modal apps**: `cycls-transcribe-dev`, `cycls-transcribe`. Each has a **door** (CPU, FastAPI,
+- **Two GPU apps**: `cycls-transcribe-dev`, `cycls-transcribe`. Each has a **door** (CPU, FastAPI,
   the only secret `TRANSCRIBE_SECRET`) and **listeners** (`gpu=["L4", "A10G"]` — BF16 needs Ampere —
-  no network, no Modal access, no secrets, at most 3, each stopping 5 minutes after its last part).
+  no network, no access to the host, no secrets, at most 3, each stopping 5 minutes after its last part).
 - **Decoding on the door**: our static ffmpeg (cycls-video's pinned build) as its own user with an
   empty environment, local files only (`-protocol_whitelist file`), audio demuxers only
   (`-format_whitelist`), stopped at 3 hours. Measured: m4a, mp3, ogg, opus, webm, flac, aac, wav, mp4,
@@ -124,7 +183,7 @@ the aligner; the number reader; the job tokens; the door's key and hashed header
   past it, 429 with one sentence.
 - **Output**: `{version, kind: "audio", language, duration, text, sentences, words: [{text, start, end,
   score}], engine, unheard?}` — the shape of a Video footage transcript.
-- **Without Cohere's weights** (no Modal secret `cycls-transcribe-hf` at deploy) the image has Whisper
+- **Without Cohere's weights** (no deployment secret `cycls-transcribe-hf` at deploy) the image has Whisper
   only, and it writes Arabic and English too; `/health` says `"cohere": false`.
 
 Deploy: `uv run python scripts/deploy.py dev` (creates the dev secret on first run and writes
@@ -148,9 +207,9 @@ health, warm, a short recording and a job). Production only on the user's go.
 - `harness/main.py` `_ingest`: an attached recording (mp3, m4a, wav, ogg, opus, flac, aac, …) points the
   model at the tool; a clip (mp4, mov, webm) goes to Video's `footage` when Video is on (the note names
   Transcribe for its words alone), and to Transcribe when it is not.
-- The mic: `POST /transcribe` uses the service when configured (OpenAI with a 45 s cut when a key is set
+- The mic: `POST /transcribe` uses the service when configured (`Web.voice` with a 45 s cut when a key is set
   behind it, 130 s without); `POST /transcribe/warm`; `config.voice_warm` tells the browser to warm a
-  listener as recording starts; `mic_transcribed.engine` says `cycls` or `openai`. The mic sends no
+  listener as recording starts; `mic_transcribed.engine` says which engine heard it. The mic sends no
   language: Whisper names it (the app's language would be wrong for an Arabic interface spoken to in
   English).
 
@@ -158,7 +217,7 @@ health, warm, a short recording and a job). Production only on the user's go.
 
 1. Real recordings of ours (voice notes, calls, a meeting, mixed Arabic–English) with correct text:
    `scripts/speech_check.py dev --own DIR` (each `<name>.<ext>` beside `<name>.txt`).
-2. The Hugging Face token was pasted into a chat on 2026-10-20: rotate it, then update the Modal secret
+2. The Hugging Face token was pasted into a chat on 2026-10-20: rotate it, then update the deployment secret
    `cycls-transcribe-hf` (it is read at build time only).
 3. A press of the real microphone button in the app (the route is checked; the button needs a person).
 4. Other agents (the production `super`): `Transcribe` in their tools and the production service's

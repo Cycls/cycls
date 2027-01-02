@@ -1,12 +1,9 @@
 """The Transcribe tool's executor: a recording in the workspace → what is said in it.
 
-Two engines (client.py says which hears first): ElevenLabs Scribe, sent the file in one request; or the
-cycls-transcribe service, as below. When the first is down, the other is tried.
-
-The recording goes to the service once, by the sha256 of its bytes, in pieces (going on from where
-an earlier call stopped), and is heard there as a job; the reply waits up to BUDGET["hear"] and
-otherwise says to call again, the job's token kept for this chat. The transcript is written beside
-the recording:
+A deployed Cycls function hears it (examples/functions/transcribe.py: tinyasr on CPU, Arabic and English, the
+language found by itself), called by name as `read` calls the parser, or the service LLM.transcribe names
+(humain.py). The microphone is not heard here: its
+engines are client.py's. The transcript is written beside the recording:
 
   <name>.transcript.md   the text, a [mm:ss] mark at each paragraph: what a person reads
   <name>.words.json      every word with its time, and the sha256 of the recording it belongs to
@@ -18,22 +15,38 @@ the same bytes is kept as it is (someone may have corrected it) unless `fresh` a
 import asyncio
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 
 from ..design.store import write_fig
+from ..logs import log
 from ..paths import _resolve_path
-from . import elevenlabs, usage
+from . import services, usage
+from .elevenlabs import keyterms, sentences
 from .tool import AUDIO_TYPES, LANGUAGES
 
-BUDGET = {"send": 240, "hear": 300}
-MAX_BYTES = 512 * 1024 * 1024
+# The function that hears, by its deployment's name; point it at your own, or set it empty for no Transcribe tool.
+FUNCTION = os.environ.get("CYCLS_TRANSCRIBE", "cycls-transcribe")
+TIMEOUT = 1200                  # seconds, the function's own limit; a small file is given up on sooner
+MAX_BYTES = 100 * 1024 * 1024   # sent whole, so held in memory: an agent's container is small
 REPLY_CHARS = 20000
 SIDECAR = Path(".cache") / "transcribe"
 LANGUAGE_NAMES = {"ar": "Arabic", "en": "English", "fr": "French", "ur": "Urdu", "hi": "Hindi", "fa": "Persian",
                   "tr": "Turkish", "es": "Spanish", "de": "German", "zh": "Chinese", "ru": "Russian", "tl": "Tagalog"}
+ENGINE = "cycls-transcribe"
 PARAGRAPH_GAP_S = 1.5
 PARAGRAPH_WORDS = 80
+
+
+def _setting(setting):
+    """LLM.transcribe's; unset, the function CYCLS_TRANSCRIBE names."""
+    return setting or {"model": f"cycls/{FUNCTION}"}
+
+
+def offered(setting=None):
+    """Can the tool be used here? (It and the hint on an attached recording are offered on this.)"""
+    return services.ready(_setting(setting))
 
 
 def _err(text):
@@ -51,7 +64,7 @@ def paths_for(full):
     return full.with_name(stem + ".transcript.md"), full.with_name(stem + ".words.json")
 
 
-# -- what this chat started, and each recording's hash ---------------------------------------------
+# -- each recording's hash -------------------------------------------------------------------------
 
 def _sidecar(root, name):
     return Path(root) / SIDECAR / name
@@ -87,28 +100,6 @@ def sha_of(root, rel, full):
     index[rel] = {"size": st.st_size, "mtime": st.st_mtime_ns, "sha": h.hexdigest()}
     _save(index_path, index)
     return index[rel]["sha"]
-
-
-def _jobs_path(root, chat_id):
-    return _sidecar(root, f"{hashlib.sha256(str(chat_id or '-').encode()).hexdigest()[:16]}.json")
-
-
-def pending(root, chat_id, sha):
-    return _load(_jobs_path(root, chat_id)).get(sha)
-
-
-def started(root, chat_id, sha, token):
-    path = _jobs_path(root, chat_id)
-    data = _load(path)
-    data[sha] = {"token": token, "at": time.time()}
-    _save(path, data)
-
-
-def finished(root, chat_id, sha):
-    path = _jobs_path(root, chat_id)
-    data = _load(path)
-    if data.pop(sha, None) is not None:
-        _save(path, data)
 
 
 def kept(words_full, sha):
@@ -170,9 +161,11 @@ def _named(raw):
 def _engine(t):
     asr = str((t.get("engine") or {}).get("asr") or "")
     name = asr.split("@")[0].split("/")[-1]
+    if asr.startswith("humain/"):
+        return "HUMAIN Voice"
     return {"cohere-transcribe-arabic-07-2026": "Cohere Transcribe Arabic",
             "whisper-large-v3-turbo": "Whisper large-v3-turbo",
-            "scribe_v2": "ElevenLabs Scribe v2"}.get(name, name or "the service")
+            "scribe_v2": "ElevenLabs Scribe v2", ENGINE: "Cycls Transcribe"}.get(name, name or "the service")
 
 
 def _language(code):
@@ -186,18 +179,18 @@ def markdown(rel, t):
              + (f" · {t['speakers']} speakers" if (t.get("speakers") or 0) > 1 else ""),
              f"- Written down by {_engine(t)}, {time.strftime('%Y-%m-%d', time.gmtime())}. Names, numbers and "
              "dialect words can be misheard.", ""]
-    if not t.get("words"):
+    if not t.get("words") and not t.get("unheard"):
         lines.append(t.get("note") or "Nobody is heard speaking in it.")
     for at, text, who in paragraphs(t):
         lines += [_line(t, at, text, who), ""]
     if t.get("unheard"):
         spans = ", ".join(f"{clock(a)}–{clock(b)}" for a, b in t["unheard"])
-        lines += [f"Not written down (loud, but no words could be made out: music, noise or crosstalk): {spans}.", ""]
+        lines += [f"Not written down (speech in another language, or too unclear to make out): {spans}.", ""]
     return "\n".join(lines).rstrip() + "\n"
 
 
 def reply(rel, t, md_rel, words_rel, *, reused=False):
-    if not t.get("words"):
+    if not t.get("words") and not t.get("unheard"):
         return (f"Nobody is heard speaking in {rel} ({clock(t.get('duration') or 0)}): no transcript. "
                 + ("(Saved as before.)" if reused else ""))
     head = (f"{'Transcript of' if not reused else 'Transcript of (saved earlier)'} {rel} "
@@ -214,11 +207,17 @@ def reply(rel, t, md_rel, words_rel, *, reused=False):
         used += len(line) + 1
     tail = ""
     if t.get("unheard"):
-        tail = ("\nNot written down (loud, but no words made out — music, noise or crosstalk): "
+        tail = ("\nNot written down (speech in another language, or too unclear to make out): "
                 + ", ".join(f"{clock(a)}–{clock(b)}" for a, b in t["unheard"]) + ".")
     if (t.get("speakers") or 0) > 1 and len(t.get("speaker_names") or {}) < (t.get("speakers") or 0):
         tail += ("\nIf you know who is speaking (the person said, or they name each other), call transcribe again with "
                  "the same path and speakers {\"1\": \"name\", ...}: the transcript is relabelled, not heard again.")
+    if t.get("language") == "ar" and (t.get("engine") or {}).get("asr") == ENGINE:
+        tail += ("\nEnglish said inside an Arabic sentence is spelled in Arabic letters (كود ريفيو is code review): write "
+                 "such words in English when you quote, summarise or translate.")
+    if str((t.get("engine") or {}).get("asr")).startswith("humain/"):
+        tail += ("\nOnly Arabic and English are written right: if the words make no sense, the recording is probably in "
+                 "another language. Say so, and don't work from them.")
     return head + "\n\n" + "\n".join(body) + tail + ("\nNames, numbers and dialect words can be misheard: check "
                                                      "them where they matter.")
 
@@ -227,11 +226,8 @@ async def _write(root, rel, text):
     await write_fig(root, rel, text.encode("utf-8"), by="agent", reason="transcribe")
 
 
-async def exec_transcribe(inp, workspace, ctx=None, again=True):
-    from cycls._agent import transcribe as service
-
+async def exec_transcribe(inp, workspace, ctx=None):
     root = Path(workspace.root)
-    chat = getattr(ctx, "chat_id", None)
     path = inp.get("path")
     if not isinstance(path, str) or not path.strip():
         return _err("transcribe needs path: a recording in the workspace.")
@@ -251,8 +247,9 @@ async def exec_transcribe(inp, workspace, ctx=None, again=True):
     if size > MAX_BYTES:
         return _err(f"{rel} is {size / 1048576:.0f} MB; a recording is at most {MAX_BYTES // 1048576} MB. "
                     "Export it smaller (a compressed m4a or mp3 is plenty for speech).")
-    if not service.configured():
-        return _err("transcription is not configured for this agent (TRANSCRIBE_URL or ELEVENLABS_API_KEY).")
+    setting = _setting(getattr(ctx, "transcribe", None))
+    if not offered(setting):
+        return _err("transcription is not set up for this agent (LLM.transcribe and its key).")
     md_full, words_full = paths_for(full)
     md_rel, words_rel = (p.relative_to(root.resolve()).as_posix() for p in (md_full, words_full))
     sha = await asyncio.to_thread(sha_of, str(root), rel, full)
@@ -272,67 +269,31 @@ async def exec_transcribe(inp, workspace, ctx=None, again=True):
                 return _err(reason)
         except Exception:  # noqa: BLE001 - an unreadable count never blocks a transcription
             pass
-    terms = [n for n in inp.get("names") if isinstance(n, str)] if isinstance(inp.get("names"), list) else []
-    t, down, used, t0 = None, [], None, time.monotonic()
-    for name in (service.engine(), service.fallback()):
-        if name is None:
-            continue
-        try:
-            if name == "elevenlabs":
-                t = await elevenlabs.transcribe(path=full, filename=full.name, language=language, names=terms)
-            else:
-                t = await _hear(service, workspace, root, chat, full, rel, sha, language, size, again)
-            used = name
-            break
-        except service.OverAllowance as e:
-            return _err(str(e))
-        except service.Refused as e:
-            return _err(f"{rel} could not be transcribed: {e}")
-        except service.Unavailable as e:
-            down.append(str(e))
-    if t is None:
-        return _err("transcription is unavailable: " + "; ".join(down))
-    if isinstance(t, str):
-        return t
+    t0 = time.monotonic()
+    try:
+        # An answer lost on the way is not waited for 20 minutes: 30 s a MB is ample for the most compressed speech.
+        heard = await services.hear(setting, await asyncio.to_thread(full.read_bytes), f"recording{full.suffix.lower()}",
+                                    language=language, speakers=True, timeout=min(TIMEOUT, 120 + 30 * size // 1048576),
+                                    names=keyterms(inp["names"]) if isinstance(inp.get("names"), list) else [])
+    except Exception as e:  # noqa: BLE001 - whatever stopped it, the model hears that it did
+        log("warn", chat_id=getattr(ctx, "chat_id", None), message=f"transcribe failed: {type(e).__name__}: {str(e)[:300]}")
+        return _err("transcription is unavailable right now. Try once more; if it fails again, say so.")
+    if heard.get("error"):
+        lang = heard.get("language")
+        return _err(f"{rel} sounds like {_language(lang)}, and only Arabic and English can be written down. Tell the person; if "
+                    "it is Arabic or English after all, call again with that language." if lang
+                    else f"{rel} could not be transcribed: {heard['error']}.")
+    asr = ENGINE if setting["model"].startswith("cycls/") else setting["model"]
+    voices = len({w.get("speaker") for w in heard["words"]} - {None})
+    t = {"version": 1, "kind": "audio", "language": heard["language"], "duration": heard["duration"],
+         "text": " ".join(w["text"] for w in heard["words"]), "sentences": sentences(heard["words"]),
+         "words": heard["words"], "engine": {"asr": asr}, **({"speakers": voices} if voices else {}),
+         **({"unheard": heard["unheard"]} if heard["unheard"] else {})}
     if store is not None:
-        await usage.charge(*store, seconds=t.get("duration") or 0, engine=used, via="tool",
-                           ms=round((time.monotonic() - t0) * 1000), user=getattr(ctx, "user", None), chat_id=chat)
-    if names:
-        t = {**t, "speaker_names": names}
+        await usage.charge(*store, seconds=t["duration"], engine=asr, via="tool",
+                           ms=round((time.monotonic() - t0) * 1000), user=getattr(ctx, "user", None),
+                           chat_id=getattr(ctx, "chat_id", None))
     said = {**t, "sha": sha, "clip": rel}
     await _write(root, words_rel, json.dumps(said, ensure_ascii=False, indent=1))
     await _write(root, md_rel, markdown(rel, t))
     return reply(rel, t, md_rel, words_rel)
-
-
-async def _hear(service, workspace, root, chat, full, rel, sha, language, size, again):
-    """→ the transcript, or a sentence saying to call again."""
-    job = pending(root, chat, sha)
-    token = job["token"] if job else None
-    if token is None:
-        st = await service.state(workspace, sha)
-        if st.get("state") != "uploaded":
-            at = int(st.get("at") or 0) if st.get("state") == "partial" else 0
-            at, whole = await service.send(workspace, full, sha, at=at, budget=BUDGET["send"])
-            if not whole:
-                return (f"Still sending {rel} ({at / 1048576:.0f} of {size / 1048576:.0f} MB so far). Call transcribe "
-                        "again with the same path: it goes on from there.")
-        key = hashlib.sha256(f"{getattr(workspace, 'subject', '')}|transcribe|{sha}|{language}".encode()).hexdigest()
-        try:
-            started_job = await service.start(workspace, sha, language=language, key=key)
-        except service.Refused as e:
-            if e.code == "missing" and again:          # the door restarted and lost it: send it again, once
-                return await _hear(service, workspace, root, chat, full, rel, sha, language, size, False)
-            raise
-        token = started_job["token"]
-        started(root, chat, sha, token)
-    r = await service.wait(workspace, token, BUDGET["hear"])
-    if r.get("state") == "pending":
-        return (f"Still transcribing {rel} (a long recording takes a minute or two). Call transcribe again with the "
-                "same path to collect it.")
-    finished(root, chat, sha)
-    if r.get("state") == "gone" and again:            # the service restarted under the job: once more
-        return await _hear(service, workspace, root, chat, full, rel, sha, language, size, False)
-    if r.get("state") != "done":
-        raise service.Refused(r.get("error") or r.get("state") or "the job failed", r.get("refused"))
-    return r.get("transcript") or {}

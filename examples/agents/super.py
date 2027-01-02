@@ -82,6 +82,7 @@ web = (
     # .voice("groq/whisper-large-v3-turbo", base_url="https://api.groq.com/openai/v1")   # key: GROQ_API_KEY
     # .voice("modal/whisper", base_url="https://<app>.modal.run/v1",
     #        headers={"Modal-Key": "...", "Modal-Secret": "..."})                         # your own Whisper
+    # .voice("humain/bayan_cs_ar_en", base_url="https://api.voice.humain.com")   # Arabic + English mixed; key: HUMAIN_VOICE_API_KEY
     # .voice(False)   # no mic
     .title("The agent for getting things done")
     # .theme("default")   # "default" or "dev"

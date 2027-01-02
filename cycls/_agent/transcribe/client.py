@@ -9,27 +9,21 @@ Configured by the env an agent sets:
   TRANSCRIBE_ENGINE   which hears first, `elevenlabs` or `cycls`; the other, when set up, is the fallback.
                       Unset: the service when TRANSCRIBE_URL is set, else ElevenLabs.
 
-With neither engine, the Transcribe tool is simply not offered, and the chat microphone uses OpenAI
-(when OPENAI_API_KEY is set). Who may use the service is the service's to say: it keeps a daily
+These hear the chat microphone alone; the Transcribe tool is heard by a deployed function (run.py). With
+neither engine, the microphone uses OpenAI (when OPENAI_API_KEY is set). Who may use the service is the service's to say: it keeps a daily
 allowance per organisation and per person, and answers 429 past it.
 
-Two ways in: `short()` sends a recording of up to 25 MB / 10 minutes in one request and gets its
-transcript back (the microphone); a longer one is sent in pieces by the sha256 of its bytes
-(`send`), heard as a job (`start`) and collected by long-polling (`wait`), because Modal cuts a web
-request at 150 s. A redirect is never followed: the only host this client talks to is TRANSCRIBE_URL.
+`short()` sends a recording of up to 25 MB / 10 minutes in one request and gets its transcript back.
+A redirect is never followed: the only host this client talks to is TRANSCRIBE_URL.
 """
 import asyncio
 import hashlib
 import os
-import time
-from pathlib import Path
 
 import httpx
 
 PROTO = 1
 _TIMEOUT = httpx.Timeout(60.0, connect=15.0)
-_PIECE = 8 * 1024 * 1024        # the door takes up to 16 MiB a piece
-_WAIT = 25                      # seconds the door holds a poll open
 SHORT_BYTES = 25 * 1024 * 1024
 SHORT_SECONDS = 600
 # A deploy swaps the service's containers under requests in flight: a dropped connection or a bare
@@ -90,7 +84,7 @@ def fallback():
 
 
 def configured():
-    """Is there any transcription engine? (The Transcribe tool and the mic are offered on this.)"""
+    """Is there any transcription engine? (The mic is offered on this.)"""
     return engine() is not None
 
 
@@ -226,80 +220,3 @@ async def hear_short(data, *, filename="voice.m4a", language="auto", subject=Non
             tried.append(name)
             last = e
     raise last or Unavailable("transcription is not configured")
-
-
-async def state(workspace, sha):
-    """What the door has of a recording sent in pieces: {"state": none | partial | uploaded, "at"}."""
-    resp = await _request("GET", f"/v1/assets/{sha}", workspace=workspace, retry=True)
-    if resp.status_code != 200:
-        raise _error(resp)
-    return resp.json()
-
-
-def _read_piece(path, at, size):
-    with open(path, "rb") as f:
-        f.seek(at)
-        return f.read(size)
-
-
-async def send(workspace, path, sha, *, at=0, budget=240):
-    """Send a recording to the door in pieces, in order, from byte `at`; a piece the door says does
-    not follow on is resumed from where the door is. Stops when `budget` seconds have passed.
-    → (bytes the door has, whether that is all of it)."""
-    size = Path(path).stat().st_size
-    deadline, gaps = time.monotonic() + budget, 0
-    while at < size:
-        if time.monotonic() > deadline:
-            return at, False
-        data = await asyncio.to_thread(_read_piece, path, at, _PIECE)
-        last = at + len(data) >= size
-        resp = await _request("PUT", f"/v1/assets/{sha}", workspace=workspace, retry=True, content=data,
-                              params={"offset": at, "last": int(last)}, headers={"Content-Type": "application/octet-stream"},
-                              timeout=httpx.Timeout(300.0, connect=15.0))
-        if resp.status_code == 409 and gaps < 5:
-            at, gaps = int((_body(resp) or {}).get("at") or 0), gaps + 1
-            continue
-        if resp.status_code in (413, 422):
-            data = _body(resp) or {}
-            raise Refused(data.get("error") or "the recording was refused", data.get("refused"))
-        if resp.status_code != 200:
-            raise _error(resp)
-        body = resp.json()
-        if body.get("state") == "uploaded":
-            return size, True
-        at = int(body.get("at") or at + len(data))
-    return at, True
-
-
-async def start(workspace, sha, *, language="auto", key=None):
-    """Hear a recording the door holds. → {token, eta_s}. Refused with code "missing" when the door no
-    longer has it (it restarted): send it again."""
-    headers = {"Idempotency-Key": key} if key else {}
-    resp = await _request("POST", "/v1/jobs", workspace=workspace, retry=bool(key), headers=headers,
-                          json={"sha": sha, "language": language or "auto"})
-    if resp.status_code == 404 and (_body(resp) or {}).get("missing"):
-        raise Refused((_body(resp) or {}).get("error") or "send the recording again", "missing")
-    if resp.status_code != 200:
-        raise _error(resp)
-    return resp.json()
-
-
-async def poll(workspace, token, wait=_WAIT):
-    resp = await _request("GET", f"/v1/jobs/{token}", workspace=workspace, retry=True, params={"wait": wait},
-                          timeout=httpx.Timeout(wait + 30.0, connect=15.0))
-    if resp.status_code in (404, 410):
-        data = _body(resp) or {}
-        return {"state": data.get("state") or "gone", "error": data.get("error") or "no such job"}
-    if resp.status_code != 200:
-        raise _error(resp)
-    return resp.json()
-
-
-async def wait(workspace, token, budget):
-    """Poll until the job ends or `budget` seconds pass. → the result, or the last pending state."""
-    deadline = time.monotonic() + budget
-    while True:
-        left = deadline - time.monotonic()
-        r = await poll(workspace, token, wait=max(1, min(_WAIT, int(left))))
-        if r.get("state") != "pending" or time.monotonic() >= deadline - 1:
-            return r

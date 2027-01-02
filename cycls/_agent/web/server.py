@@ -86,7 +86,7 @@ class Config(BaseModel):
         # it starts recording (POST /transcribe/warm), so a cold GPU starts while the person speaks.
         # (ElevenLabs, the other engine, has nothing to warm.)
         from cycls._agent.transcribe import engine as _transcribe_engine
-        if _transcribe_engine() == "cycls":
+        if self.transcription is None and _transcribe_engine() == "cycls":
             data["voice_warm"] = True
         return data
 
@@ -794,14 +794,14 @@ def web(func, config, extra_routers=None, auth=None, iap=None, on_run=None):
         warm_up()   # a client is loading the app (the phone asks here, the web page below): a message is coming
         return config.public()
 
-    # The mic: our transcription engines first when they are set (ElevenLabs and/or the cycls-transcribe
-    # service: the first, then the other), then the Web.voice service behind them (unset, OpenAI's
-    # gpt-4o-transcribe whenever OPENAI_API_KEY is there). Web.voice(False) is no mic at all.
+    # The mic: what Web.voice names, alone. Unset, the transcription engines the environment sets up (ElevenLabs
+    # and/or the cycls-transcribe service: the first, then the other), then OpenAI's gpt-4o-transcribe whenever
+    # OPENAI_API_KEY is there. Web.voice(False) is no mic at all.
     from cycls._agent import transcribe as service
     speech = voice.resolve(config.transcription)
 
     def engines():
-        return config.transcription is not False and service.configured()
+        return config.transcription is None and service.configured()
     config.voice = bool(speech) or engines()
 
     @app.post("/transcribe/warm")

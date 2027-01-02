@@ -321,7 +321,7 @@ web = (
 | `.mobile_app(ios=, android=)` | Store links for the Cycls app. Each browser's own way comes first: the App Store link adds Apple's `apple-itunes-app` tag, so Safari shows its banner, and the Play link adds a web manifest naming the app, so Open on Android Chrome brings up Google's install sheet. Everywhere else (Chrome on iPhone, in-app browsers) a glass bar under the header, as wide as the composer, links to the store. Dismissing it or tapping Open rests it for two weeks. Off when unset |
 | `.plans(pay=, currency=, words=, agents=)` | The plans window. `pay` lists the ways checkout takes payment, shown under its button as each brand's official mark (`"apple_pay"`, `"google_pay"`, `"visa"`, `"mastercard"`); list only what it takes. `currency=("SAR", 3.75)` shows each price also in a local currency at that fixed rate. `words` gives plan and feature names and one-liners in other languages, by the billing slug: `{"pro": {"ar": {"name": "برو"}}}`. `agents=True` says one subscription covers every agent in the explore menu: beside the choice, the window shows their marks (each named on hover), a place for the ones to come, and the chosen plan's first three features |
 | `.max_upload(mb)` | Per-file upload cap in MB (default 512). Enforced server-side, pre-checked client-side |
-| `.voice(model, base_url=, api_key=, headers=)` | The model that makes the mic's recordings words, run on the server: the browser gets only the text. Any service that speaks OpenAI's audio transcriptions API, set as `cycls.LLM` is: `"groq/whisper-large-v3-turbo"` with `base_url="https://api.groq.com/openai/v1"`; the key is `api_key`, else `GROQ_API_KEY` (the vendor's) from the environment. Unset, it is `openai/gpt-4o-transcribe` whenever `OPENAI_API_KEY` is there; `False` hides the mic |
+| `.voice(model, base_url=, api_key=, headers=)` | The model that makes the mic's recordings words, run on the server: the browser gets only the text. It takes what `LLM.transcribe` takes (see Transcribe): `"humain/<model>"`, `"elevenlabs/<model>"`, or `"cycls/<function>"`, one you deployed. Or any service that speaks OpenAI's audio transcriptions API, set as `cycls.LLM` is: `"groq/whisper-large-v3-turbo"` with `base_url="https://api.groq.com/openai/v1"`; the key is `api_key`, else `GROQ_API_KEY` (the vendor's) from the environment. Unset, it is `openai/gpt-4o-transcribe` whenever `OPENAI_API_KEY` is there; `False` hides the mic |
 | `.analytics(bool)` | Enable usage metrics |
 | `.notifications(cycls.WebPush(), cycls.OneSignal(app_id))` | Push as plugins; the permission card is ours, on by default (docs/notes/engagement.md). The server pushes a mention, a reply, a task that ended while its owner was away, a routine's news (docs/rfc-notifications.md): `cycls.WebPush()` to the browsers people turn it on in, from its own key pair (`VAPID_PRIVATE_KEY`, no provider); `cycls.OneSignal` (with `ONESIGNAL_API_KEY`) to phones, and to browsers too when it is alone |
 | `.import_chats()` | People bring their chats from Claude or ChatGPT: they upload the export under Settings > General (an empty chat list links to it), and each chat joins their list. No model takes part (docs/notes/import-chats.md) |
@@ -525,39 +525,62 @@ versions of the file, like a design's; the agent reads the file again before it 
 
 ### Transcribe (voice notes, calls, meetings)
 
-Let an agent **write down what is said in a recording** — a voice note, a phone call, a meeting, a
-lecture, or the sound of a video — strong on Arabic, Gulf dialects included, and on English. Two
-engines, either or both: **ElevenLabs Scribe** (an API: the fewest errors on Gulf dialect in our tests,
-speaker labels, $0.22 per audio hour) and the shared **cycls-transcribe** service on Modal GPUs (Cohere
-Transcribe Arabic + Whisper + our own aligner: the best on standard Arabic, the audio stays ours, cheapest
-at high volume). Nothing runs in the agent's image.
+Let an agent **write down what is said in a recording**: a voice note, a phone call, a meeting, a
+lecture, or the sound of a video, in Arabic (Gulf dialects included) and English. A deployed function
+hears it, `examples/functions/transcribe.py`: a small open model on CPU, so no GPU, no vendor and no bill
+by the minute. Deploy it once and every agent on the same Cycls key uses it.
 
+```bash
+uv run cycls deploy examples/functions/transcribe.py      # as cycls-transcribe
+```
 ```python
 llm = cycls.LLM().model(...).allowed_tools(["Editor", "Transcribe"])
 ```
+
+What hears it is set on the LLM, as the model is. `Web().voice(...)` takes the same for the microphone:
+
+```python
+llm.transcribe("cycls/cycls-transcribe")                  # a function you deployed, answering as the example does
+llm.transcribe("humain/bayan_cs_ar_en",                   # key: HUMAIN_VOICE_API_KEY
+               base_url="https://api.voice.humain.com")
+llm.transcribe("elevenlabs/scribe_v2",                    # key: ELEVENLABS_API_KEY
+               base_url="https://api.elevenlabs.io")
 ```
-ELEVENLABS_API_KEY=sk_...                                            # ElevenLabs Scribe
-TRANSCRIBE_URL=https://<workspace>--cycls-transcribe-web.modal.run   # the cycls-transcribe service
+
+Unset, it is the function `cycls-transcribe` (`CYCLS_TRANSCRIBE` in the environment names another; empty: no
+Transcribe tool). The two services also tell voices apart and write English words inside an Arabic sentence in
+English letters; your recordings go to them. The first hears Arabic and English only, and writes any other language as
+nonsense instead of naming it; the second hears most languages and uses `names`.
+What follows is the function.
+
+The model calls one `transcribe` tool with a recording's path (mp3, wav, m4a, ogg, opus, webm, flac,
+aac, mp4, mov; up to 100 MB and 3 hours). **The language is found by itself**, from up to eight half-minutes
+spread over the recording; where the speaker changes between Arabic and English, each stretch is written in
+its own. Speech in another language is not written: the reply names the language, so the agent can say so.
+`language` (`ar` or `en`) settles it by hand. English words inside an Arabic sentence come out in Arabic
+letters («كود ريفيو»), and the model is told to write them in English when it quotes them.
+
+The reply is the transcript with a `[mm:ss]` mark at each paragraph, and what could not be written is named by
+its times. It is saved beside the recording as `<name>.transcript.md` and `<name>.words.json` (every word
+timed; the same shape as a Video footage transcript, so neither tool hears a clip twice). A recording attached
+in chat points the model at the tool; asking again for the same bytes costs nothing. `names` (people,
+companies, places likely said) come out spelled right more often. Voices are not told apart. Each
+transcription counts against a daily allowance per organisation and per person, in hours of audio
+(`TRANSCRIBE_DAILY_HOURS_ORG`, default 24; `TRANSCRIBE_DAILY_HOURS_USER`, default 6; 0 = no limit), and is
+logged (`level: "transcribe"`). See `docs/notes/transcribe.md`.
+
+The **microphone** is heard apart from the tool, by what `Web().voice(...)` names. Unset, the environment can set up a
+speech API or the cycls-transcribe service on GPUs:
+
+```
+ELEVENLABS_API_KEY=sk_...                                            # a speech API
+TRANSCRIBE_URL=https://<the service>                                 # the cycls-transcribe service
 TRANSCRIBE_SECRET=<the service key>
 TRANSCRIBE_ENGINE=elevenlabs        # which hears first; the other, when set up, is the fallback
 ```
 
-The model calls one `transcribe` tool with a recording's path (mp3, wav, m4a, ogg, opus, webm, flac,
-aac, mp4, mov; up to 512 MB and 3 hours) and an optional `language` (`ar`, `en` or `auto`). The
-reply is the transcript with a `[mm:ss]` mark at each paragraph (and `Speaker 1`, `Speaker 2`… when the
-engine tells voices apart), and it is saved beside the recording as `<name>.transcript.md` and
-`<name>.words.json` (every word timed; the same shape as a Video footage transcript, so neither tool
-hears a clip twice). A recording attached in chat points the model at the tool; asking again for the
-same bytes costs nothing. When the first engine is down, the other is tried. Two more inputs: `names`
-(people, companies, places likely said: ElevenLabs listens for them, so they come out spelled right) and
-`speakers` (`{"1": "Khalfan", "2": "Sara"}`: renames the voices in the saved transcript without hearing it
-again). Every engine counts against a daily allowance per organisation and per person, in hours of audio
-(`TRANSCRIBE_DAILY_HOURS_ORG`, default 24; `TRANSCRIBE_DAILY_HOURS_USER`, default 6; 0 = no limit), and
-each transcription is logged (`level: "transcribe"`). See `docs/notes/transcribe.md`.
-
-The same engines back the **microphone** once either is set: `POST /transcribe` answers from the first,
-then the other; OpenAI's `gpt-4o-mini-transcribe` only when neither is set, or both are down and
-`OPENAI_API_KEY` is set. When the service hears first, the browser warms a GPU as recording starts.
+`POST /transcribe` answers from the first, then the other, then OpenAI's model when its key is there. When the service hears
+first, the browser warms a GPU as recording starts.
 
 ### Apple IAP entitlements
 
@@ -629,6 +652,7 @@ async for ev in llm.run(context=context):
 | `.thinking(spec)` | Unified reasoning level: `"low"`/`"medium"`/`"high"`, `"adaptive"` (default), or `None`. Translated to each vendor's dialect (OpenAI/Gemini/Grok/Mistral `reasoning_effort`, GLM/DeepSeek toggles, Qwen budgets, Kimi tiers, OpenRouter `reasoning`) |
 | `.extra_body(params)` | Vendor-specific request extras sent with every model call, merged after the built-in thinking mapping, so your keys win. The escape hatch for unmapped vendors/params; `None` clears |
 | `.vision(bool)` | Whether the model accepts base64 media (images, PDFs). Default on; pass `False` for text-only models (GLM, most local); attachments then stay in the workspace and the model gets a note naming the file, instead of the provider rejecting the request |
+| `.transcribe(model, base_url=, api_key=, headers=)` | What hears the Transcribe tool: `"cycls/<function>"`, `"humain/<model>"` or `"elevenlabs/<model>"` (see Transcribe) |
 | `.web_search(mode)` | `"brave"` (default, any model, needs `BRAVE_API_KEY`) or `"native"` (Anthropic server-side) |
 | `.mcp(*servers)` | Remote MCP servers via `cycls.MCP` (Anthropic models only) |
 | `.bash_timeout(secs)` | Bash sandbox timeout (default 120 s; a command may ask for up to 300) |
@@ -1205,9 +1229,10 @@ Sessions and files are per-user under `/workspace/<user_id>/`. Path traversal is
 | `CYCLS_BASE_URL` | Cycls API base URL (defaults to `https://api.cycls.ai`) |
 | `ANTHROPIC_API_KEY` | Anthropic API key (auto-picked by adapter) |
 | `OPENAI_API_KEY` | OpenAI API key (auto-picked by adapter) |
-| `TRANSCRIBE_URL` / `TRANSCRIBE_SECRET` | The cycls-transcribe service: the `Transcribe` tool and the microphone |
-| `ELEVENLABS_API_KEY` | ElevenLabs Scribe, the other transcription engine |
-| `TRANSCRIBE_ENGINE` | `elevenlabs` or `cycls`: which engine hears first (default: the service when `TRANSCRIBE_URL` is set) |
+| `CYCLS_TRANSCRIBE` | The function the `Transcribe` tool calls (default `cycls-transcribe`; empty: no tool) |
+| `TRANSCRIBE_URL` / `TRANSCRIBE_SECRET` | The cycls-transcribe service, for the microphone |
+| `ELEVENLABS_API_KEY` | The speech API's key, for the microphone |
+| `TRANSCRIBE_ENGINE` | `elevenlabs` or `cycls`: which engine hears the microphone first (default: the service when `TRANSCRIBE_URL` is set) |
 | `TRANSCRIBE_DAILY_HOURS_ORG` / `TRANSCRIBE_DAILY_HOURS_USER` | Transcription allowance a day, in hours of audio (24 / 6; 0 = no limit) |
 | `VITE_CLERK_PUBLISHABLE_KEY` | Frontend Clerk publishable key (optional override) |
 
